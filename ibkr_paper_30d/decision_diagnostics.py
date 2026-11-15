@@ -12,6 +12,8 @@ from .types import new_uuid7
 REGRET_SCHEMA = "CODEX_REGRET_OBSERVATION_V1"
 NO_CANDIDATE_SCHEMA = "CODEX_NO_IDENTIFIABLE_REJECTED_CANDIDATE_V1"
 RISK_DIAGNOSTICS_SCHEMA = "CODEX_RISK_DIAGNOSTICS_V1"
+ECONOMIC_HYPOTHESIS_SCHEMA = "CODEX_ECONOMIC_HYPOTHESIS_V1"
+SHADOW_CANDIDATE_SCHEMA = "CODEX_SHADOW_CANDIDATE_V1"
 
 IDENTIFIABLE_CANDIDATE_FIELDS = ("symbol",)
 
@@ -111,6 +113,127 @@ def observation_without_identifiable_candidate(
         "timestamp_utc": _utc_now(),
         "reason_codes": [str(code) for code in reason_codes],
     }
+
+
+def extract_economic_learning_observations(
+    outcome: Any, *, decision_cycle_id: str
+) -> list[dict[str, Any]]:
+    """Return descriptive economic observations from one final model outcome.
+
+    The records are deliberately non-authoritative.  They describe what the
+    model proposed or explicitly examined; they never create fills, change a
+    decision, or infer a candidate that the model did not identify.
+    """
+
+    observations: list[dict[str, Any]] = []
+    proposal = getattr(outcome, "proposal", None)
+    decision = getattr(outcome, "decision", None)
+    decision_value = getattr(decision, "value", str(decision or ""))
+    if getattr(outcome, "accepted", False) and decision_value == "PROPOSE_TRADE" and proposal is not None:
+        values = proposal.model_dump(mode="json")
+        core = {
+            "schema": ECONOMIC_HYPOTHESIS_SCHEMA,
+            "decision_cycle_id": str(decision_cycle_id),
+            "capital_sleeve": str(values.get("capital_sleeve") or "UNASSIGNED"),
+            "method_family": str(values.get("method_family") or "UNCLASSIFIED"),
+            "symbol": str(values.get("symbol") or ""),
+            "sec_type": str(values.get("sec_type") or ""),
+            "direction": str(values.get("direction") or "UNKNOWN"),
+            "thesis": str(values.get("thesis") or ""),
+            "expected_holding_period": str(values.get("expected_holding_period") or ""),
+            "invalidation_condition": str(values.get("invalidation_condition") or ""),
+            "exit_plan": str(values.get("exit_plan") or ""),
+            "expected_economics": {
+                "expected_gain": values.get("expected_gain"),
+                "expected_loss": values.get("expected_loss"),
+                "expected_value": values.get("expected_value"),
+                "expected_reward_risk": values.get("expected_reward_risk"),
+                "maximum_loss": values.get("maximum_loss"),
+                "capital_required": values.get("capital_required"),
+            },
+            "proposal_sha256": sha256_json(values),
+            "policy_status": "OBSERVATION",
+        }
+        identity = sha256_json(core)
+        observations.append(
+            {
+                **core,
+                "observation_id": f"hypothesis-{identity}",
+                "timestamp_utc": _utc_now(),
+            }
+        )
+
+    accountability = getattr(outcome, "economic_accountability", None)
+    if accountability is None:
+        return observations
+    for sleeve_row in accountability.sleeves:
+        for index, candidate in enumerate(sleeve_row.strongest_alternatives_examined):
+            values = candidate.model_dump(mode="json")
+            if not str(values.get("symbol") or "").strip():
+                continue
+            core = {
+                "schema": SHADOW_CANDIDATE_SCHEMA,
+                "decision_cycle_id": str(decision_cycle_id),
+                "capital_sleeve": sleeve_row.capital_sleeve.value,
+                "candidate_rank": index + 1,
+                "candidate": values,
+                "actual_fill": False,
+                "policy_status": "OBSERVATION",
+            }
+            identity = sha256_json(core)
+            observations.append(
+                {
+                    **core,
+                    "observation_id": f"shadow-{identity}",
+                    "timestamp_utc": _utc_now(),
+                }
+            )
+    return observations
+
+
+def persist_economic_learning_observation(db: Any, observation: dict[str, Any]) -> str:
+    schema = observation.get("schema")
+    event_type = {
+        ECONOMIC_HYPOTHESIS_SCHEMA: "economic_hypothesis",
+        SHADOW_CANDIDATE_SCHEMA: "shadow_candidate_observation",
+    }.get(schema)
+    if event_type is None:
+        raise ValueError("unknown economic learning observation schema")
+    observation_id = str(observation.get("observation_id") or "")
+    if not observation_id:
+        raise ValueError("economic learning observation identity required")
+    cycle_id = str(observation.get("decision_cycle_id") or "")
+    rows = db.execute(
+        "SELECT event_id,payload_json FROM autonomous_research_events "
+        "WHERE decision_cycle_id=? AND event_type=? ORDER BY rowid",
+        (cycle_id, event_type),
+    ).fetchall()
+    for event_id, raw_payload in rows:
+        existing = _observation_from_row(str(raw_payload))
+        if existing is not None and existing.get("observation_id") == observation_id:
+            return str(event_id)
+    event_id = str(new_uuid7())
+    payload = {
+        "decision_cycle_id": cycle_id,
+        "invocation_id": "observation-only",
+        "observation": observation,
+    }
+    db.execute(
+        "INSERT INTO autonomous_research_events("
+        "event_id,decision_cycle_id,invocation_id,round_index,event_type,"
+        "payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?,?,?,?)",
+        (
+            event_id,
+            cycle_id,
+            "observation-only",
+            0,
+            event_type,
+            canonical_bytes(payload).decode("utf-8"),
+            sha256_json(payload),
+            _utc_now(),
+        ),
+    )
+    return event_id
 
 
 def persist_regret_record(db: Any, record: dict[str, Any]) -> str:

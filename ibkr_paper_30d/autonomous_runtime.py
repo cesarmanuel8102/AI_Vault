@@ -13,11 +13,13 @@ from .canonical import canonical_bytes, sha256_json
 from .continuity_reporting import ContinuityReviewGate
 from .decision_diagnostics import (
     build_risk_diagnostics,
+    extract_economic_learning_observations,
     extract_regret_observations,
     load_pending_regret_records,
     load_regret_outcome_source_keys,
     match_post_outcome_observations,
     persist_analytical_failure,
+    persist_economic_learning_observation,
     persist_regret_outcome,
     persist_regret_record,
     persist_risk_diagnostics,
@@ -575,6 +577,22 @@ def _observe_regrets_and_outcomes(
 
     pending = load_pending_regret_records(database)
     known_outcome_keys = load_regret_outcome_source_keys(database)
+
+    try:
+        economic_observations = extract_economic_learning_observations(
+            outcome,
+            decision_cycle_id=bundle.decision_cycle_id,
+        )
+    except Exception as exc:
+        economic_observations = []
+        persist_analytical_failure(
+            database,
+            stage="economic_learning_extraction",
+            error_class=type(exc).__name__,
+            decision_cycle_id=bundle.decision_cycle_id,
+        )
+    for observation in economic_observations:
+        persist_economic_learning_observation(database, observation)
 
     try:
         new_regrets = extract_regret_observations(

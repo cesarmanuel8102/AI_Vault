@@ -2,16 +2,28 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from ibkr_paper_30d.canonical import sha256_json
 from ibkr_paper_30d.decision_diagnostics import (
     build_regret_record,
+    extract_economic_learning_observations,
     load_regret_records,
     observation_without_identifiable_candidate,
+    persist_economic_learning_observation,
     persist_regret_record,
 )
+from ibkr_paper_30d.autonomous_research import (
+    AutonomousTradeProposal,
+    EconomicCandidateAssessment,
+    EconomicDecisionAccountability,
+    SleeveEconomicAccountability,
+)
+from ibkr_paper_30d.multi_universe_models import CapitalSleeve
+from ibkr_paper_30d.trader_invocation import TraderDecision
 from ibkr_paper_30d.persistence import Database
 
 
@@ -19,6 +31,141 @@ EX_ANTE_EVIDENCE = {
     "quote": {"bid": "4.45", "ask": "4.55"},
     "feasibility": {"initMarginChange": "455.00"},
 }
+
+
+def _proposal() -> AutonomousTradeProposal:
+    return AutonomousTradeProposal(
+        thesis="Liquid momentum continuation",
+        method_family="LIQUID_MOMENTUM_CONTINUATION",
+        symbol="NVDA",
+        sec_type="STK",
+        direction="LONG",
+        action="BUY",
+        quantity="2",
+        order_type="LMT",
+        limit_price="200",
+        capital_required="400",
+        maximum_loss="20",
+        loss_is_bounded=True,
+        probability_profit="0.55",
+        probability_loss="0.45",
+        expected_gain="30",
+        expected_loss="20",
+        expected_value="7.5",
+        expected_reward_risk="1.5",
+        expected_holding_period="1-3 days",
+        entry_condition="Breakout holds",
+        invalidation_condition="Close below breakout",
+        exit_plan="Exit on invalidation or target",
+        alternatives_considered=["cash"],
+        evidence_used=["quote", "history"],
+        disconfirming_evidence=["event risk"],
+        confidence="0.6",
+        capital_sleeve=CapitalSleeve.REGULAR_SLEEVE,
+    )
+
+
+def _accountability(*, with_candidate: bool = True) -> EconomicDecisionAccountability:
+    candidate = EconomicCandidateAssessment(
+        symbol="SPY",
+        sec_type="STK",
+        method_family="INDEX_PULLBACK",
+        direction="LONG",
+        disposition="REJECT_AFTER_COSTS",
+        gross_expected_value="8",
+        estimated_total_costs="3",
+        net_expected_value="5",
+        estimate_basis="Observed quote and historical distribution",
+        reason="Did not beat the selected trade.",
+        evidence_refs=["QUOTE:SPY"],
+        expected_move_pct="0.5",
+        expected_holding_horizon="1 day",
+        break_even_move_pct="0.2",
+        expected_move_to_break_even_ratio="2.5",
+        after_cost_rationale="Positive but inferior net expectancy.",
+    )
+    now = datetime(2026, 11, 15, 15, 0, tzinfo=timezone.utc)
+    rows = []
+    for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE):
+        candidates = [candidate] if with_candidate and sleeve is CapitalSleeve.REGULAR_SLEEVE else []
+        rows.append(
+            SleeveEconomicAccountability(
+                capital_sleeve=sleeve,
+                availability="AVAILABLE",
+                strongest_alternatives_examined=candidates,
+                no_identifiable_candidate=not candidates,
+                incomplete_evidence=[],
+                evidence_as_of_utc=now,
+                staleness_condition="New price evidence",
+                next_recheck_trigger="Next cycle",
+                methodology_assessment="PRODUCTIVE",
+            )
+        )
+    return EconomicDecisionAccountability(
+        sleeves=rows,
+        aggregate_assessment="Selected the strongest after-cost alternative.",
+    )
+
+
+def test_economic_learning_extracts_trade_hypothesis_and_separate_shadow_candidate():
+    outcome = SimpleNamespace(
+        accepted=True,
+        decision=TraderDecision.PROPOSE_TRADE,
+        proposal=_proposal(),
+        economic_accountability=_accountability(),
+    )
+
+    observations = extract_economic_learning_observations(
+        outcome, decision_cycle_id="cycle-learning-1"
+    )
+
+    hypotheses = [item for item in observations if item["schema"] == "CODEX_ECONOMIC_HYPOTHESIS_V1"]
+    shadows = [item for item in observations if item["schema"] == "CODEX_SHADOW_CANDIDATE_V1"]
+    assert len(hypotheses) == 1
+    assert hypotheses[0]["method_family"] == "LIQUID_MOMENTUM_CONTINUATION"
+    assert hypotheses[0]["expected_economics"]["expected_value"] == "7.5"
+    assert len(shadows) == 1
+    assert shadows[0]["candidate"]["symbol"] == "SPY"
+    assert shadows[0]["actual_fill"] is False
+    assert shadows[0]["policy_status"] == "OBSERVATION"
+
+
+def test_economic_learning_does_not_fabricate_shadow_for_no_candidate():
+    outcome = SimpleNamespace(
+        accepted=True,
+        decision=TraderDecision.NO_TRADE,
+        proposal=None,
+        economic_accountability=_accountability(with_candidate=False),
+    )
+
+    observations = extract_economic_learning_observations(
+        outcome, decision_cycle_id="cycle-learning-2"
+    )
+
+    assert observations == []
+
+
+def test_economic_learning_persistence_is_idempotent_by_observation_identity(tmp_path):
+    outcome = SimpleNamespace(
+        accepted=True,
+        decision=TraderDecision.PROPOSE_TRADE,
+        proposal=_proposal(),
+        economic_accountability=_accountability(with_candidate=False),
+    )
+    observation = extract_economic_learning_observations(
+        outcome, decision_cycle_id="cycle-learning-3"
+    )[0]
+
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        first = persist_economic_learning_observation(db, observation)
+        replay = persist_economic_learning_observation(db, observation)
+        count = db.execute(
+            "SELECT COUNT(*) FROM autonomous_research_events "
+            "WHERE event_type='economic_hypothesis'"
+        ).fetchone()[0]
+
+    assert replay == first
+    assert count == 1
 
 
 def record(**overrides):

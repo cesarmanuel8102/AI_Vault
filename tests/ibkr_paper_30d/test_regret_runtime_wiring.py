@@ -234,6 +234,13 @@ def regret_outcome_rows(db):
     ).fetchall()
 
 
+def economic_hypothesis_rows(db):
+    return db.execute(
+        "SELECT payload_json FROM autonomous_research_events "
+        "WHERE event_type='economic_hypothesis'"
+    ).fetchall()
+
+
 def observation_payload(row):
     payload = json.loads(row[0])
     return payload.get("observation") or payload
@@ -273,6 +280,29 @@ def test_runtime_persists_regret_for_rejected_identifiable_proposal(tmp_path):
         assert record["rejection_mechanism"] == "BROKER_OR_EXECUTION_FEASIBILITY"
         assert record["ex_post_outcome"] is None
         assert record["policy_status"] == "OBSERVATION"
+
+
+def test_runtime_persists_accepted_trade_hypothesis_without_changing_execution(tmp_path):
+    value = bundle("cycle-learning-runtime")
+    selected = proposal("NVDA").model_copy(
+        update={"method_family": "LIQUID_MOMENTUM_CONTINUATION"}
+    )
+    turn = propose_trade_turn("NVDA").model_copy(update={"proposal": selected})
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        result = run_autonomous_cycle(
+            value,
+            database=db,
+            provider=SequenceProvider([turn]),
+            toolbox=QuoteToolbox(),
+        )
+        rows = economic_hypothesis_rows(db)
+
+    assert result["outcome"]["accepted"] is True
+    assert result["execution"] is None
+    assert len(rows) == 1
+    observation = observation_payload(rows[0])
+    assert observation["method_family"] == "LIQUID_MOMENTUM_CONTINUATION"
+    assert observation["symbol"] == "NVDA"
 
 
 def test_no_regret_for_no_trade_without_identifiable_candidate(tmp_path):
