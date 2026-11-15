@@ -437,6 +437,7 @@ class AutonomousTradeProposal(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
     thesis: str
+    method_family: str = Field(default="UNCLASSIFIED", min_length=1)
     catalyst: str | None = None
     symbol: str
     sec_type: str
@@ -500,6 +501,8 @@ class EconomicCandidateAssessment(BaseModel, frozen=True):
 
     symbol: str = Field(min_length=1)
     sec_type: str = Field(min_length=1)
+    method_family: str = Field(default="UNCLASSIFIED", min_length=1)
+    direction: Literal["LONG", "SHORT", "NEUTRAL", "UNKNOWN"] = "UNKNOWN"
     disposition: str = Field(min_length=1)
     gross_expected_value: Decimal | None = None
     estimated_total_costs: Decimal | None = Field(default=None, ge=0)
@@ -1659,7 +1662,11 @@ class CodexAutonomousCLIProvider:
                     "after_cost_rationale explaining why it is or is not favorable after costs; "
                     "use null only when no entry was evaluated. Replace assumed spreads with live "
                     "quotes and IBKR what-if for concrete orders. This is accountability "
-                    "information, not a gate, and it does not require a trade."
+                    "information, not a gate, and it does not require a trade. Give proposals "
+                    "and identifiable alternatives a stable method_family name selected by you. "
+                    "Reuse that name for materially equivalent methods; do not rename a method "
+                    "merely to evade its measured history. This classification is descriptive and "
+                    "does not prescribe a strategy."
                 ),
                 "continuity_instruction": (
                     "When continuity authority is required, every final PROPOSE_TRADE or "

@@ -163,6 +163,31 @@ def test_economic_accountability_never_requires_fabricated_candidate():
         )
 
 
+def test_legacy_economic_records_receive_non_fabricated_classification_defaults():
+    legacy_proposal = proposal().model_dump(mode="python")
+    legacy_candidate = _economic_accountability().sleeves[0].strongest_alternatives_examined[0].model_dump(
+        mode="python"
+    )
+
+    parsed_proposal = AutonomousTradeProposal.model_validate(legacy_proposal)
+    parsed_candidate = EconomicCandidateAssessment.model_validate(legacy_candidate)
+
+    assert parsed_proposal.method_family == "UNCLASSIFIED"
+    assert parsed_candidate.method_family == "UNCLASSIFIED"
+    assert parsed_candidate.direction == "UNKNOWN"
+
+
+def test_prompt_requests_stable_model_authored_method_family_without_prescribing_one():
+    value = bundle()
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    contract = payload["output_contract"]["economic_accountability"]
+
+    assert "stable method_family" in contract
+    assert "do not rename" in contract
+    assert payload["mandate"]["predefined_strategy_family"] is False
+
+
 def test_multi_sleeve_final_turn_requires_economic_accountability():
     value = _v4_bundle(
         legacy_equity="500", regular_equity="500", extended_equity="500"
