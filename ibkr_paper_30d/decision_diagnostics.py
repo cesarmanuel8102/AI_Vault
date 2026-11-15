@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .canonical import canonical_bytes, sha256_json
@@ -234,6 +235,257 @@ def persist_economic_learning_observation(db: Any, observation: dict[str, Any]) 
         ),
     )
     return event_id
+
+
+def build_economic_learning_projection(db: Any) -> dict[str, Any]:
+    """Project actual after-cost results by model-authored method family.
+
+    Only `MODEL_FILL_IMPORTED` rows are economic fills.  A fill can open a
+    scored position only when its entry order is bound to a persisted proposal
+    hash.  Ambiguous and incomplete lifecycles remain explicit exclusions.
+    """
+
+    hypotheses: dict[str, dict[str, Any]] = {}
+    for (raw_payload,) in db.execute(
+        "SELECT payload_json FROM autonomous_research_events "
+        "WHERE event_type='economic_hypothesis' ORDER BY rowid"
+    ).fetchall():
+        observation = _observation_from_row(str(raw_payload))
+        if observation is None:
+            continue
+        proposal_sha = str(observation.get("proposal_sha256") or "")
+        if proposal_sha:
+            hypotheses[proposal_sha] = observation
+
+    # Historical accepted proposals predate economic_hypothesis events.  They
+    # remain useful evidence when their exact proposal hash is already bound
+    # to an order.  This is a read-only projection, not a backfill write.
+    for accepted, cycle_id, raw_payload in db.execute(
+        "SELECT accepted,decision_cycle_id,payload_json FROM trader_results "
+        "WHERE accepted=1 ORDER BY rowid"
+    ).fetchall():
+        if int(accepted) != 1:
+            continue
+        try:
+            result = json.loads(str(raw_payload))
+        except json.JSONDecodeError:
+            continue
+        proposal = result.get("proposal")
+        if not isinstance(proposal, dict):
+            continue
+        proposal_sha = sha256_json(proposal)
+        hypotheses.setdefault(
+            proposal_sha,
+            {
+                "schema": ECONOMIC_HYPOTHESIS_SCHEMA,
+                "decision_cycle_id": str(cycle_id),
+                "capital_sleeve": str(
+                    proposal.get("capital_sleeve") or "UNASSIGNED"
+                ),
+                "method_family": str(
+                    proposal.get("method_family") or "UNCLASSIFIED"
+                ),
+                "symbol": str(proposal.get("symbol") or ""),
+                "sec_type": str(proposal.get("sec_type") or ""),
+                "direction": str(proposal.get("direction") or "UNKNOWN"),
+                "proposal_sha256": proposal_sha,
+                "historical_projection": True,
+                "policy_status": "OBSERVATION",
+            },
+        )
+
+    order_hypotheses: dict[str, dict[str, Any]] = {}
+    for order_ref, raw_payload in db.execute(
+        "SELECT order_ref,payload_json FROM experiment_order_registry ORDER BY sequence"
+    ).fetchall():
+        try:
+            payload = json.loads(str(raw_payload))
+        except json.JSONDecodeError:
+            continue
+        proposal_sha = str(payload.get("proposal_sha256") or "")
+        hypothesis = hypotheses.get(proposal_sha)
+        if hypothesis is not None:
+            order_hypotheses[str(order_ref)] = hypothesis
+
+    fills: list[dict[str, Any]] = []
+    if _table_exists(db, "sleeve_ledger_events"):
+        for sequence, sleeve, raw_payload in db.execute(
+            "SELECT sequence,sleeve,payload_json FROM sleeve_ledger_events "
+            "WHERE event_type='MODEL_FILL_IMPORTED' ORDER BY sequence"
+        ).fetchall():
+            try:
+                payload = json.loads(str(raw_payload))
+            except json.JSONDecodeError:
+                continue
+            fill = payload.get("fill")
+            if isinstance(fill, dict):
+                fills.append({**fill, "sequence": int(sequence), "sleeve": str(sleeve)})
+
+    exclusions: dict[str, int] = {}
+    positions: dict[tuple[str, str], dict[str, Any]] = {}
+    completed: list[dict[str, Any]] = []
+
+    def exclude(reason: str) -> None:
+        exclusions[reason] = exclusions.get(reason, 0) + 1
+
+    for fill in fills:
+        try:
+            quantity = Decimal(str(fill.get("quantity") or "0"))
+            price = Decimal(str(fill.get("price") or "0"))
+            multiplier = Decimal(str(fill.get("multiplier") or "1"))
+            commission = Decimal(str(fill.get("commission_usd") or "0"))
+        except (InvalidOperation, TypeError, ValueError):
+            exclude("INVALID_MODEL_FILL")
+            continue
+        action = str(fill.get("action") or "").upper()
+        if action not in {"BUY", "SELL"} or min(quantity, price, multiplier) <= 0:
+            exclude("INVALID_MODEL_FILL")
+            continue
+        signed = quantity if action == "BUY" else -quantity
+        key = (
+            str(fill.get("sleeve") or ""),
+            str(fill.get("contract_identity_sha256") or ""),
+        )
+        state = positions.get(key)
+        order_ref = str(fill.get("order_ref") or "")
+        linked = order_hypotheses.get(order_ref)
+        if state is None:
+            if linked is None:
+                positions[key] = {"unmatched": True, "quantity": signed}
+                exclude("UNMATCHED_OPENING_FILL")
+                continue
+            positions[key] = {
+                "unmatched": False,
+                "quantity": signed,
+                "average_price": price,
+                "multiplier": multiplier,
+                "fees": commission,
+                "gross_pnl": Decimal("0"),
+                "hypothesis": linked,
+                "invalid": False,
+            }
+            continue
+        if state.get("unmatched"):
+            remaining = Decimal(str(state.get("quantity") or "0")) + signed
+            if remaining == 0:
+                positions.pop(key, None)
+            else:
+                state["quantity"] = remaining
+            continue
+        open_quantity = Decimal(str(state["quantity"]))
+        if (open_quantity > 0) == (signed > 0):
+            state["invalid"] = True
+            state["quantity"] = open_quantity + signed
+            state["fees"] += commission
+            exclude("AMBIGUOUS_POSITION_ACCUMULATION")
+            continue
+        closing = min(abs(open_quantity), abs(signed))
+        direction = Decimal("1") if open_quantity > 0 else Decimal("-1")
+        state["gross_pnl"] += (
+            (price - Decimal(str(state["average_price"])))
+            * closing
+            * multiplier
+            * direction
+        )
+        state["fees"] += commission
+        remaining = open_quantity + signed
+        if abs(signed) > abs(open_quantity):
+            state["invalid"] = True
+            exclude("POSITION_CROSSED_WITHOUT_HYPOTHESIS")
+        if remaining == 0:
+            if not state.get("invalid"):
+                hypothesis = state["hypothesis"]
+                completed.append(
+                    {
+                        "method_family": str(
+                            hypothesis.get("method_family") or "UNCLASSIFIED"
+                        ),
+                        "capital_sleeve": str(
+                            hypothesis.get("capital_sleeve") or key[0]
+                        ),
+                        "decision_cycle_id": str(
+                            hypothesis.get("decision_cycle_id") or ""
+                        ),
+                        "gross_pnl": state["gross_pnl"],
+                        "fees": state["fees"],
+                        "net_pnl": state["gross_pnl"] - state["fees"],
+                    }
+                )
+            positions.pop(key, None)
+        else:
+            state["quantity"] = remaining
+
+    for state in positions.values():
+        if not state.get("unmatched"):
+            exclude("OPEN_POSITION_NOT_CLOSED")
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for trade in completed:
+        grouped.setdefault(
+            (trade["capital_sleeve"], trade["method_family"]), []
+        ).append(trade)
+    families: list[dict[str, Any]] = []
+    for (sleeve, family), trades in sorted(grouped.items()):
+        net_values = [trade["net_pnl"] for trade in trades]
+        wins = [value for value in net_values if value > 0]
+        losses = [value for value in net_values if value < 0]
+        net_total = sum(net_values, Decimal("0"))
+        fees_total = sum((trade["fees"] for trade in trades), Decimal("0"))
+        families.append(
+            {
+                "capital_sleeve": sleeve,
+                "method_family": family,
+                "closed_trade_count": len(trades),
+                "net_pnl_usd": _decimal_string(net_total),
+                "expectancy_usd": _decimal_string(net_total / len(trades)),
+                "fees_usd": _decimal_string(fees_total),
+                "win_rate": f"{Decimal(len(wins)) / Decimal(len(trades)):.4f}",
+                "average_win_usd": (
+                    _decimal_string(sum(wins, Decimal("0")) / len(wins))
+                    if wins
+                    else None
+                ),
+                "average_loss_usd": (
+                    _decimal_string(sum(losses, Decimal("0")) / len(losses))
+                    if losses
+                    else None
+                ),
+                "uncertainty": "DESCRIPTIVE_SMALL_SAMPLE_NO_POLICY_CONCLUSION",
+            }
+        )
+
+    shadow_count = int(
+        db.execute(
+            "SELECT COUNT(*) FROM autonomous_research_events "
+            "WHERE event_type='shadow_candidate_observation'"
+        ).fetchone()[0]
+    )
+    return {
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "status": "ADVISORY_OBSERVATION_ONLY",
+        "actual": {
+            "source_event_type": "MODEL_FILL_IMPORTED",
+            "families": families,
+            "closed_trade_count": len(completed),
+        },
+        "shadow": {
+            "candidate_count": shadow_count,
+            "scored_count": 0,
+            "status": "PENDING_EXACT_OUTCOME_MATCHING",
+            "included_in_actual_pnl": False,
+        },
+        "exclusions": dict(sorted(exclusions.items())),
+    }
+
+
+def _table_exists(db: Any, table: str) -> bool:
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+def _decimal_string(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.01")))
 
 
 def persist_regret_record(db: Any, record: dict[str, Any]) -> str:

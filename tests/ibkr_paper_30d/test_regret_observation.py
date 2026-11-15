@@ -9,6 +9,7 @@ import pytest
 
 from ibkr_paper_30d.canonical import sha256_json
 from ibkr_paper_30d.decision_diagnostics import (
+    build_economic_learning_projection,
     build_regret_record,
     extract_economic_learning_observations,
     load_regret_records,
@@ -23,6 +24,11 @@ from ibkr_paper_30d.autonomous_research import (
     SleeveEconomicAccountability,
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
+from ibkr_paper_30d.canonical import canonical_bytes
+from ibkr_paper_30d.continuity_schema import install_continuity_schema_v3
+from ibkr_paper_30d.multi_universe_schema import install_multi_universe_schema_v4
+from ibkr_paper_30d.sleeve_ledger import SleeveLedgerStore
+from ibkr_paper_30d.successor_schema import install_successor_schema_v2
 from ibkr_paper_30d.trader_invocation import TraderDecision
 from ibkr_paper_30d.persistence import Database
 
@@ -166,6 +172,179 @@ def test_economic_learning_persistence_is_idempotent_by_observation_identity(tmp
 
     assert replay == first
     assert count == 1
+
+
+def _install_multi_universe(db: Database) -> SleeveLedgerStore:
+    install_successor_schema_v2(db)
+    install_continuity_schema_v3(db)
+    install_multi_universe_schema_v4(db)
+    store = SleeveLedgerStore(db)
+    store.bootstrap_continuous()
+    return store
+
+
+def _persist_hypothesis(db: Database, *, cycle: str, family: str, symbol: str) -> dict:
+    selected = _proposal().model_copy(
+        update={
+            "method_family": family,
+            "symbol": symbol,
+            "capital_sleeve": CapitalSleeve.CONTINUOUS_SLEEVE,
+        }
+    )
+    observation = extract_economic_learning_observations(
+        SimpleNamespace(
+            accepted=True,
+            decision=TraderDecision.PROPOSE_TRADE,
+            proposal=selected,
+            economic_accountability=None,
+        ),
+        decision_cycle_id=cycle,
+    )[0]
+    persist_economic_learning_observation(db, observation)
+    return observation
+
+
+def _bind_entry_order(db: Database, *, observation: dict, order_ref: str) -> None:
+    payload = {
+        "schema": "EXPERIMENT_ORDER_REGISTRY_V3",
+        "lifecycle_event": "ISSUED_PRE_SEND",
+        "order_ref": order_ref,
+        "proposal_sha256": observation["proposal_sha256"],
+    }
+    db.execute(
+        "INSERT INTO experiment_order_registry("
+        "registry_id,order_ref,action,quantity,payload_json,payload_sha256,created_at_utc"
+        ") VALUES(?,?,?,?,?,?,?)",
+        (
+            f"registry-{order_ref}",
+            order_ref,
+            "BUY",
+            "2",
+            canonical_bytes(payload).decode("utf-8"),
+            sha256_json(payload),
+            "2026-11-15T15:00:00Z",
+        ),
+    )
+
+
+def _model_fill(*, execution: str, order_ref: str, contract: str, action: str, price: str, quantity: str = "2", commission: str = "1") -> dict:
+    return {
+        "execution_id_sha256": execution * 64,
+        "order_ref": order_ref,
+        "contract_identity_sha256": contract * 64,
+        "action": action,
+        "quantity": quantity,
+        "price": price,
+        "multiplier": "1",
+        "commission_usd": commission,
+        "authority_event_sha256": ["a" * 64],
+    }
+
+
+def test_economic_projection_uses_only_closed_model_fills_and_deducts_commissions(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(
+            db,
+            cycle="cycle-actual-win",
+            family="LIQUID_MOMENTUM_CONTINUATION",
+            symbol="NVDA",
+        )
+        _bind_entry_order(db, observation=observation, order_ref="entry-win")
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="1", order_ref="entry-win", contract="b", action="BUY", price="100"),
+        )
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="2", order_ref="exit-win", contract="b", action="SELL", price="110"),
+        )
+        # A technical canary event must never become model expectancy.
+        store._insert(
+            sleeve=CapitalSleeve.CONTINUOUS_SLEEVE,
+            currency="USD",
+            event_type="CANARY_FILL_IMPORTED",
+            payload={"fill": {"price": "999", "quantity": "99"}},
+        )
+
+        projection = build_economic_learning_projection(db)
+
+    family = projection["actual"]["families"][0]
+    assert family["method_family"] == "LIQUID_MOMENTUM_CONTINUATION"
+    assert family["closed_trade_count"] == 1
+    assert family["net_pnl_usd"] == "18.00"
+    assert family["fees_usd"] == "2.00"
+    assert family["win_rate"] == "1.0000"
+    assert projection["actual"]["source_event_type"] == "MODEL_FILL_IMPORTED"
+
+
+def test_economic_projection_excludes_unmatched_and_open_positions_instead_of_guessing(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(
+            db,
+            cycle="cycle-open",
+            family="UNCLASSIFIED",
+            symbol="ETH",
+        )
+        _bind_entry_order(db, observation=observation, order_ref="entry-open")
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="3", order_ref="entry-open", contract="c", action="BUY", price="50", quantity="1"),
+        )
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="4", order_ref="unknown", contract="d", action="BUY", price="20", quantity="1"),
+        )
+
+        projection = build_economic_learning_projection(db)
+
+    assert projection["actual"]["families"] == []
+    assert projection["exclusions"]["OPEN_POSITION_NOT_CLOSED"] == 1
+    assert projection["exclusions"]["UNMATCHED_OPENING_FILL"] == 1
+
+
+def test_economic_projection_backfills_legacy_accepted_proposal_as_unclassified(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        proposal_payload = _proposal().model_dump(mode="json", exclude={"method_family"})
+        bundle_payload = {"decision_cycle_id": "legacy-cycle"}
+        request_payload = {"invocation_id": "legacy-invocation"}
+        result_payload = {
+            "decision_cycle_id": "legacy-cycle",
+            "accepted": True,
+            "decision": "PROPOSE_TRADE",
+            "proposal": proposal_payload,
+        }
+        db.execute(
+            "INSERT INTO trader_input_bundles(bundle_id,decision_cycle_id,payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?)",
+            ("legacy-bundle", "legacy-cycle", canonical_bytes(bundle_payload).decode("utf-8"), sha256_json(bundle_payload), "2026-11-01T15:00:00Z"),
+        )
+        db.execute(
+            "INSERT INTO trader_invocations(invocation_id,decision_cycle_id,bundle_id,payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?,?)",
+            ("legacy-invocation", "legacy-cycle", "legacy-bundle", canonical_bytes(request_payload).decode("utf-8"), sha256_json(request_payload), "2026-11-01T15:00:01Z"),
+        )
+        db.execute(
+            "INSERT INTO trader_results(result_id,invocation_id,decision_cycle_id,accepted,accepted_cycle_key,payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?,?,?,?)",
+            ("legacy-result", "legacy-invocation", "legacy-cycle", 1, "legacy-cycle", canonical_bytes(result_payload).decode("utf-8"), sha256_json(result_payload), "2026-11-01T15:00:02Z"),
+        )
+        observation = {
+            "proposal_sha256": sha256_json(proposal_payload),
+        }
+        _bind_entry_order(db, observation=observation, order_ref="legacy-entry")
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="5", order_ref="legacy-entry", contract="e", action="BUY", price="10", quantity="1"),
+        )
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="6", order_ref="legacy-exit", contract="e", action="SELL", price="12", quantity="1"),
+        )
+
+        projection = build_economic_learning_projection(db)
+
+    assert projection["actual"]["families"][0]["method_family"] == "UNCLASSIFIED"
+    assert projection["actual"]["families"][0]["net_pnl_usd"] == "0.00"
 
 
 def record(**overrides):
