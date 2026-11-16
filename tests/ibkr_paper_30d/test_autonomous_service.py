@@ -760,13 +760,42 @@ def test_physical_canary_terminal_model_result_is_durable(
     with Database.open(tmp_path / f"physical-canary-{expected_state.value}.sqlite3") as db:
         service = _authorized_production_topology(db)
         directive = _request_regular_physical_canary(service)
+        bundle = service._with_physical_canary_directive(
+            _physical_canary_bundle()
+        )
 
-        service._record_physical_canary_terminal_result(result)
+        service._record_physical_canary_terminal_result(result, bundle=bundle)
 
         projection = service.physical_canary_store.projection(directive.canary_id)
 
     assert projection is not None
     assert projection.state is expected_state
+
+
+def test_physical_canary_ignores_result_from_bundle_without_directive(tmp_path):
+    with Database.open(tmp_path / "physical-canary-request-race.sqlite3") as db:
+        service = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(service)
+        result = {
+            "status": "PASS",
+            "outcome": {
+                "accepted": True,
+                "validation": "PASS",
+                "decision": "NO_TRADE",
+                "reason_codes": [],
+            },
+        }
+
+        service._record_physical_canary_terminal_result(
+            result, bundle=_physical_canary_bundle()
+        )
+
+        projection = service.physical_canary_store.projection(
+            directive.canary_id
+        )
+
+    assert projection is not None
+    assert projection.state is PhysicalCanaryState.REQUESTED
 
 
 @pytest.mark.parametrize(

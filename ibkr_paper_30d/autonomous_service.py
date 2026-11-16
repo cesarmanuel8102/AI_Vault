@@ -892,7 +892,7 @@ class AutonomousExperimentService:
                         + (canary_result.get("reason_codes") or [])
                     )
                 )
-        self._record_physical_canary_terminal_result(result)
+        self._record_physical_canary_terminal_result(result, bundle=bundle)
         return result
 
     def _reconcile_contract_order_quarantine(
@@ -1010,10 +1010,21 @@ class AutonomousExperimentService:
         )
 
     def _record_physical_canary_terminal_result(
-        self, result: dict[str, Any]
+        self,
+        result: dict[str, Any],
+        *,
+        bundle: TraderInputBundle,
     ) -> None:
         projection = self.physical_canary_store.active()
         if projection is None:
+            return
+        directive = bundle.physical_canary_directive or {}
+        if (
+            str(directive.get("canary_id") or "")
+            != projection.directive.canary_id
+            or str(directive.get("capital_sleeve") or "")
+            != projection.directive.capital_sleeve.value
+        ):
             return
         outcome = result.get("outcome") or {}
         decision = str(outcome.get("decision") or "")
