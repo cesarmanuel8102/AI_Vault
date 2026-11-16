@@ -1048,6 +1048,58 @@ def test_nonowner_or_stale_order_identity_blocks_without_write():
     assert factory.gateway.cancel_calls == []
 
 
+def test_identical_duplicate_open_order_callbacks_are_one_observation():
+    class DuplicateCallbackGateway(FakeGateway):
+        def reqAllOpenOrders(self):
+            return [self.trade, self.trade]
+
+    class DuplicateCallbackFactory:
+        def __init__(self):
+            self.gateway = None
+
+        def __call__(self, client_id):
+            self.gateway = DuplicateCallbackGateway(client_id)
+            return self.gateway
+
+    factory = DuplicateCallbackFactory()
+    coordinator, writer, factory = _start_writer(factory=factory)
+    try:
+        result = coordinator.submit(_command()).result(2)
+    finally:
+        writer.stop(2)
+
+    assert result.success is True
+    assert result.status == "CANCEL_CONFIRMED"
+    assert factory.gateway.cancel_calls == [41]
+
+
+def test_conflicting_duplicate_open_order_callbacks_remain_ambiguous():
+    class ConflictingCallbackGateway(FakeGateway):
+        def reqAllOpenOrders(self):
+            changed = _trade()
+            changed.orderStatus.status = "PreSubmitted"
+            return [self.trade, changed]
+
+    class ConflictingCallbackFactory:
+        def __init__(self):
+            self.gateway = None
+
+        def __call__(self, client_id):
+            self.gateway = ConflictingCallbackGateway(client_id)
+            return self.gateway
+
+    factory = ConflictingCallbackFactory()
+    coordinator, writer, factory = _start_writer(factory=factory)
+    try:
+        result = coordinator.submit(_command()).result(2)
+    finally:
+        writer.stop(2)
+
+    assert result.success is False
+    assert result.reason_codes == ("OPEN_ORDER_IDENTITY_AMBIGUOUS",)
+    assert factory.gateway.cancel_calls == []
+
+
 def test_modify_changes_only_preauthorized_mutable_fields():
     coordinator, writer, factory = _start_writer()
     try:

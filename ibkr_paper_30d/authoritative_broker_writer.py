@@ -333,15 +333,37 @@ class AuthoritativeBrokerWriter:
                 f"BROKER_EVIDENCE_{stage}_TIMEOUT"
             ) from exc
 
+    @staticmethod
+    def _unique_open_order_observations(
+        raw_trades: list[Any],
+    ) -> list[tuple[Any, dict[str, Any]]]:
+        observations = []
+        observed_snapshots = set()
+        for trade in raw_trades:
+            snapshot = canonical_open_order(trade)
+            observation_sha256 = sha256_json(snapshot)
+            if observation_sha256 in observed_snapshots:
+                continue
+            observed_snapshots.add(observation_sha256)
+            observations.append((trade, snapshot))
+        return observations
+
     def _collect_evidence(self, broker: Any) -> dict[str, Any]:
         if getattr(broker, "all_order_visibility", True) is not True:
             raise PermissionError("ALL_ORDER_VISIBILITY_UNCERTAIN")
-        trades = self._broker_list_read("OPEN_ORDERS", broker.reqAllOpenOrders)
+        raw_trades = self._broker_list_read("OPEN_ORDERS", broker.reqAllOpenOrders)
+        # IBKR may emit the same openOrder callback more than once during one
+        # reqAllOpenOrders request.  Treat byte-for-byte equivalent canonical
+        # observations as one broker fact, while preserving conflicting
+        # observations so the identity checks below still fail closed.
+        observations = self._unique_open_order_observations(raw_trades)
+        trades = [trade for trade, _snapshot in observations]
+        open_orders = [snapshot for _trade, snapshot in observations]
         executions = self._broker_list_read("EXECUTIONS", broker.reqExecutions)
         positions = self._broker_list_read("POSITIONS", broker.positions)
         return {
             "trades": trades,
-            "open_orders": [canonical_open_order(item) for item in trades],
+            "open_orders": open_orders,
             "executions": executions,
             "positions": positions,
             "executions_count": len(executions),
@@ -1381,8 +1403,10 @@ class AuthoritativeBrokerWriter:
                     status = "MODIFY_CONFIRMED"
                 post_trades = list(broker.reqAllOpenOrders())
                 post_matches = [
-                    canonical_open_order(item)
-                    for item in post_trades
+                    snapshot
+                    for item, snapshot in self._unique_open_order_observations(
+                        post_trades
+                    )
                     if str(getattr(item.order, "orderRef", "") or "")
                     == command.order_ref
                     and int(getattr(item.order, "orderId", 0) or 0)
