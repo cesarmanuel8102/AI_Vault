@@ -58,6 +58,38 @@ def test_what_if_uses_a_dedicated_longer_bounded_deadline():
     assert broker.RequestTimeout == 7.0
 
 
+def test_what_if_deadline_reaches_underlying_persistent_broker():
+    from ib_insync import Contract, Order
+    from ibkr_paper_30d.ibkr_research_tools import (
+        IBKRResearchToolbox,
+        _PersistentIBLease,
+    )
+
+    class CapturingBroker:
+        RequestTimeout = 12.0
+
+        def whatIfOrder(self, _contract, _order):
+            assert self.RequestTimeout == 30.0
+            return _order_state()
+
+    toolbox = IBKRResearchToolbox(
+        timeout_seconds=12.0,
+        persistent_session=True,
+    )
+    broker = CapturingBroker()
+    toolbox._persistent_session_lock.acquire()
+    lease = _PersistentIBLease(toolbox, broker)
+    try:
+        toolbox._request_what_if(
+            lease,
+            Contract(),
+            Order(whatIf=True, transmit=True),
+        )
+        assert broker.RequestTimeout == 12.0
+    finally:
+        lease.disconnect()
+
+
 def test_missing_what_if_fields_never_claim_computed_economics():
     from ib_insync import Contract
 

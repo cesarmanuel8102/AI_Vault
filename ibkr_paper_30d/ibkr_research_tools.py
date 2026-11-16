@@ -2409,13 +2409,17 @@ class IBKRResearchToolbox:
         # whatIf=True keeps the request simulated.
         if getattr(order, "transmit", False) is not True:
             raise RuntimeError("BROKER_FEASIBILITY_WHAT_IF_TRANSMIT_REQUIRED")
-        previous_timeout = getattr(broker, "RequestTimeout", 0)
+        # Persistent sessions are exposed through a lease proxy. Attribute
+        # assignment on that proxy would otherwise shadow RequestTimeout on
+        # the wrapper while ib_insync reads it from the underlying IB object.
+        timeout_owner = broker._ib if isinstance(broker, _PersistentIBLease) else broker
+        previous_timeout = getattr(timeout_owner, "RequestTimeout", 0)
         try:
             # connect(timeout=...) does not bound synchronous IB API requests.
-            broker.RequestTimeout = self.what_if_timeout_seconds
+            timeout_owner.RequestTimeout = self.what_if_timeout_seconds
             return broker.whatIfOrder(contract, order)
         finally:
-            broker.RequestTimeout = previous_timeout
+            timeout_owner.RequestTimeout = previous_timeout
 
     @staticmethod
     def _is_unusable_broker_economic_value(value: Any) -> bool:
