@@ -17,12 +17,15 @@ from .decision_diagnostics import (
     extract_economic_learning_observations,
     extract_regret_observations,
     load_pending_regret_records,
+    load_pending_shadow_candidates,
     load_regret_outcome_source_keys,
     match_post_outcome_observations,
+    match_shadow_outcomes,
     persist_analytical_failure,
     persist_economic_learning_observation,
     persist_regret_outcome,
     persist_regret_record,
+    persist_shadow_outcome,
     persist_risk_diagnostics,
 )
 from .experiment_ledger import AutonomousExperimentLedger
@@ -30,6 +33,7 @@ from .ibkr_research_tools import IBKRResearchToolbox
 from .interference_observability import build_interference_observation
 from .persistence import Database
 from .repositories import utc_now
+from .reporting import build_economic_learning_report
 from .trader_invocation import InvocationRequest, TraderDecision, TraderInputBundle
 from .types import new_uuid7
 
@@ -319,8 +323,10 @@ def run_autonomous_cycle(
             context.update(dict(workspace_value))
     if database is not None:
         try:
-            context["economic_learning"] = build_economic_learning_projection(
-                database
+            learning_projection = build_economic_learning_projection(database)
+            context["economic_learning"] = learning_projection
+            context["economic_learning_report"] = build_economic_learning_report(
+                learning_projection
             )
         except Exception as exc:
             context["economic_learning"] = {
@@ -592,6 +598,7 @@ def _observe_regrets_and_outcomes(
     """
 
     pending = load_pending_regret_records(database)
+    pending_shadows = load_pending_shadow_candidates(database)
     known_outcome_keys = load_regret_outcome_source_keys(database)
 
     try:
@@ -609,6 +616,28 @@ def _observe_regrets_and_outcomes(
         )
     for observation in economic_observations:
         persist_economic_learning_observation(database, observation)
+
+    try:
+        shadow_matches = match_shadow_outcomes(
+            pending_shadows,
+            outcome.transcript,
+            current_cycle_id=bundle.decision_cycle_id,
+        )
+    except Exception as exc:
+        shadow_matches = []
+        persist_analytical_failure(
+            database,
+            stage="shadow_outcome_matching",
+            error_class=type(exc).__name__,
+            decision_cycle_id=bundle.decision_cycle_id,
+        )
+    resolved_shadow_ids: set[str] = set()
+    for match in shadow_matches:
+        shadow_id = str(match.get("shadow_observation_id") or "")
+        if not shadow_id or shadow_id in resolved_shadow_ids:
+            continue
+        persist_shadow_outcome(database, match)
+        resolved_shadow_ids.add(shadow_id)
 
     try:
         new_regrets = extract_regret_observations(

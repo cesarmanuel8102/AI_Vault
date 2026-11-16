@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator, model_serializer
 
 from .canonical import canonical_bytes, sha256_json
 from .canary_candidate import CanaryCandidateProposal, CanaryDiscoveryOutcome
@@ -437,7 +437,7 @@ class AutonomousTradeProposal(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
     thesis: str
-    method_family: str = Field(default="UNCLASSIFIED", min_length=1)
+    method_family: str = Field(default="UNCLASSIFIED", min_length=1, max_length=96)
     catalyst: str | None = None
     symbol: str
     sec_type: str
@@ -473,6 +473,11 @@ class AutonomousTradeProposal(BaseModel, frozen=True):
     capital_sleeve: CapitalSleeve | None = None
     product_family_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
 
+    @field_validator("method_family")
+    @classmethod
+    def normalize_method_family(cls, value: str) -> str:
+        return value.strip()
+
     @model_serializer(mode="wrap")
     def serialize_order_intent(self, handler):
         value = handler(self)
@@ -501,7 +506,7 @@ class EconomicCandidateAssessment(BaseModel, frozen=True):
 
     symbol: str = Field(min_length=1)
     sec_type: str = Field(min_length=1)
-    method_family: str = Field(default="UNCLASSIFIED", min_length=1)
+    method_family: str = Field(default="UNCLASSIFIED", min_length=1, max_length=96)
     direction: Literal["LONG", "SHORT", "NEUTRAL", "UNKNOWN"] = "UNKNOWN"
     disposition: str = Field(min_length=1)
     gross_expected_value: Decimal | None = None
@@ -515,6 +520,11 @@ class EconomicCandidateAssessment(BaseModel, frozen=True):
     break_even_move_pct: Decimal | None = Field(default=None, ge=0)
     expected_move_to_break_even_ratio: Decimal | None = None
     after_cost_rationale: str | None = None
+
+    @field_validator("method_family")
+    @classmethod
+    def normalize_method_family(cls, value: str) -> str:
+        return value.strip()
 
 
 class SleeveEconomicAccountability(BaseModel, frozen=True):

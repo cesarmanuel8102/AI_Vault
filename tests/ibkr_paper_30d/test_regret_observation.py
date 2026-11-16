@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +14,12 @@ from ibkr_paper_30d.decision_diagnostics import (
     build_regret_record,
     extract_economic_learning_observations,
     load_regret_records,
+    load_pending_shadow_candidates,
+    match_shadow_outcomes,
     observation_without_identifiable_candidate,
     persist_economic_learning_observation,
     persist_regret_record,
+    persist_shadow_outcome,
 )
 from ibkr_paper_30d.autonomous_research import (
     AutonomousTradeProposal,
@@ -119,6 +123,15 @@ def test_economic_learning_extracts_trade_hypothesis_and_separate_shadow_candida
         decision=TraderDecision.PROPOSE_TRADE,
         proposal=_proposal(),
         economic_accountability=_accountability(),
+        transcript=[{
+            "type": "research_result",
+            "round": 1,
+            "payload": {
+                "tool": "QUOTE",
+                "success": True,
+                "data": {"contract": {"symbol": "SPY"}, "bid": "500", "ask": "500.20"},
+            },
+        }],
     )
 
     observations = extract_economic_learning_observations(
@@ -134,6 +147,7 @@ def test_economic_learning_extracts_trade_hypothesis_and_separate_shadow_candida
     assert shadows[0]["candidate"]["symbol"] == "SPY"
     assert shadows[0]["actual_fill"] is False
     assert shadows[0]["policy_status"] == "OBSERVATION"
+    assert shadows[0]["entry_observation"]["observed_value"] == "500.10"
 
 
 def test_economic_learning_does_not_fabricate_shadow_for_no_candidate():
@@ -204,12 +218,21 @@ def _persist_hypothesis(db: Database, *, cycle: str, family: str, symbol: str) -
     return observation
 
 
-def _bind_entry_order(db: Database, *, observation: dict, order_ref: str) -> None:
+def _bind_entry_order(
+    db: Database,
+    *,
+    observation: dict,
+    order_ref: str,
+    contract: str = "b",
+    action: str = "BUY",
+) -> None:
     payload = {
         "schema": "EXPERIMENT_ORDER_REGISTRY_V3",
         "lifecycle_event": "ISSUED_PRE_SEND",
         "order_ref": order_ref,
         "proposal_sha256": observation["proposal_sha256"],
+        "contract_identity_sha256": contract * 64,
+        "action": action,
     }
     db.execute(
         "INSERT INTO experiment_order_registry("
@@ -218,7 +241,7 @@ def _bind_entry_order(db: Database, *, observation: dict, order_ref: str) -> Non
         (
             f"registry-{order_ref}",
             order_ref,
-            "BUY",
+            action,
             "2",
             canonical_bytes(payload).decode("utf-8"),
             sha256_json(payload),
@@ -287,7 +310,7 @@ def test_economic_projection_excludes_unmatched_and_open_positions_instead_of_gu
             family="UNCLASSIFIED",
             symbol="ETH",
         )
-        _bind_entry_order(db, observation=observation, order_ref="entry-open")
+        _bind_entry_order(db, observation=observation, order_ref="entry-open", contract="c")
         store.import_model_fill(
             CapitalSleeve.CONTINUOUS_SLEEVE,
             _model_fill(execution="3", order_ref="entry-open", contract="c", action="BUY", price="50", quantity="1"),
@@ -331,7 +354,7 @@ def test_economic_projection_backfills_legacy_accepted_proposal_as_unclassified(
         observation = {
             "proposal_sha256": sha256_json(proposal_payload),
         }
-        _bind_entry_order(db, observation=observation, order_ref="legacy-entry")
+        _bind_entry_order(db, observation=observation, order_ref="legacy-entry", contract="e")
         store.import_model_fill(
             CapitalSleeve.CONTINUOUS_SLEEVE,
             _model_fill(execution="5", order_ref="legacy-entry", contract="e", action="BUY", price="10", quantity="1"),
@@ -345,6 +368,156 @@ def test_economic_projection_backfills_legacy_accepted_proposal_as_unclassified(
 
     assert projection["actual"]["families"][0]["method_family"] == "UNCLASSIFIED"
     assert projection["actual"]["families"][0]["net_pnl_usd"] == "0.00"
+
+
+def test_economic_projection_rejects_tampered_authoritative_payload(tmp_path, monkeypatch):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(db, cycle="cycle-tampered", family="FAMILY", symbol="NVDA")
+        _bind_entry_order(db, observation=observation, order_ref="entry-tampered")
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="7", order_ref="entry-tampered", contract="b", action="BUY", price="100"),
+        )
+        rows = store._rows()
+        tampered = []
+        for row in rows:
+            mutable = list(row)
+            if row[3] == "MODEL_FILL_IMPORTED":
+                mutable[4] = str(mutable[4]).replace('"price":"100"', '"price":"999"')
+            tampered.append(tuple(mutable))
+        monkeypatch.setattr(SleeveLedgerStore, "_rows", lambda self: tampered)
+
+        with pytest.raises(RuntimeError, match="SLEEVE_LEDGER_PAYLOAD_HASH_MISMATCH"):
+            build_economic_learning_projection(db)
+
+
+def test_economic_projection_uses_late_effective_commissions(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(db, cycle="cycle-adjusted", family="FAMILY", symbol="NVDA")
+        _bind_entry_order(db, observation=observation, order_ref="entry-adjusted")
+        entry = _model_fill(execution="8", order_ref="entry-adjusted", contract="b", action="BUY", price="100", commission="0")
+        exit_fill = _model_fill(execution="9", order_ref="exit-adjusted", contract="b", action="SELL", price="110", commission="0")
+        store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, entry)
+        store.adjust_model_fill_commission(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            execution_id_sha256=entry["execution_id_sha256"],
+            effective_commission_usd=Decimal("1.25"),
+            evidence_sha256="d" * 64,
+        )
+        store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, exit_fill)
+        store.adjust_model_fill_commission(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            execution_id_sha256=exit_fill["execution_id_sha256"],
+            effective_commission_usd=Decimal("1.75"),
+            evidence_sha256="e" * 64,
+        )
+
+        projection = build_economic_learning_projection(db)
+
+    assert projection["actual"]["families"][0]["fees_usd"] == "3.00"
+    assert projection["actual"]["families"][0]["net_pnl_usd"] == "17.00"
+
+
+def test_economic_projection_excludes_wrong_contract_binding(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(db, cycle="cycle-contract", family="FAMILY", symbol="NVDA")
+        _bind_entry_order(db, observation=observation, order_ref="entry-contract", contract="c")
+        store.import_model_fill(
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+            _model_fill(execution="a", order_ref="entry-contract", contract="b", action="BUY", price="100"),
+        )
+        projection = build_economic_learning_projection(db)
+
+    assert projection["actual"]["families"] == []
+    assert projection["exclusions"]["ORDER_BINDING_CONTRACT_MISMATCH"] == 1
+
+
+def test_shadow_candidate_requires_real_ex_ante_evidence():
+    candidate = EconomicCandidateAssessment(
+        symbol="NVDA",
+        sec_type="STK",
+        method_family="MOMENTUM",
+        direction="LONG",
+        disposition="REJECT_AFTER_COSTS",
+        estimate_basis="No durable source",
+        reason="Insufficient evidence",
+        evidence_refs=[],
+    )
+    accountability = EconomicDecisionAccountability(
+        sleeves=[
+            SleeveEconomicAccountability(
+                capital_sleeve=CapitalSleeve.CONTINUOUS_SLEEVE,
+                availability="AVAILABLE",
+                strongest_alternatives_examined=[candidate],
+                no_identifiable_candidate=False,
+                incomplete_evidence=["NO_DURABLE_EVIDENCE"],
+                evidence_as_of_utc=datetime(2026, 11, 15, 15, 0, tzinfo=timezone.utc),
+                staleness_condition="New evidence",
+                next_recheck_trigger="Next cycle",
+                methodology_assessment="PRODUCTIVE",
+            ),
+            SleeveEconomicAccountability(
+                capital_sleeve=CapitalSleeve.REGULAR_SLEEVE,
+                availability="CLOSED",
+                strongest_alternatives_examined=[],
+                no_identifiable_candidate=True,
+                incomplete_evidence=[],
+                evidence_as_of_utc=datetime(2026, 11, 15, 15, 0, tzinfo=timezone.utc),
+                staleness_condition="Session opens",
+                next_recheck_trigger="Next session",
+                methodology_assessment="PRODUCTIVE",
+            ),
+        ],
+        aggregate_assessment="No trade",
+    )
+    observations = extract_economic_learning_observations(
+        SimpleNamespace(
+            accepted=True,
+            decision=TraderDecision.NO_TRADE,
+            proposal=None,
+            economic_accountability=accountability,
+            transcript=[],
+        ),
+        decision_cycle_id="cycle-no-evidence",
+    )
+    assert observations == []
+
+
+def test_shadow_candidate_is_scored_only_by_later_observed_quote(tmp_path):
+    outcome = SimpleNamespace(
+        accepted=True,
+        decision=TraderDecision.NO_TRADE,
+        proposal=None,
+        economic_accountability=_accountability(),
+        transcript=[{
+            "type": "research_result",
+            "round": 1,
+            "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY"}, "last": "500"}},
+        }],
+    )
+    observation = [
+        item for item in extract_economic_learning_observations(outcome, decision_cycle_id="shadow-entry")
+        if item["schema"] == "CODEX_SHADOW_CANDIDATE_V1"
+    ][0]
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        persist_economic_learning_observation(db, observation)
+        pending = load_pending_shadow_candidates(db)
+        matches = match_shadow_outcomes(
+            pending,
+            [{"type": "research_result", "round": 1, "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY"}, "last": "510"}}}],
+            current_cycle_id="shadow-exit",
+        )
+        assert len(matches) == 1
+        assert matches[0]["raw_return_pct"] == "2.0000"
+        persist_shadow_outcome(db, matches[0])
+        projection = build_economic_learning_projection(db)
+
+    assert projection["shadow"]["scored_count"] == 1
+    assert projection["shadow"]["pending_count"] == 0
+    assert projection["shadow"]["included_in_actual_pnl"] is False
 
 
 def record(**overrides):

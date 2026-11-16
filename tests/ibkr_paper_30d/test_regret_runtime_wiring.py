@@ -328,6 +328,31 @@ def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_pat
     learning = provider.received_context["economic_learning"]
     assert learning["status"] == "ADVISORY_OBSERVATION_ONLY"
     assert learning["actual"]["source_event_type"] == "MODEL_FILL_IMPORTED"
+    report = provider.received_context["economic_learning_report"]
+    assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
+    assert report["shadow"]["included_in_actual_pnl"] is False
+
+
+def test_economic_projection_failure_is_advisory_and_does_not_change_decision(tmp_path, monkeypatch):
+    import ibkr_paper_30d.autonomous_runtime as runtime
+
+    provider = EconomicContextProvider()
+    monkeypatch.setattr(
+        runtime,
+        "build_economic_learning_projection",
+        lambda database: (_ for _ in ()).throw(RuntimeError("tampered evidence")),
+    )
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        result = run_autonomous_cycle(
+            bundle("cycle-learning-failure"),
+            database=db,
+            provider=provider,
+            toolbox=QuoteToolbox(),
+        )
+
+    assert result["outcome"]["accepted"] is True
+    assert result["outcome"]["decision"] == "NO_TRADE"
+    assert provider.received_context["economic_learning"]["status"] == "UNAVAILABLE"
 
 
 def test_no_regret_for_no_trade_without_identifiable_candidate(tmp_path):

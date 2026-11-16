@@ -15,6 +15,7 @@ NO_CANDIDATE_SCHEMA = "CODEX_NO_IDENTIFIABLE_REJECTED_CANDIDATE_V1"
 RISK_DIAGNOSTICS_SCHEMA = "CODEX_RISK_DIAGNOSTICS_V1"
 ECONOMIC_HYPOTHESIS_SCHEMA = "CODEX_ECONOMIC_HYPOTHESIS_V1"
 SHADOW_CANDIDATE_SCHEMA = "CODEX_SHADOW_CANDIDATE_V1"
+SHADOW_OUTCOME_SCHEMA = "CODEX_SHADOW_OUTCOME_V1"
 
 IDENTIFIABLE_CANDIDATE_FIELDS = ("symbol",)
 
@@ -140,6 +141,7 @@ def extract_economic_learning_observations(
             "symbol": str(values.get("symbol") or ""),
             "sec_type": str(values.get("sec_type") or ""),
             "direction": str(values.get("direction") or "UNKNOWN"),
+            "action": str(values.get("action") or "").upper(),
             "thesis": str(values.get("thesis") or ""),
             "expected_holding_period": str(values.get("expected_holding_period") or ""),
             "invalidation_condition": str(values.get("invalidation_condition") or ""),
@@ -164,13 +166,38 @@ def extract_economic_learning_observations(
             }
         )
 
+    quote_observations: dict[str, dict[str, str]] = {}
+    for event in list(getattr(outcome, "transcript", ()) or ()):
+        if event.get("type") != "research_result":
+            continue
+        payload = dict(event.get("payload") or {})
+        if payload.get("success") is not True or str(payload.get("tool") or "") != "QUOTE":
+            continue
+        data = dict(payload.get("data") or {})
+        symbol = str((data.get("contract") or {}).get("symbol") or "").strip().upper()
+        price, source = _observable_quote_price(data)
+        if symbol and price is not None:
+            quote_observations[symbol] = {
+                "observed_value": price,
+                "price_source": source,
+                "source_event_sha256": sha256_json(event),
+            }
+
     accountability = getattr(outcome, "economic_accountability", None)
     if accountability is None:
         return observations
     for sleeve_row in accountability.sleeves:
         for index, candidate in enumerate(sleeve_row.strongest_alternatives_examined):
             values = candidate.model_dump(mode="json")
-            if not str(values.get("symbol") or "").strip():
+            entry_observation = quote_observations.get(
+                str(values.get("symbol") or "").strip().upper()
+            )
+            if (
+                not str(values.get("symbol") or "").strip()
+                or not values.get("evidence_refs")
+                or str(values.get("direction") or "UNKNOWN") == "UNKNOWN"
+                or entry_observation is None
+            ):
                 continue
             core = {
                 "schema": SHADOW_CANDIDATE_SCHEMA,
@@ -178,6 +205,7 @@ def extract_economic_learning_observations(
                 "capital_sleeve": sleeve_row.capital_sleeve.value,
                 "candidate_rank": index + 1,
                 "candidate": values,
+                "entry_observation": entry_observation,
                 "actual_fill": False,
                 "policy_status": "OBSERVATION",
             }
@@ -237,6 +265,95 @@ def persist_economic_learning_observation(db: Any, observation: dict[str, Any]) 
     return event_id
 
 
+def load_pending_shadow_candidates(db: Any) -> list[dict[str, Any]]:
+    resolved = {
+        str(observation.get("shadow_observation_id") or "")
+        for raw_payload, payload_sha256 in db.execute(
+            "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+            "WHERE event_type='shadow_candidate_outcome'"
+        ).fetchall()
+        for observation in [_observation_from_row(
+            canonical_bytes(_require_payload_integrity(raw_payload, payload_sha256, "SHADOW_OUTCOME")).decode("utf-8")
+        )]
+        if observation is not None
+    }
+    pending: list[dict[str, Any]] = []
+    for raw_payload, payload_sha256 in db.execute(
+        "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+        "WHERE event_type='shadow_candidate_observation' ORDER BY rowid"
+    ).fetchall():
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "SHADOW_CANDIDATE")
+        observation = payload.get("observation")
+        if isinstance(observation, dict) and str(observation.get("observation_id") or "") not in resolved:
+            pending.append(observation)
+    return pending
+
+
+def match_shadow_outcomes(
+    pending: list[dict[str, Any]], transcript: list[dict[str, Any]], *, current_cycle_id: str
+) -> list[dict[str, Any]]:
+    matches: list[dict[str, Any]] = []
+    for event in transcript:
+        if event.get("type") != "research_result":
+            continue
+        payload = dict(event.get("payload") or {})
+        if payload.get("success") is not True or str(payload.get("tool") or "") != "QUOTE":
+            continue
+        data = dict(payload.get("data") or {})
+        symbol = str((data.get("contract") or {}).get("symbol") or "").strip().upper()
+        price, price_source = _observable_quote_price(data)
+        if not symbol or price is None:
+            continue
+        for observation in pending:
+            candidate = dict(observation.get("candidate") or {})
+            if str(candidate.get("symbol") or "").strip().upper() != symbol:
+                continue
+            if str(observation.get("decision_cycle_id") or "") == str(current_cycle_id):
+                continue
+            entry = dict(observation.get("entry_observation") or {})
+            try:
+                entry_value = Decimal(str(entry.get("observed_value")))
+                exit_value = Decimal(str(price))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            direction = str(candidate.get("direction") or "UNKNOWN")
+            sign = Decimal("1") if direction == "LONG" else Decimal("-1") if direction == "SHORT" else None
+            if sign is None or entry_value <= 0:
+                continue
+            matches.append({
+                "schema": SHADOW_OUTCOME_SCHEMA,
+                "shadow_observation_id": str(observation.get("observation_id") or ""),
+                "decision_cycle_id": str(observation.get("decision_cycle_id") or ""),
+                "capital_sleeve": str(observation.get("capital_sleeve") or ""),
+                "method_family": str(candidate.get("method_family") or "UNCLASSIFIED"),
+                "symbol": symbol,
+                "direction": direction,
+                "entry_value": str(entry_value),
+                "observed_value": str(exit_value),
+                "raw_return_pct": str(((exit_value - entry_value) / entry_value * sign * Decimal("100")).quantize(Decimal("0.0001"))),
+                "observed_at_utc": _utc_now(),
+                "source_event_sha256": sha256_json(event),
+                "policy_status": "OBSERVATION",
+            })
+    return matches
+
+
+def persist_shadow_outcome(db: Any, observation: dict[str, Any]) -> str:
+    if observation.get("schema") != SHADOW_OUTCOME_SCHEMA:
+        raise ValueError("unknown shadow outcome schema")
+    payload = {
+        "decision_cycle_id": str(observation.get("decision_cycle_id") or ""),
+        "invocation_id": "observation-only",
+        "observation": observation,
+    }
+    event_id = str(new_uuid7())
+    db.execute(
+        "INSERT INTO autonomous_research_events(event_id,decision_cycle_id,invocation_id,round_index,event_type,payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?,?,?,?)",
+        (event_id, payload["decision_cycle_id"], "observation-only", 0, "shadow_candidate_outcome", canonical_bytes(payload).decode("utf-8"), sha256_json(payload), _utc_now()),
+    )
+    return event_id
+
+
 def build_economic_learning_projection(db: Any) -> dict[str, Any]:
     """Project actual after-cost results by model-authored method family.
 
@@ -246,10 +363,11 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
     """
 
     hypotheses: dict[str, dict[str, Any]] = {}
-    for (raw_payload,) in db.execute(
-        "SELECT payload_json FROM autonomous_research_events "
+    for raw_payload, payload_sha256 in db.execute(
+        "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
         "WHERE event_type='economic_hypothesis' ORDER BY rowid"
     ).fetchall():
+        _require_payload_integrity(raw_payload, payload_sha256, "ECONOMIC_HYPOTHESIS")
         observation = _observation_from_row(str(raw_payload))
         if observation is None:
             continue
@@ -260,16 +378,13 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
     # Historical accepted proposals predate economic_hypothesis events.  They
     # remain useful evidence when their exact proposal hash is already bound
     # to an order.  This is a read-only projection, not a backfill write.
-    for accepted, cycle_id, raw_payload in db.execute(
-        "SELECT accepted,decision_cycle_id,payload_json FROM trader_results "
+    for accepted, cycle_id, raw_payload, payload_sha256 in db.execute(
+        "SELECT accepted,decision_cycle_id,payload_json,payload_sha256 FROM trader_results "
         "WHERE accepted=1 ORDER BY rowid"
     ).fetchall():
         if int(accepted) != 1:
             continue
-        try:
-            result = json.loads(str(raw_payload))
-        except json.JSONDecodeError:
-            continue
+        result = _require_payload_integrity(raw_payload, payload_sha256, "TRADER_RESULT")
         proposal = result.get("proposal")
         if not isinstance(proposal, dict):
             continue
@@ -288,6 +403,7 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 "symbol": str(proposal.get("symbol") or ""),
                 "sec_type": str(proposal.get("sec_type") or ""),
                 "direction": str(proposal.get("direction") or "UNKNOWN"),
+                "action": str(proposal.get("action") or "").upper(),
                 "proposal_sha256": proposal_sha,
                 "historical_projection": True,
                 "policy_status": "OBSERVATION",
@@ -295,31 +411,61 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         )
 
     order_hypotheses: dict[str, dict[str, Any]] = {}
-    for order_ref, raw_payload in db.execute(
-        "SELECT order_ref,payload_json FROM experiment_order_registry ORDER BY sequence"
+    for order_ref, registry_action, registry_contract_id, raw_payload, payload_sha256 in db.execute(
+        "SELECT order_ref,action,contract_id,payload_json,payload_sha256 "
+        "FROM experiment_order_registry ORDER BY sequence"
     ).fetchall():
-        try:
-            payload = json.loads(str(raw_payload))
-        except json.JSONDecodeError:
-            continue
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "ORDER_REGISTRY")
         proposal_sha = str(payload.get("proposal_sha256") or "")
         hypothesis = hypotheses.get(proposal_sha)
         if hypothesis is not None:
-            order_hypotheses[str(order_ref)] = hypothesis
+            contract_identity = str(payload.get("contract_identity_sha256") or "")
+            action = str(registry_action or payload.get("action") or "").upper()
+            expected_action = str(hypothesis.get("action") or "").upper()
+            direction = str(hypothesis.get("direction") or "UNKNOWN").upper()
+            if expected_action and action != expected_action:
+                continue
+            if direction == "LONG" and action != "BUY":
+                continue
+            if direction == "SHORT" and action != "SELL":
+                continue
+            order_hypotheses[str(order_ref)] = {
+                "hypothesis": hypothesis,
+                "action": action,
+                "contract_identity_sha256": contract_identity,
+                "contract_id": int(registry_contract_id or payload.get("contract_id") or 0),
+            }
 
     fills: list[dict[str, Any]] = []
     if _table_exists(db, "sleeve_ledger_events"):
-        for sequence, sleeve, raw_payload in db.execute(
-            "SELECT sequence,sleeve,payload_json FROM sleeve_ledger_events "
-            "WHERE event_type='MODEL_FILL_IMPORTED' ORDER BY sequence"
-        ).fetchall():
-            try:
-                payload = json.loads(str(raw_payload))
-            except json.JSONDecodeError:
+        from .contract_ownership import ContractOwnershipStore
+        from .sleeve_ledger import SleeveLedgerStore
+
+        ledger_events = SleeveLedgerStore(db)._events()
+        ownership = ContractOwnershipStore(db).projection()
+        ownership_contract_ids = {
+            record.contract_identity_sha256: int(record.contract.con_id)
+            for record in (*ownership.active_contracts, *ownership.released_contracts)
+        }
+        adjustments: dict[str, Decimal] = {}
+        for event in ledger_events:
+            if event["event_type"] == "MODEL_FILL_COMMISSION_ADJUSTED":
+                execution_id = str(event.get("execution_id_sha256") or "")
+                if execution_id in adjustments:
+                    raise RuntimeError("ECONOMIC_LEARNING_COMMISSION_ADJUSTMENT_AMBIGUOUS")
+                adjustments[execution_id] = Decimal(str(event["effective_commission_usd"]))
+        for sequence, event in enumerate(ledger_events, start=1):
+            if event["event_type"] != "MODEL_FILL_IMPORTED":
                 continue
-            fill = payload.get("fill")
+            fill = event.get("fill")
             if isinstance(fill, dict):
-                fills.append({**fill, "sequence": int(sequence), "sleeve": str(sleeve)})
+                execution_id = str(fill.get("execution_id_sha256") or event.get("execution_id_sha256") or "")
+                effective = adjustments.get(execution_id)
+                initial = Decimal(str(fill.get("commission_usd") or "0"))
+                if effective is None and initial == 0:
+                    fills.append({**fill, "sequence": sequence, "sleeve": str(event["sleeve"]), "commission_unresolved": True})
+                else:
+                    fills.append({**fill, "sequence": sequence, "sleeve": str(event["sleeve"]), "commission_usd": str(effective if effective is not None else initial), "closed_at_utc": str(event.get("created_at_utc") or "")})
 
     exclusions: dict[str, int] = {}
     positions: dict[tuple[str, str], dict[str, Any]] = {}
@@ -329,6 +475,9 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         exclusions[reason] = exclusions.get(reason, 0) + 1
 
     for fill in fills:
+        if fill.get("commission_unresolved"):
+            exclude("MODEL_FILL_COMMISSION_UNRESOLVED")
+            continue
         try:
             quantity = Decimal(str(fill.get("quantity") or "0"))
             price = Decimal(str(fill.get("price") or "0"))
@@ -348,11 +497,25 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         )
         state = positions.get(key)
         order_ref = str(fill.get("order_ref") or "")
-        linked = order_hypotheses.get(order_ref)
+        binding = order_hypotheses.get(order_ref)
+        linked = binding.get("hypothesis") if binding else None
         if state is None:
             if linked is None:
                 positions[key] = {"unmatched": True, "quantity": signed}
                 exclude("UNMATCHED_OPENING_FILL")
+                continue
+            if binding.get("action") != action:
+                exclude("ORDER_BINDING_ACTION_MISMATCH")
+                continue
+            bound_contract = str(binding.get("contract_identity_sha256") or "")
+            bound_contract_id = int(binding.get("contract_id") or 0)
+            contract_matches = (
+                bound_contract == key[1]
+                if bound_contract
+                else ownership_contract_ids.get(key[1]) == bound_contract_id
+            )
+            if not contract_matches:
+                exclude("ORDER_BINDING_CONTRACT_MISMATCH")
                 continue
             positions[key] = {
                 "unmatched": False,
@@ -409,6 +572,7 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                         "gross_pnl": state["gross_pnl"],
                         "fees": state["fees"],
                         "net_pnl": state["gross_pnl"] - state["fees"],
+                        "closed_at_utc": str(fill.get("closed_at_utc") or ""),
                     }
                 )
             positions.pop(key, None)
@@ -450,6 +614,15 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                     if losses
                     else None
                 ),
+                "payoff_ratio": (
+                    f"{(sum(wins, Decimal('0')) / len(wins)) / abs(sum(losses, Decimal('0')) / len(losses)):.4f}"
+                    if wins and losses
+                    else None
+                ),
+                "last_closed_at_utc": max(
+                    (str(trade.get("closed_at_utc") or "") for trade in trades),
+                    default="",
+                ) or None,
                 "uncertainty": "DESCRIPTIVE_SMALL_SAMPLE_NO_POLICY_CONCLUSION",
             }
         )
@@ -460,6 +633,28 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
             "WHERE event_type='shadow_candidate_observation'"
         ).fetchone()[0]
     )
+    shadow_outcomes: list[dict[str, Any]] = []
+    for raw_payload, payload_sha256 in db.execute(
+        "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+        "WHERE event_type='shadow_candidate_outcome' ORDER BY rowid"
+    ).fetchall():
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "SHADOW_OUTCOME")
+        observation = payload.get("observation")
+        if isinstance(observation, dict):
+            shadow_outcomes.append(observation)
+    shadow_groups: dict[tuple[str, str], list[Decimal]] = {}
+    for outcome in shadow_outcomes:
+        try:
+            value = Decimal(str(outcome.get("raw_return_pct")))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        shadow_groups.setdefault(
+            (
+                str(outcome.get("capital_sleeve") or ""),
+                str(outcome.get("method_family") or "UNCLASSIFIED"),
+            ),
+            [],
+        ).append(value)
     return {
         "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
         "status": "ADVISORY_OBSERVATION_ONLY",
@@ -470,8 +665,20 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         },
         "shadow": {
             "candidate_count": shadow_count,
-            "scored_count": 0,
-            "status": "PENDING_EXACT_OUTCOME_MATCHING",
+            "scored_count": len(shadow_outcomes),
+            "pending_count": max(shadow_count - len(shadow_outcomes), 0),
+            "families": [
+                {
+                    "capital_sleeve": sleeve,
+                    "method_family": family,
+                    "scored_count": len(values),
+                    "average_raw_return_pct": str(
+                        (sum(values, Decimal("0")) / len(values)).quantize(Decimal("0.0001"))
+                    ),
+                }
+                for (sleeve, family), values in sorted(shadow_groups.items())
+            ],
+            "status": "OBSERVATIONAL_NON_FILL_EVIDENCE",
             "included_in_actual_pnl": False,
         },
         "exclusions": dict(sorted(exclusions.items())),
@@ -482,6 +689,18 @@ def _table_exists(db: Any, table: str) -> bool:
     return db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
     ).fetchone() is not None
+
+
+def _require_payload_integrity(
+    raw_payload: Any, stored_sha256: Any, label: str
+) -> dict[str, Any]:
+    try:
+        payload = json.loads(str(raw_payload))
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"{label}_JSON_INVALID") from exc
+    if not isinstance(payload, dict) or sha256_json(payload) != str(stored_sha256):
+        raise RuntimeError(f"{label}_PAYLOAD_HASH_MISMATCH")
+    return payload
 
 
 def _decimal_string(value: Decimal) -> str:
