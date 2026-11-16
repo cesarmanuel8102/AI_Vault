@@ -1113,6 +1113,83 @@ def test_physical_canary_balanced_fills_and_no_exposure_becomes_flat(tmp_path):
     assert projection.state is PhysicalCanaryState.FLAT_RECONCILED
 
 
+def test_physical_canary_accepts_linked_position_exit_order_ref(tmp_path):
+    entry_ref = "codex-ibkr-paper-30d-physical-regular-regular-e2e-1"
+    cycle_id = "cycle-01a1e5cb-787f-7ff4-a21f-0efdab24898e"
+    exit_ref = "codex-ibkr-paper-30d-p-0efdab24898e"
+    with Database.open(tmp_path / "physical-canary-linked-exit.sqlite3") as db:
+        store = _broker_bound_physical_canary(db)
+        bundle_id = f"bundle-{cycle_id}"
+        invocation_id = "invocation-linked-exit"
+        db.execute(
+            "INSERT INTO trader_input_bundles(bundle_id,decision_cycle_id,payload_json,"
+            "payload_sha256,created_at_utc) VALUES(?,?,?,?,?)",
+            (bundle_id, cycle_id, "{}", "1" * 64, "2026-11-16T19:20:00Z"),
+        )
+        db.execute(
+            "INSERT INTO trader_invocations(invocation_id,decision_cycle_id,bundle_id,"
+            "payload_json,payload_sha256,created_at_utc) VALUES(?,?,?,?,?,?)",
+            (invocation_id, cycle_id, bundle_id, "{}", "2" * 64, "2026-11-16T19:20:01Z"),
+        )
+        result_payload = json.dumps(
+            {
+                "accepted": True,
+                "decision": "CLOSE_POSITION",
+                "decision_cycle_id": cycle_id,
+                "position_action": {"contract_id": 756733},
+                "validation": "PASS",
+            }
+        )
+        db.execute(
+            "INSERT INTO trader_results(result_id,invocation_id,decision_cycle_id,accepted,"
+            "accepted_cycle_key,payload_json,payload_sha256,created_at_utc) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "result-linked-exit",
+                invocation_id,
+                cycle_id,
+                1,
+                cycle_id,
+                result_payload,
+                "3" * 64,
+                "2026-11-16T19:20:02Z",
+            ),
+        )
+        db.execute(
+            "INSERT INTO experiment_order_registry(registry_id,order_ref,client_order_id,"
+            "perm_id,ibkr_order_id,contract_id,action,quantity,payload_json,payload_sha256,"
+            "created_at_utc) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "registry-linked-exit",
+                exit_ref,
+                1156,
+                862670636,
+                1156,
+                756733,
+                "SELL",
+                "1",
+                json.dumps({"lifecycle_event": "BROKER_BOUND"}),
+                "4" * 64,
+                "2026-11-16T19:21:16Z",
+            ),
+        )
+        subject = object.__new__(AutonomousStateBuilder)
+        subject.db = db
+        subject._latest_executions = [
+            {"orderRef": entry_ref, "side": "BUY", "quantity": "1"},
+            {"orderRef": exit_ref, "side": "SELL", "quantity": "1"},
+        ]
+
+        subject._reconcile_physical_canary_lifecycle(
+            open_orders=[], positions=[]
+        )
+
+        projection = store.projection("regular-e2e-1")
+
+    assert projection is not None
+    assert projection.state is PhysicalCanaryState.FLAT_RECONCILED
+
+
 def test_physical_canary_absence_without_fill_does_not_infer_flat(tmp_path):
     with Database.open(tmp_path / "physical-canary-no-inference.sqlite3") as db:
         store = _broker_bound_physical_canary(db)

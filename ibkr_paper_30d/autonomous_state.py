@@ -2345,10 +2345,45 @@ class AutonomousStateBuilder:
                     evidence={"reason_code": "PHYSICAL_CANARY_IDENTITY_UNRESOLVED"},
                 )
             return
+        canary_order_refs = {order_ref}
+        result_rows = self.db.execute(
+            "SELECT decision_cycle_id,payload_json,created_at_utc "
+            "FROM trader_results WHERE accepted=1 ORDER BY created_at_utc",
+        ).fetchall()
+        for decision_cycle_id, payload_json, created_at_utc in result_rows:
+            try:
+                created_at = datetime.fromisoformat(
+                    str(created_at_utc).replace("Z", "+00:00")
+                )
+                payload = json.loads(str(payload_json))
+                position_action = payload.get("position_action") or {}
+                candidate_ref = (
+                    f"{EXPERIMENT_ORDER_PREFIX}-p-"
+                    f"{str(decision_cycle_id)[-12:]}"
+                )
+                linked = (
+                    created_at >= projection.directive.requested_at_utc
+                    and str(payload.get("validation") or "") == "PASS"
+                    and str(payload.get("decision") or "")
+                    in {"CLOSE_POSITION", "REDUCE_POSITION"}
+                    and int(position_action.get("contract_id") or 0)
+                    == contract_id
+                )
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if not linked:
+                continue
+            registry_row = self.db.execute(
+                "SELECT 1 FROM experiment_order_registry "
+                "WHERE order_ref=? AND contract_id=? LIMIT 1",
+                (candidate_ref, contract_id),
+            ).fetchone()
+            if registry_row is not None:
+                canary_order_refs.add(candidate_ref)
         matching_orders = [
             item
             for item in open_orders
-            if str(item.get("orderRef") or "") == order_ref
+            if str(item.get("orderRef") or "") in canary_order_refs
         ]
         matching_positions = []
         for item in positions:
@@ -2363,7 +2398,7 @@ class AutonomousStateBuilder:
         matching_fills = [
             item
             for item in getattr(self, "_latest_executions", ())
-            if str(item.get("orderRef") or "") == order_ref
+            if str(item.get("orderRef") or "") in canary_order_refs
         ]
         if matching_positions:
             if projection.state is not PhysicalCanaryState.ACTIVE_MANAGEMENT:
