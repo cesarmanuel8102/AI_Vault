@@ -14,6 +14,7 @@ from .continuity_reporting import ContinuityReviewGate
 from .decision_diagnostics import (
     build_risk_diagnostics,
     build_economic_learning_projection,
+    EconomicLearningIntegrityError,
     extract_economic_learning_observations,
     extract_regret_observations,
     load_pending_regret_records,
@@ -328,6 +329,8 @@ def run_autonomous_cycle(
             context["economic_learning_report"] = build_economic_learning_report(
                 learning_projection
             )
+        except EconomicLearningIntegrityError:
+            raise
         except Exception as exc:
             context["economic_learning"] = {
                 "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",

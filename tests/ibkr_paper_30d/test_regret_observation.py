@@ -129,7 +129,7 @@ def test_economic_learning_extracts_trade_hypothesis_and_separate_shadow_candida
             "payload": {
                 "tool": "QUOTE",
                 "success": True,
-                "data": {"contract": {"symbol": "SPY"}, "bid": "500", "ask": "500.20"},
+                "data": {"contract": {"symbol": "SPY", "secType": "STK"}, "bid": "500", "ask": "500.20"},
             },
         }],
     )
@@ -435,6 +435,34 @@ def test_economic_projection_excludes_wrong_contract_binding(tmp_path):
     assert projection["exclusions"]["ORDER_BINDING_CONTRACT_MISMATCH"] == 1
 
 
+def test_economic_projection_reports_losing_trade_payoff_and_recency(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(db, cycle="cycle-loss", family="FAMILY", symbol="NVDA")
+        _bind_entry_order(db, observation=observation, order_ref="entry-loss")
+        store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, _model_fill(execution="b", order_ref="entry-loss", contract="b", action="BUY", price="100"))
+        store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, _model_fill(execution="c", order_ref="exit-loss", contract="b", action="SELL", price="90"))
+        projection = build_economic_learning_projection(db)
+
+    family = projection["actual"]["families"][0]
+    assert family["net_pnl_usd"] == "-22.00"
+    assert family["average_loss_usd"] == "-22.00"
+    assert family["payoff_ratio"] is None
+    assert family["last_closed_at_utc"] is not None
+
+
+def test_economic_projection_excludes_entry_action_mismatch(tmp_path):
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        store = _install_multi_universe(db)
+        observation = _persist_hypothesis(db, cycle="cycle-action", family="FAMILY", symbol="NVDA")
+        _bind_entry_order(db, observation=observation, order_ref="entry-action", action="BUY")
+        store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, _model_fill(execution="d", order_ref="entry-action", contract="b", action="SELL", price="100"))
+        projection = build_economic_learning_projection(db)
+
+    assert projection["actual"]["families"] == []
+    assert projection["exclusions"]["ORDER_BINDING_ACTION_MISMATCH"] == 1
+
+
 def test_shadow_candidate_requires_real_ex_ante_evidence():
     candidate = EconomicCandidateAssessment(
         symbol="NVDA",
@@ -495,7 +523,7 @@ def test_shadow_candidate_is_scored_only_by_later_observed_quote(tmp_path):
         transcript=[{
             "type": "research_result",
             "round": 1,
-            "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY"}, "last": "500"}},
+            "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY", "secType": "STK"}, "last": "500"}},
         }],
     )
     observation = [
@@ -507,7 +535,7 @@ def test_shadow_candidate_is_scored_only_by_later_observed_quote(tmp_path):
         pending = load_pending_shadow_candidates(db)
         matches = match_shadow_outcomes(
             pending,
-            [{"type": "research_result", "round": 1, "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY"}, "last": "510"}}}],
+            [{"type": "research_result", "round": 1, "payload": {"tool": "QUOTE", "success": True, "data": {"contract": {"symbol": "SPY", "secType": "STK"}, "last": "510"}}}],
             current_cycle_id="shadow-exit",
         )
         assert len(matches) == 1

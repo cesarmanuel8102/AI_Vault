@@ -20,6 +20,10 @@ SHADOW_OUTCOME_SCHEMA = "CODEX_SHADOW_OUTCOME_V1"
 IDENTIFIABLE_CANDIDATE_FIELDS = ("symbol",)
 
 
+class EconomicLearningIntegrityError(RuntimeError):
+    """Canonical economic evidence failed structural integrity validation."""
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -181,6 +185,7 @@ def extract_economic_learning_observations(
                 "observed_value": price,
                 "price_source": source,
                 "source_event_sha256": sha256_json(event),
+                "contract_identity": _shadow_contract_identity(data.get("contract") or {}),
             }
 
     accountability = getattr(outcome, "economic_accountability", None)
@@ -304,6 +309,7 @@ def match_shadow_outcomes(
         price, price_source = _observable_quote_price(data)
         if not symbol or price is None:
             continue
+        observed_identity = _shadow_contract_identity(data.get("contract") or {})
         for observation in pending:
             candidate = dict(observation.get("candidate") or {})
             if str(candidate.get("symbol") or "").strip().upper() != symbol:
@@ -311,6 +317,8 @@ def match_shadow_outcomes(
             if str(observation.get("decision_cycle_id") or "") == str(current_cycle_id):
                 continue
             entry = dict(observation.get("entry_observation") or {})
+            if not observed_identity or observed_identity != entry.get("contract_identity"):
+                continue
             try:
                 entry_value = Decimal(str(entry.get("observed_value")))
                 exit_value = Decimal(str(price))
@@ -416,6 +424,12 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         "FROM experiment_order_registry ORDER BY sequence"
     ).fetchall():
         payload = _require_payload_integrity(raw_payload, payload_sha256, "ORDER_REGISTRY")
+        if str(payload.get("order_ref") or order_ref) != str(order_ref):
+            raise EconomicLearningIntegrityError("ORDER_REGISTRY_COLUMN_PAYLOAD_MISMATCH")
+        if str(payload.get("action") or registry_action).upper() != str(registry_action or "").upper():
+            raise EconomicLearningIntegrityError("ORDER_REGISTRY_COLUMN_PAYLOAD_MISMATCH")
+        if int(payload.get("contract_id") or registry_contract_id or 0) != int(registry_contract_id or 0):
+            raise EconomicLearningIntegrityError("ORDER_REGISTRY_COLUMN_PAYLOAD_MISMATCH")
         proposal_sha = str(payload.get("proposal_sha256") or "")
         hypothesis = hypotheses.get(proposal_sha)
         if hypothesis is not None:
@@ -429,22 +443,30 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 continue
             if direction == "SHORT" and action != "SELL":
                 continue
-            order_hypotheses[str(order_ref)] = {
+            candidate_binding = {
                 "hypothesis": hypothesis,
                 "action": action,
                 "contract_identity_sha256": contract_identity,
                 "contract_id": int(registry_contract_id or payload.get("contract_id") or 0),
+                "contract": dict(payload.get("contract") or {}),
             }
+            existing_binding = order_hypotheses.get(str(order_ref))
+            if existing_binding is not None and existing_binding != candidate_binding:
+                raise EconomicLearningIntegrityError("ORDER_REGISTRY_BINDING_AMBIGUOUS")
+            order_hypotheses[str(order_ref)] = candidate_binding
 
     fills: list[dict[str, Any]] = []
     if _table_exists(db, "sleeve_ledger_events"):
         from .contract_ownership import ContractOwnershipStore
         from .sleeve_ledger import SleeveLedgerStore
 
-        ledger_events = SleeveLedgerStore(db)._events()
-        ownership = ContractOwnershipStore(db).projection()
-        ownership_contract_ids = {
-            record.contract_identity_sha256: int(record.contract.con_id)
+        try:
+            ledger_events = SleeveLedgerStore(db)._events()
+            ownership = ContractOwnershipStore(db).projection()
+        except RuntimeError as exc:
+            raise EconomicLearningIntegrityError(str(exc)) from exc
+        ownership_records = {
+            record.contract_identity_sha256: record
             for record in (*ownership.active_contracts, *ownership.released_contracts)
         }
         adjustments: dict[str, Decimal] = {}
@@ -512,7 +534,11 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
             contract_matches = (
                 bound_contract == key[1]
                 if bound_contract
-                else ownership_contract_ids.get(key[1]) == bound_contract_id
+                else _registry_contract_matches_owner(
+                    dict(binding.get("contract") or {}),
+                    ownership_records.get(key[1]),
+                    bound_contract_id,
+                )
             )
             if not contract_matches:
                 exclude("ORDER_BINDING_CONTRACT_MISMATCH")
@@ -697,10 +723,36 @@ def _require_payload_integrity(
     try:
         payload = json.loads(str(raw_payload))
     except (TypeError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"{label}_JSON_INVALID") from exc
+        raise EconomicLearningIntegrityError(f"{label}_JSON_INVALID") from exc
     if not isinstance(payload, dict) or sha256_json(payload) != str(stored_sha256):
-        raise RuntimeError(f"{label}_PAYLOAD_HASH_MISMATCH")
+        raise EconomicLearningIntegrityError(f"{label}_PAYLOAD_HASH_MISMATCH")
     return payload
+
+
+def _shadow_contract_identity(contract: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(contract, dict):
+        return {}
+    identity = {
+        key: str(contract.get(key) or "").upper()
+        for key in ("symbol", "secType", "lastTradeDateOrContractMonth", "strike", "right", "exchange", "currency")
+    }
+    identity["conId"] = int(contract.get("conId") or 0)
+    return identity if identity["symbol"] and identity["secType"] else {}
+
+
+def _registry_contract_matches_owner(contract: dict[str, Any], owner: Any, contract_id: int) -> bool:
+    if owner is None or int(owner.contract.con_id) != int(contract_id):
+        return False
+    attributes = dict(contract.get("attributes") or {})
+    values = {**contract, **attributes}
+    checks = (
+        (str(values.get("secType") or "").upper(), str(owner.contract.security_type).upper()),
+        (str(values.get("currency") or "").upper(), str(owner.contract.currency).upper()),
+        (str(values.get("exchange") or "").upper(), str(owner.contract.exchange).upper()),
+        (str(values.get("localSymbol") or "").upper(), str(owner.contract.local_symbol or "").upper()),
+        (str(values.get("tradingClass") or "").upper(), str(owner.contract.trading_class or "").upper()),
+    )
+    return all(left == right for left, right in checks)
 
 
 def _decimal_string(value: Decimal) -> str:

@@ -333,14 +333,14 @@ def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_pat
     assert report["shadow"]["included_in_actual_pnl"] is False
 
 
-def test_economic_projection_failure_is_advisory_and_does_not_change_decision(tmp_path, monkeypatch):
+def test_analytical_projection_failure_is_advisory_and_does_not_change_decision(tmp_path, monkeypatch):
     import ibkr_paper_30d.autonomous_runtime as runtime
 
     provider = EconomicContextProvider()
     monkeypatch.setattr(
         runtime,
         "build_economic_learning_projection",
-        lambda database: (_ for _ in ()).throw(RuntimeError("tampered evidence")),
+        lambda database: (_ for _ in ()).throw(ValueError("analytical calculation failed")),
     )
     with Database.open(tmp_path / "autonomous.sqlite3") as db:
         result = run_autonomous_cycle(
@@ -353,6 +353,28 @@ def test_economic_projection_failure_is_advisory_and_does_not_change_decision(tm
     assert result["outcome"]["accepted"] is True
     assert result["outcome"]["decision"] == "NO_TRADE"
     assert provider.received_context["economic_learning"]["status"] == "UNAVAILABLE"
+
+
+def test_integrity_projection_failure_stops_before_provider_invocation(tmp_path, monkeypatch):
+    import ibkr_paper_30d.autonomous_runtime as runtime
+    from ibkr_paper_30d.decision_diagnostics import EconomicLearningIntegrityError
+
+    provider = EconomicContextProvider()
+    monkeypatch.setattr(
+        runtime,
+        "build_economic_learning_projection",
+        lambda database: (_ for _ in ()).throw(EconomicLearningIntegrityError("HASH_MISMATCH")),
+    )
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        with pytest.raises(EconomicLearningIntegrityError, match="HASH_MISMATCH"):
+            run_autonomous_cycle(
+                bundle("cycle-integrity-failure"),
+                database=db,
+                provider=provider,
+                toolbox=QuoteToolbox(),
+            )
+
+    assert provider.received_context is None
 
 
 def test_no_regret_for_no_trade_without_identifiable_candidate(tmp_path):
