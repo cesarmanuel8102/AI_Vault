@@ -20,7 +20,10 @@ def test_what_if_without_broker_response_has_a_real_deadline():
             async def whatIfOrderAsync(self, contract, order):
                 await asyncio.Future()
         broker = SilentBroker()
-        toolbox = IBKRResearchToolbox(timeout_seconds=0.02)
+        toolbox = IBKRResearchToolbox(
+            timeout_seconds=0.02,
+            what_if_timeout_seconds=0.02,
+        )
         try:
             toolbox._request_what_if(broker, Contract(), Order(whatIf=True, transmit=True))
         except TimeoutError:
@@ -32,6 +35,27 @@ def test_what_if_without_broker_response_has_a_real_deadline():
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=5,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_what_if_uses_a_dedicated_longer_bounded_deadline():
+    from ib_insync import Contract, Order
+    from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
+
+    class CapturingBroker:
+        RequestTimeout = 7.0
+
+        def whatIfOrder(self, _contract, _order):
+            assert self.RequestTimeout == 30.0
+            return _order_state()
+
+    broker = CapturingBroker()
+    toolbox = IBKRResearchToolbox(timeout_seconds=12.0)
+    toolbox._request_what_if(
+        broker,
+        Contract(),
+        Order(whatIf=True, transmit=True),
+    )
+    assert broker.RequestTimeout == 7.0
 
 
 def test_missing_what_if_fields_never_claim_computed_economics():
@@ -56,6 +80,12 @@ def test_missing_what_if_fields_never_claim_computed_economics():
 def test_research_request_deadline_must_be_finite_positive(timeout):
     with pytest.raises(ValueError, match="finite positive"):
         IBKRResearchToolbox(timeout_seconds=timeout)
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan")])
+def test_what_if_deadline_must_be_finite_positive(timeout):
+    with pytest.raises(ValueError, match="what-if timeout must be finite positive"):
+        IBKRResearchToolbox(what_if_timeout_seconds=timeout)
 
 
 def test_what_if_timeout_is_actionable_without_transmitting_an_order():

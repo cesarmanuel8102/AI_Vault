@@ -259,6 +259,7 @@ class IBKRResearchToolbox:
         client_id_min: int = 19800,
         client_id_max: int = 19899,
         timeout_seconds: float = 12.0,
+        what_if_timeout_seconds: float = 30.0,
         declared_options_level: int | None = None,
         expected_account_hash: str | None = None,
         persistent_session: bool = False,
@@ -267,11 +268,17 @@ class IBKRResearchToolbox:
             raise ValueError("autonomous research requires local IBKR paper Gateway :4002")
         if not Decimal(str(timeout_seconds)).is_finite() or timeout_seconds <= 0:
             raise ValueError("research timeout must be finite positive")
+        if (
+            not Decimal(str(what_if_timeout_seconds)).is_finite()
+            or what_if_timeout_seconds <= 0
+        ):
+            raise ValueError("what-if timeout must be finite positive")
         self.host = host
         self.port = port
         self.client_id_min = client_id_min
         self.client_id_max = client_id_max
         self.timeout_seconds = timeout_seconds
+        self.what_if_timeout_seconds = what_if_timeout_seconds
         self.declared_options_level = declared_options_level
         self.persistent_session = bool(persistent_session)
         self._persistent_session_lock = threading.RLock()
@@ -2405,7 +2412,7 @@ class IBKRResearchToolbox:
         previous_timeout = getattr(broker, "RequestTimeout", 0)
         try:
             # connect(timeout=...) does not bound synchronous IB API requests.
-            broker.RequestTimeout = self.timeout_seconds
+            broker.RequestTimeout = self.what_if_timeout_seconds
             return broker.whatIfOrder(contract, order)
         finally:
             broker.RequestTimeout = previous_timeout
