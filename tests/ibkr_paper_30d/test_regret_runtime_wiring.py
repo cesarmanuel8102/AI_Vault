@@ -36,6 +36,15 @@ class SequenceProvider:
         return self.turns.pop(0)
 
 
+class EconomicContextProvider:
+    def __init__(self):
+        self.received_context = None
+
+    def next_turn(self, request, bundle, history, toolbox_manifest):
+        self.received_context = self.workspace_context
+        return no_trade_turn()
+
+
 class RejectingToolbox:
     """Toolbox whose validate_proposal always blocks, like a broker
     feasibility rejection."""
@@ -303,6 +312,22 @@ def test_runtime_persists_accepted_trade_hypothesis_without_changing_execution(t
     observation = observation_payload(rows[0])
     assert observation["method_family"] == "LIQUID_MOMENTUM_CONTINUATION"
     assert observation["symbol"] == "NVDA"
+
+
+def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_path):
+    provider = EconomicContextProvider()
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        result = run_autonomous_cycle(
+            bundle("cycle-learning-context"),
+            database=db,
+            provider=provider,
+            toolbox=QuoteToolbox(),
+        )
+
+    assert result["outcome"]["accepted"] is True
+    learning = provider.received_context["economic_learning"]
+    assert learning["status"] == "ADVISORY_OBSERVATION_ONLY"
+    assert learning["actual"]["source_event_type"] == "MODEL_FILL_IMPORTED"
 
 
 def test_no_regret_for_no_trade_without_identifiable_candidate(tmp_path):

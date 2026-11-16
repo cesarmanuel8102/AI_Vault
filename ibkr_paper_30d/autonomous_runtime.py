@@ -13,6 +13,7 @@ from .canonical import canonical_bytes, sha256_json
 from .continuity_reporting import ContinuityReviewGate
 from .decision_diagnostics import (
     build_risk_diagnostics,
+    build_economic_learning_projection,
     extract_economic_learning_observations,
     extract_regret_observations,
     load_pending_regret_records,
@@ -310,11 +311,26 @@ def run_autonomous_cycle(
         else:
             provider.first_process_bootstrap = bootstrap
         provider._autonomy_bootstrap_initialized = True
+    context = dict(getattr(provider, "workspace_context", None) or {})
     workspace_summary = getattr(toolbox, "workspace_summary", None)
     if callable(workspace_summary):
-        context = workspace_summary()
-        if context is not None:
-            provider.workspace_context = context
+        workspace_value = workspace_summary()
+        if workspace_value is not None:
+            context.update(dict(workspace_value))
+    if database is not None:
+        try:
+            context["economic_learning"] = build_economic_learning_projection(
+                database
+            )
+        except Exception as exc:
+            context["economic_learning"] = {
+                "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+                "status": "UNAVAILABLE",
+                "reason_code": "ANALYTICAL_PROJECTION_FAILED",
+                "error_class": type(exc).__name__,
+            }
+    if context:
+        provider.workspace_context = context
     lifecycle_token = None
     if provider_lifecycle is not None:
         if not callable(broker_time_reader):

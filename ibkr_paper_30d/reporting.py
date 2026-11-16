@@ -321,6 +321,41 @@ def build_multi_universe_performance_report(
     }
 
 
+def build_economic_learning_report(
+    projection: Mapping[str, object],
+) -> dict[str, object]:
+    """Render the advisory economic projection without mixing evidence classes."""
+
+    if projection.get("schema") != "CODEX_ECONOMIC_LEARNING_PROJECTION_V1":
+        raise ValueError("economic learning projection schema required")
+    actual = dict(projection.get("actual") or {})
+    families = [dict(item) for item in (actual.get("families") or [])]
+    actual_net = sum(
+        (Decimal(str(item.get("net_pnl_usd") or "0")) for item in families),
+        Decimal("0"),
+    )
+    actual_fees = sum(
+        (Decimal(str(item.get("fees_usd") or "0")) for item in families),
+        Decimal("0"),
+    )
+    shadow = dict(projection.get("shadow") or {})
+    shadow["included_in_actual_pnl"] = False
+    return {
+        "schema": "CODEX_ECONOMIC_LEARNING_REPORT_V1",
+        "status": str(projection.get("status") or "UNAVAILABLE"),
+        "policy_effect": "NONE_ADVISORY_ONLY",
+        "actual_source_event_type": actual.get("source_event_type"),
+        "actual_closed_trade_count": int(actual.get("closed_trade_count") or 0),
+        "actual_net_pnl_usd": str(actual_net.quantize(Decimal("0.01"))),
+        "actual_fees_usd": str(actual_fees.quantize(Decimal("0.01"))),
+        "method_families": families,
+        "shadow": shadow,
+        "benchmark_gap": "UNAVAILABLE_NOT_FABRICATED",
+        "capital_utilization": "UNAVAILABLE_FROM_CLOSED_FILL_PROJECTION",
+        "exclusions": dict(projection.get("exclusions") or {}),
+    }
+
+
 def build_supervision_first_pilot_report(
     evidence: Mapping[str, object],
     *,

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from ibkr_paper_30d.reporting import (
+    build_economic_learning_report,
     build_multi_universe_performance_report,
     build_supervision_first_pilot_report,
 )
@@ -143,6 +144,48 @@ def test_multi_universe_report_preserves_history_and_sleeve_separation() -> None
     assert report["aggregate_currency_balances"]["EUR"] == "17.00"
     assert report["capital_rebased"] is False
     assert report["cross_sleeve_netting"] is False
+
+
+def test_economic_learning_report_keeps_actual_and_shadow_results_separate() -> None:
+    projection = {
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "status": "ADVISORY_OBSERVATION_ONLY",
+        "actual": {
+            "source_event_type": "MODEL_FILL_IMPORTED",
+            "closed_trade_count": 2,
+            "families": [
+                {
+                    "capital_sleeve": "REGULAR_SLEEVE",
+                    "method_family": "BREAKOUT",
+                    "closed_trade_count": 2,
+                    "net_pnl_usd": "12.50",
+                    "expectancy_usd": "6.25",
+                    "fees_usd": "3.00",
+                    "win_rate": "0.5000",
+                    "average_win_usd": "20.00",
+                    "average_loss_usd": "-7.50",
+                    "uncertainty": "DESCRIPTIVE_SMALL_SAMPLE_NO_POLICY_CONCLUSION",
+                }
+            ],
+        },
+        "shadow": {
+            "candidate_count": 4,
+            "scored_count": 0,
+            "status": "PENDING_EXACT_OUTCOME_MATCHING",
+            "included_in_actual_pnl": False,
+        },
+        "exclusions": {"OPEN_POSITION_NOT_CLOSED": 1},
+    }
+
+    report = build_economic_learning_report(projection)
+
+    assert report["schema"] == "CODEX_ECONOMIC_LEARNING_REPORT_V1"
+    assert report["actual_net_pnl_usd"] == "12.50"
+    assert report["actual_fees_usd"] == "3.00"
+    assert report["shadow"]["included_in_actual_pnl"] is False
+    assert report["benchmark_gap"] == "UNAVAILABLE_NOT_FABRICATED"
+    assert report["capital_utilization"] == "UNAVAILABLE_FROM_CLOSED_FILL_PROJECTION"
+    assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
 
 
 def test_supervision_first_pilot_report_passes_only_complete_hash_bound_evidence() -> None:
