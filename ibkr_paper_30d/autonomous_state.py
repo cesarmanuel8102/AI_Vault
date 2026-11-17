@@ -647,7 +647,25 @@ class AutonomousStateBuilder:
             if not matching_authority:
                 continue
             contract_id = int(event.get("contract_id") or 0)
-            candidates = by_con_id.get(contract_id, [])
+            authority_contracts = {
+                str(item.get("contract_identity_sha256") or "")
+                for item in matching_authority
+            }
+            authority_sleeves = {
+                str(item.get("capital_sleeve") or "")
+                for item in matching_authority
+            }
+            if len(authority_contracts) != 1 or len(authority_sleeves) != 1:
+                reasons.append(f"MODEL_FILL_AUTHORITY_AMBIGUOUS:{contract_id}")
+                continue
+            authority_contract = next(iter(authority_contracts))
+            authority_sleeve = next(iter(authority_sleeves))
+            candidates = [
+                item
+                for item in by_con_id.get(contract_id, [])
+                if item.contract_identity_sha256 == authority_contract
+                and item.sleeve.value == authority_sleeve
+            ]
             identities = {
                 (item.contract_identity_sha256, item.sleeve.value)
                 for item in candidates
@@ -657,14 +675,6 @@ class AutonomousStateBuilder:
                 continue
             contract_sha, sleeve_value = next(iter(identities))
             sleeve = CapitalSleeve(sleeve_value)
-            authority_contracts = {
-                str(item.get("contract_identity_sha256") or "")
-                for item in matching_authority
-            }
-            authority_sleeves = {
-                str(item.get("capital_sleeve") or "")
-                for item in matching_authority
-            }
             if authority_contracts != {contract_sha} or authority_sleeves != {
                 sleeve.value
             }:

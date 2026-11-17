@@ -2108,6 +2108,7 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
     from ibkr_paper_30d.continuity_schema import install_continuity_schema_v3
     from ibkr_paper_30d.contract_ownership import (
         ContractOwnershipStore,
+        ReleaseEvidence,
         canonical_contract_identity,
     )
     from ibkr_paper_30d.experiment_ledger import AutonomousExperimentLedger
@@ -2130,6 +2131,35 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
                 amount_usd=Decimal("482.60"),
                 reservation_key=execution_key,
             )
+        legacy_contract = canonical_contract_identity(
+            {
+                "conId": 766137558,
+                "secType": "CRYPTO",
+                "currency": "USD",
+                "exchange": "PAXOS",
+                "localSymbol": "SOL.USD",
+            }
+        )
+        ownership = ContractOwnershipStore(db)
+        ownership.claim(
+            sleeve,
+            legacy_contract,
+            side="BUY",
+            group_id="historical-canary-sol",
+        )
+        ownership.release(
+            legacy_contract.sha256,
+            ReleaseEvidence(
+                position_quantity=Decimal("0"),
+                open_order_count=0,
+                pending_execution_count=0,
+                child_position_count=0,
+                fill_ambiguity=False,
+                broker_snapshot_sha256="f" * 64,
+                expected_broker_snapshot_sha256="f" * 64,
+                broker_snapshot_fresh=True,
+            ),
+        )
         contract = canonical_contract_identity(
             {
                 "conId": 766137558,
@@ -2140,7 +2170,6 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
                 "tradingClass": "SOL",
             }
         )
-        ownership = ContractOwnershipStore(db)
         ownership.claim(
             sleeve,
             contract,
