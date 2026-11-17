@@ -315,7 +315,25 @@ def _contract_identity_matches(
         }
         if allow_zero_parent and int(expected.get("conId") or 0) == 0:
             stable_parent_fields.remove("conId")
-        return all(expected.get(key) == actual.get(key) for key in stable_parent_fields)
+        for key in stable_parent_fields - {"comboLegs"}:
+            if expected.get(key) != actual.get(key):
+                return False
+        # IBKR may return the same BAG with its legs in a different order.
+        # Leg order has no contract semantics; identity is the exact multiset
+        # of conId, ratio, side, and venue.  Sorting here preserves duplicate
+        # detection while refusing any changed leg attribute.
+        def canonical_legs(value: dict[str, Any]) -> list[tuple[int, str, str, str]]:
+            return sorted(
+                (
+                    int(leg.get("conId") or 0),
+                    _decimal_text(leg.get("ratio")),
+                    str(leg.get("action") or "").upper(),
+                    str(leg.get("exchange") or "").upper(),
+                )
+                for leg in list(value.get("comboLegs") or ())
+            )
+
+        return canonical_legs(expected) == canonical_legs(actual)
     expected_sec_type = str(expected.get("secType") or "").upper()
     actual_sec_type = str(actual.get("secType") or "").upper()
     if (

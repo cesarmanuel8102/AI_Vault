@@ -1236,6 +1236,40 @@ def test_bag_post_send_reconciles_delayed_broker_identity_before_result(tmp_path
     ]
 
 
+def test_bag_post_send_accepts_broker_reordered_equivalent_legs(tmp_path):
+    """IBKR may return an equivalent BAG with its legs in canonical broker order."""
+    from ibkr_paper_30d.persistence import Database
+
+    toolbox = _ResolvedBagToolbox()
+    toolbox.resolved_contract.comboLegs = list(
+        reversed(toolbox.resolved_contract.comboLegs)
+    )
+    toolbox.ib = _DelayedResolvedBagIB(
+        toolbox.pre_send_contract, toolbox.resolved_contract
+    )
+    with Database.open(tmp_path / "reordered-resolved-bag.sqlite3") as db:
+        executor = AutonomousPaperExecutor(
+            toolbox,
+            armed=True,
+            database=db,
+            fresh_safety_check=lambda scope: (),
+            operator_control_check=lambda: (),
+        )
+
+        result = executor.execute(bag_proposal(), bundle())
+        rows = db.execute(
+            "SELECT contract_id,perm_id,payload_json "
+            "FROM experiment_order_registry ORDER BY sequence"
+        ).fetchall()
+
+    assert result.success is True
+    assert result.reason_codes == ()
+    assert [(row[0], row[1]) for row in rows] == [
+        (0, 0),
+        (28812380, 1401602217),
+    ]
+
+
 @pytest.mark.parametrize(
     "server_order_updates,unrelated_leg",
     [

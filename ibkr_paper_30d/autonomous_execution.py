@@ -36,6 +36,7 @@ from .open_order_management import (
     EXECUTION_CLIENT_ID,
     EXPERIMENT_ORDER_PREFIX,
     OpenOrderOwnershipError,
+    _contract_identity_matches,
     append_order_registry_event,
     canonical_contract_identity,
     canonical_open_order,
@@ -544,13 +545,11 @@ class WriterOwnedModelExecutionMechanics:
                     contract_identity = snapshot["contract"]
                     if submitted_identity["secType"] == "BAG":
                         contract_matches = (
-                            contract_identity["secType"] == "BAG"
-                            and contract_identity["symbol"]
-                            == submitted_identity["symbol"]
-                            and contract_identity["currency"]
-                            == submitted_identity["currency"]
-                            and contract_identity["comboLegs"]
-                            == submitted_identity["comboLegs"]
+                            _contract_identity_matches(
+                                submitted_identity,
+                                contract_identity,
+                                allow_zero_parent=True,
+                            )
                             and contract_identity["conId"] > 0
                         )
                     else:
