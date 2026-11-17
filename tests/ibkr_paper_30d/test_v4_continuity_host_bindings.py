@@ -80,6 +80,32 @@ def test_v4_bag_bindings_hash_exact_parent_and_qualified_members():
     assert result["ownership_group_sha256"] == expected.sha256
 
 
+def test_v4_bag_bindings_normalize_empty_optional_parent_fields():
+    bundle, proposal, evidence, parent, leg1, leg2 = bag_inputs()
+    evidence["contract"].update(
+        {
+            "primaryExchange": "",
+            "localSymbol": "",
+            "tradingClass": "",
+            "multiplier": "",
+        }
+    )
+    evidence["continuity_host_bindings"].update(
+        canonical_contract_identity_v4=parent.model_dump(mode="json"),
+        ownership_contracts_v4=[
+            parent.model_dump(mode="json"),
+            leg1.model_dump(mode="json"),
+            leg2.model_dump(mode="json"),
+        ],
+    )
+
+    result = build_v4_new_proposal_bindings(
+        bundle, proposal, evidence, "bag-order"
+    )
+
+    assert result["canonical_contract_sha256"] == parent.sha256
+
+
 @pytest.mark.parametrize("mutation", ["missing_leg", "extra_leg", "duplicate_leg"])
 def test_v4_bag_bindings_reject_inexact_member_closure(mutation):
     bundle, proposal, evidence, _parent, _leg1, leg2 = bag_inputs()

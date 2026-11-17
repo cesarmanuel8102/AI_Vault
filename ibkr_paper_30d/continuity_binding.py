@@ -49,7 +49,22 @@ def build_v4_new_proposal_bindings(
     if not isinstance(canonical, dict):
         raise ValueError("V4_CONTINUITY_CANONICAL_CONTRACT_REQUIRED")
     contract = CanonicalContractIdentity.model_validate(canonical)
-    reported = canonical_owned_contract(what_if.get("contract") or {})
+    reported_contract = dict(what_if.get("contract") or {})
+    # The broker-feasibility serializer emits absent optional IB fields as
+    # empty strings, while the V4 authority identity emits them as null.
+    # Normalize only this comparison boundary so the same BAG does not acquire
+    # two hashes without changing durable identities already stored elsewhere.
+    for field in (
+        "primaryExchange",
+        "primary_exchange",
+        "localSymbol",
+        "local_symbol",
+        "tradingClass",
+        "trading_class",
+    ):
+        if reported_contract.get(field) == "":
+            reported_contract.pop(field)
+    reported = canonical_owned_contract(reported_contract)
     if contract.con_id != reported.con_id or contract.security_type != reported.security_type:
         raise ValueError("V4_CONTINUITY_CANONICAL_CONTRACT_MISMATCH")
     if contract.security_type == "BAG":
