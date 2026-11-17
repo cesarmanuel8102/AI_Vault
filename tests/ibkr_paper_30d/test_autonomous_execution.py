@@ -1236,6 +1236,65 @@ def test_bag_post_send_reconciles_delayed_broker_identity_before_result(tmp_path
     ]
 
 
+def test_writer_owned_bag_uses_fresh_auxiliary_readback_for_broker_parent_identity(
+    tmp_path,
+):
+    """The submitting client may keep the local BAG conId=0 after IBKR accepts it."""
+    from ibkr_paper_30d.persistence import Database
+
+    toolbox = _ResolvedBagToolbox()
+    writer = _DelayedResolvedBagIB(
+        toolbox.pre_send_contract, toolbox.resolved_contract
+    )
+    auxiliary = _DelayedResolvedBagIB(
+        toolbox.pre_send_contract, toolbox.resolved_contract
+    )
+    writer_place_order = writer.placeOrder
+
+    def place_and_publish(contract, order):
+        local_trade = writer_place_order(contract, order)
+        auxiliary.server_trade = writer.server_trade
+        return local_trade
+
+    writer.placeOrder = place_and_publish
+    writer.reqAllOpenOrders = lambda: [
+        SimpleNamespace(
+            contract=toolbox.pre_send_contract,
+            order=writer.server_trade.order,
+            orderStatus=writer.server_trade.orderStatus,
+            fills=[],
+        )
+    ]
+    connect_calls = []
+
+    def connect(*, client_id=None):
+        connect_calls.append(client_id)
+        return auxiliary
+
+    toolbox._connect = connect
+    with Database.open(tmp_path / "writer-owned-fresh-bag-readback.sqlite3") as db:
+        mechanics = WriterOwnedModelExecutionMechanics(
+            toolbox,
+            armed=True,
+            database=db,
+            fresh_safety_check=lambda scope: (),
+            operator_control_check=lambda: (),
+        )
+
+        result = mechanics.execute_with_broker(writer, bag_proposal(), bundle())
+        rows = db.execute(
+            "SELECT contract_id,perm_id FROM experiment_order_registry "
+            "ORDER BY sequence"
+        ).fetchall()
+
+    assert result.success is True
+    assert connect_calls == [None]
+    assert [(row[0], row[1]) for row in rows] == [
+        (0, 0),
+        (28812380, 1401602217),
+    ]
+
+
 def test_bag_post_send_accepts_broker_reordered_equivalent_legs(tmp_path):
     """IBKR may return an equivalent BAG with its legs in canonical broker order."""
     from ibkr_paper_30d.persistence import Database

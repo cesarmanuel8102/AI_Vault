@@ -518,10 +518,10 @@ class WriterOwnedModelExecutionMechanics:
             return trade
         reader = ib
         auxiliary = None
-        if self._writer_owned_broker is None:
+        if self._writer_owned_broker is None or needs_resolved_bag_identity:
             try:
                 auxiliary = self.toolbox._connect()
-                if auxiliary is not None:
+                if auxiliary is not None and auxiliary is not ib:
                     reader = auxiliary
             except Exception:
                 auxiliary = None
