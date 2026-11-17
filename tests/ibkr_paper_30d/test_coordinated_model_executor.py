@@ -188,7 +188,12 @@ class RecordingCoordinator:
         return future
 
 
-def _executor(coordinator, *, timeout: float = 1) -> CoordinatedModelExecutor:
+def _executor(
+    coordinator,
+    *,
+    timeout: float = 1,
+    post_write_grace: float = 0.1,
+) -> CoordinatedModelExecutor:
     sequence = iter(range(1, 20))
     return CoordinatedModelExecutor(
         coordinator=coordinator,
@@ -201,6 +206,7 @@ def _executor(coordinator, *, timeout: float = 1) -> CoordinatedModelExecutor:
         durable_sequence_allocator=lambda: next(sequence),
         now_utc=lambda: NOW,
         result_timeout_seconds=timeout,
+        post_write_result_grace_seconds=post_write_grace,
         production_validation_sha256="d" * 64,
     )
 
@@ -351,7 +357,9 @@ def test_proxy_timeout_after_write_boundary_is_uncertain() -> None:
         def expire_before_write(self, execution_key):
             return False
 
-    result = _executor(WriteAlreadyStarted(), timeout=0.01).execute(
+    result = _executor(
+        WriteAlreadyStarted(), timeout=0.01, post_write_grace=0.01
+    ).execute(
         _proposal(), _bundle()
     )
 
@@ -359,6 +367,33 @@ def test_proxy_timeout_after_write_boundary_is_uncertain() -> None:
     assert result.reason_codes == (
         "MODEL_EXECUTION_WRITER_TIMEOUT_AFTER_WRITE_START",
     )
+
+
+def test_proxy_accepts_writer_result_during_bounded_post_write_grace() -> None:
+    expected = PaperExecutionResult(
+        success=True,
+        status="Submitted",
+        reason_codes=(),
+        order={"orderRef": "late-but-certain"},
+        broker_validation={},
+    )
+
+    class CompletesAfterPrimaryTimeout:
+        def submit(self, request):
+            future = Future()
+            threading.Timer(0.03, future.set_result, args=(expected,)).start()
+            return future
+
+        def expire_before_write(self, execution_key):
+            return False
+
+    result = _executor(
+        CompletesAfterPrimaryTimeout(),
+        timeout=0.01,
+        post_write_grace=0.1,
+    ).execute(_proposal(), _bundle())
+
+    assert result is expected
 
 
 def test_coordinator_expiry_and_write_boundary_are_atomic() -> None:

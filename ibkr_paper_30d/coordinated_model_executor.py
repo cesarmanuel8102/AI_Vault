@@ -146,9 +146,17 @@ class CoordinatedModelExecutor:
         now_utc: Callable[[], datetime],
         result_timeout_seconds: float,
         production_validation_sha256: str | None,
+        post_write_result_grace_seconds: float = 60.0,
     ) -> None:
         if result_timeout_seconds <= 0 or result_timeout_seconds > 300:
             raise ValueError("result_timeout_seconds must be in (0, 300]")
+        if (
+            post_write_result_grace_seconds <= 0
+            or post_write_result_grace_seconds > 300
+        ):
+            raise ValueError(
+                "post_write_result_grace_seconds must be in (0, 300]"
+            )
         if production_validation_sha256 is not None and (
             len(production_validation_sha256) != 64
             or any(
@@ -167,6 +175,9 @@ class CoordinatedModelExecutor:
         self._durable_sequence_allocator = durable_sequence_allocator
         self._now_utc = now_utc
         self._result_timeout_seconds = result_timeout_seconds
+        self._post_write_result_grace_seconds = (
+            post_write_result_grace_seconds
+        )
         self.production_validation_sha256 = production_validation_sha256
         self.armed = production_validation_sha256 is not None
 
@@ -264,9 +275,18 @@ class CoordinatedModelExecutor:
                 return self._blocked("MODEL_EXECUTION_WRITER_TIMEOUT")
             if expire(request.execution_key):
                 return self._blocked("MODEL_EXECUTION_WRITER_TIMEOUT_PRE_WRITE")
-            return self._uncertain(
-                "MODEL_EXECUTION_WRITER_TIMEOUT_AFTER_WRITE_START"
-            )
+            try:
+                result = future.result(
+                    timeout=self._post_write_result_grace_seconds
+                )
+            except FutureTimeoutError:
+                return self._uncertain(
+                    "MODEL_EXECUTION_WRITER_TIMEOUT_AFTER_WRITE_START"
+                )
+            except Exception as exc:
+                return self._blocked(
+                    f"MODEL_EXECUTION_WRITER_FAILED:{type(exc).__name__}"
+                )
         except Exception as exc:
             return self._blocked(f"MODEL_EXECUTION_WRITER_FAILED:{type(exc).__name__}")
         if not isinstance(result, PaperExecutionResult):
