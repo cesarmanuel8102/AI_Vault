@@ -969,6 +969,37 @@ class SleeveLedgerStore:
             for event in events
         )
 
+    def durable_model_fill_executions(self) -> tuple[dict[str, str], ...]:
+        """Return verified model fills for reconciliation after broker expiry."""
+
+        events = self._events()
+        adjusted_commissions = {
+            str(event.get("execution_id_sha256") or ""): str(
+                normalized_decimal(event.get("effective_commission_usd") or "0")
+            )
+            for event in events
+            if event["event_type"] == "MODEL_FILL_COMMISSION_ADJUSTED"
+        }
+        executions: list[dict[str, str]] = []
+        for event in events:
+            if event["event_type"] != "MODEL_FILL_IMPORTED":
+                continue
+            fill = event.get("fill") or {}
+            execution_id = str(event.get("execution_id_sha256") or "")
+            executions.append(
+                {
+                    "contract_identity_sha256": str(
+                        fill.get("contract_identity_sha256") or ""
+                    ),
+                    "execution_id_hash": execution_id,
+                    "commission": adjusted_commissions.get(
+                        execution_id,
+                        str(normalized_decimal(fill.get("commission_usd") or "0")),
+                    ),
+                }
+            )
+        return tuple(executions)
+
     def adjust_model_fill_commission_in_transaction(
         self,
         sleeve: CapitalSleeve,

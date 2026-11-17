@@ -2275,3 +2275,38 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
         assert state.fees_usd == Decimal("1.75")
         assert state.reserved_liability_usd == Decimal("482.60")
         assert state.event_count == event_count
+
+        subject._latest_executions = []
+        recovered = subject._reconciliation_executions(lambda raw: "live-contract")
+
+        assert recovered == [
+            {
+                "contract_identity_sha256": contract.sha256,
+                "execution_id_hash": "e" * 64,
+                "commission": "1.75",
+            }
+        ]
+
+        subject._latest_executions = [
+            {
+                "orderRef": order_ref,
+                "execution_id_hash": "e" * 64,
+                "commission": "1.75",
+            }
+        ]
+        deduplicated = subject._reconciliation_executions(
+            lambda raw: contract.sha256
+        )
+
+        assert deduplicated == recovered
+
+        ledger.adjust_model_fill_commission(
+            sleeve,
+            execution_id_sha256="e" * 64,
+            effective_commission_usd=Decimal("2.00"),
+            evidence_sha256="a" * 64,
+        )
+
+        adjusted = subject._reconciliation_executions(lambda raw: contract.sha256)
+
+        assert adjusted[0]["commission"] == "2.00"

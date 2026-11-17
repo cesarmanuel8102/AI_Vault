@@ -747,7 +747,7 @@ class AutonomousStateBuilder:
     def _reconciliation_executions(
         self, contract_hash: Callable[[dict[str, Any]], str]
     ) -> list[dict[str, Any]]:
-        executions: list[dict[str, Any]] = []
+        executions_by_id: dict[str, dict[str, Any]] = {}
         for raw in self._latest_executions:
             if not str(raw.get("orderRef") or "").startswith(
                 f"{EXPERIMENT_ORDER_PREFIX}-"
@@ -761,14 +761,31 @@ class AutonomousStateBuilder:
                 )
                 if effective is not None and effective > 0:
                     commission = str(effective)
-            executions.append(
-                {
-                    "contract_identity_sha256": contract_hash(raw),
-                    "execution_id_hash": raw.get("execution_id_hash"),
-                    "commission": commission,
-                }
-            )
-        return executions
+            execution_id = str(raw.get("execution_id_hash") or "")
+            executions_by_id[execution_id] = {
+                "contract_identity_sha256": contract_hash(raw),
+                "execution_id_hash": execution_id,
+                "commission": commission,
+            }
+        durable_reader = getattr(
+            self.sleeve_ledger_store, "durable_model_fill_executions", None
+        )
+        if callable(durable_reader):
+            for durable in durable_reader():
+                execution_id = str(durable["execution_id_hash"])
+                current = executions_by_id.get(execution_id)
+                if current is None:
+                    executions_by_id[execution_id] = dict(durable)
+                    continue
+                if (
+                    current["contract_identity_sha256"]
+                    != durable["contract_identity_sha256"]
+                ):
+                    raise AutonomousStateBuildError(
+                        "DURABLE_EXECUTION_IDENTITY_CONFLICT"
+                    )
+                current["commission"] = durable["commission"]
+        return list(executions_by_id.values())
 
     @staticmethod
     def _usd_cash_values(
