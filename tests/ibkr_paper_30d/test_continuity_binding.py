@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
@@ -251,6 +252,44 @@ def test_recovery_completes_only_one_exact_open_order(tmp_path, continuity_plan_
         result = PendingBindingReconciler(service, FakeBrokerEvidence([_snapshot()])).reconcile(plan.plan_id)
         assert result.status == "ACTIVE"
         assert result.write_authority_frozen is False
+
+
+def test_recovery_canonicalizes_real_broker_trade_object(tmp_path, continuity_plan_factory) -> None:
+    plan = _new_plan(continuity_plan_factory)
+    snapshot = _snapshot()
+    trade = SimpleNamespace(
+        contract=SimpleNamespace(**snapshot["contract"]),
+        order=SimpleNamespace(
+            orderRef=snapshot["orderRef"],
+            orderId=snapshot["orderId"],
+            permId=snapshot["permId"],
+            clientId=snapshot["clientId"],
+            account=snapshot["account"],
+            action=snapshot["action"],
+            orderType=snapshot["orderType"],
+            totalQuantity=snapshot["totalQuantity"],
+            lmtPrice=snapshot["limitPrice"],
+            tif=snapshot["tif"],
+        ),
+        orderStatus=SimpleNamespace(
+            status=snapshot["status"],
+            filled=snapshot["filled"],
+            remaining=snapshot["remaining"],
+        ),
+    )
+    with _open(tmp_path / "real-broker-object.sqlite3") as db:
+        service = ContinuityBindingService(db, ContinuityStore(db))
+        _stage(service, plan)
+        result = PendingBindingReconciler(
+            service, FakeBrokerEvidence([trade])
+        ).reconcile(plan.plan_id)
+
+    # The deliberately synthetic object carries different contract attributes,
+    # so recovery must freeze on identity mismatch rather than crash while
+    # canonicalizing a non-dict broker trade.
+    assert result.status == "AMBIGUOUS"
+    assert result.reason_codes == ("CONTRACT_MISMATCH",)
+    assert result.write_authority_frozen is True
 
 
 @pytest.mark.parametrize(

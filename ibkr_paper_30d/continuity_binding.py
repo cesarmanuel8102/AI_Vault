@@ -15,6 +15,7 @@ from .open_order_management import (
     _contract_identity_matches,
     append_order_registry_event,
     canonical_contract_identity,
+    canonical_open_order,
 )
 from .persistence import Database
 from .repositories import utc_now
