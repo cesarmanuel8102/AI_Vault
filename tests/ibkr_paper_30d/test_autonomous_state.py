@@ -1009,6 +1009,73 @@ def test_v4_reconciliation_uses_independent_broker_cash_not_ledger_copy() -> Non
     assert observed_times == ["2026-10-16T04:28:12Z"]
 
 
+def test_v4_reconciliation_allows_multiple_synthetic_bag_contracts() -> None:
+    class Ownership:
+        active_contracts = (
+            SimpleNamespace(
+                contract=SimpleNamespace(con_id=0),
+                contract_identity_sha256="a" * 64,
+            ),
+            SimpleNamespace(
+                contract=SimpleNamespace(con_id=0),
+                contract_identity_sha256="b" * 64,
+            ),
+        )
+        released_contracts = ()
+
+        def model_dump(self, *, mode="python"):
+            return {"active_contracts": [], "projection_sha256": "c" * 64}
+
+    ledger_payload = {
+        "regular": {
+            "initialized": True,
+            "currency_balances": [{"currency": "USD", "amount": "500"}],
+            "positions": [],
+            "open_order_count": 0,
+            "fees_usd": "0",
+        },
+        "extended": {
+            "initialized": True,
+            "currency_balances": [{"currency": "USD", "amount": "500"}],
+            "positions": [],
+            "open_order_count": 0,
+            "fees_usd": "0",
+        },
+        "aggregate_currency_balances": [{"currency": "USD", "amount": "1000"}],
+    }
+    subject = object.__new__(AutonomousStateBuilder)
+    subject.sleeve_ledger_store = SimpleNamespace(
+        reconcile_broker_snapshot=lambda _snapshot, _ownership: {},
+        project_all=lambda: _Dumpable(ledger_payload),
+    )
+    subject.contract_ownership_store = SimpleNamespace(projection=lambda: Ownership())
+    subject.toolbox = SimpleNamespace(
+        account_reconciliation_snapshot=lambda **_kwargs: {
+            "paper_only": True,
+            "account_identity_sha256": "d" * 64,
+            "currency_balances": [{"currency": "USD", "amount": "1001"}],
+            "broker_snapshot_sha256": "e" * 64,
+        }
+    )
+    subject._latest_executions = []
+    subject._transition_cash_classifications = lambda: {
+        "classified_canary_currency_balances": [],
+        "classified_non_experiment_currency_balances": [],
+    }
+
+    receipt = subject._sync_and_reconcile_v4(
+        account={
+            "paper_account": True,
+            "server_time_utc": "2026-11-17T18:26:00Z",
+        },
+        broker_positions={"positions": []},
+        open_orders={"open_orders": []},
+    )
+
+    assert receipt["status"] == "BLOCK"
+    assert "AGGREGATE_CURRENCY_MISMATCH:USD" in receipt["reason_codes"]
+
+
 def open_order_trade():
     return SimpleNamespace(
         contract=SimpleNamespace(

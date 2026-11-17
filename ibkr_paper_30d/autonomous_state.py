@@ -970,6 +970,8 @@ class AutonomousStateBuilder:
         active_by_con_id: dict[int, str] = {}
         for item in ownership.active_contracts:
             con_id = int(item.contract.con_id)
+            if con_id <= 0:
+                continue
             previous = active_by_con_id.get(con_id)
             if previous is not None and previous != item.contract_identity_sha256:
                 raise AutonomousStateBuildError("CONTRACT_OWNERSHIP_AMBIGUOUS")
