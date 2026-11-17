@@ -737,6 +737,46 @@ class AuthoritativeBrokerWriter:
             if hasattr(broker, "cancelMktData"):
                 broker.cancelMktData(qualified[0])
 
+    def _option_position_marketable_limit_price(
+        self, contract: Any, action: str, broker: Any
+    ) -> Decimal | None:
+        """Protect an option position close from an unbounded/stuck MKT order."""
+        from ib_insync import Contract
+
+        con_id = int(getattr(contract, "conId", 0) or 0)
+        if con_id <= 0:
+            return None
+        query = Contract(
+            conId=con_id,
+            secType="OPT",
+            exchange="SMART",
+            currency=str(getattr(contract, "currency", "USD") or "USD"),
+        )
+        qualified = list(broker.qualifyContracts(query))
+        if len(qualified) != 1 or int(qualified[0].conId or 0) != con_id:
+            return None
+        ticker = broker.reqMktData(qualified[0], snapshot=False)
+        field = "bid" if action == "SELL" else "ask"
+        deadline = time.monotonic() + min(15.0, self.broker_request_timeout_seconds)
+        try:
+            while True:
+                try:
+                    price = Decimal(str(getattr(ticker, field, None)))
+                except Exception:
+                    price = Decimal("NaN")
+                if price.is_finite() and price > 0:
+                    return price
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                if hasattr(broker, "sleep"):
+                    broker.sleep(min(0.05, remaining))
+                else:
+                    time.sleep(min(0.05, remaining))
+        finally:
+            if hasattr(broker, "cancelMktData"):
+                broker.cancelMktData(qualified[0])
+
     def _execute_canary_lifecycle_through_writer(
         self,
         request: CanaryExecutionRequest,
@@ -1723,6 +1763,32 @@ class AuthoritativeBrokerWriter:
                 evidence=evidence,
             )
 
+        effective_order_type = command.position_order_type
+        effective_limit_price = command.position_limit_price
+        option_market_order_protection: dict[str, str] | None = None
+        contract = getattr(position, "contract", None)
+        if (
+            str(getattr(contract, "secType", "") or "").upper() == "OPT"
+            and effective_order_type == "MKT"
+        ):
+            effective_limit_price = self._option_position_marketable_limit_price(
+                contract, command.position_action, broker
+            )
+            if effective_limit_price is None:
+                return self._result(
+                    success=False,
+                    status="BLOCKED",
+                    reasons=("OPTION_MARKETABLE_LIMIT_UNAVAILABLE",),
+                    evidence=evidence,
+                )
+            effective_order_type = "LMT"
+            option_market_order_protection = {
+                "requested_order_type": "MKT",
+                "effective_order_type": "LMT",
+                "effective_limit_price": str(effective_limit_price),
+                "quote_side": "bid" if command.position_action == "SELL" else "ask",
+            }
+
         order_ref = f"codex-ibkr-paper-30d-c-{command.sha256[:16]}"
         try:
             self.attempt_persister(command, evidence)
@@ -1736,15 +1802,15 @@ class AuthoritativeBrokerWriter:
         try:
             order = Order(
                 action=command.position_action,
-                orderType=command.position_order_type,
+                orderType=effective_order_type,
                 totalQuantity=float(command.position_quantity),
                 transmit=True,
                 whatIf=False,
                 orderRef=order_ref,
                 account=str(getattr(position, "account", "") or ""),
             )
-            if command.position_limit_price is not None:
-                order.lmtPrice = float(command.position_limit_price)
+            if effective_limit_price is not None:
+                order.lmtPrice = float(effective_limit_price)
             order.orderId = int(broker.client.getReqId())
             trade = broker.placeOrder(position.contract, order)
             post_trades = list(broker.reqAllOpenOrders())
@@ -1790,6 +1856,11 @@ class AuthoritativeBrokerWriter:
                 evidence={
                     **evidence,
                     "post_write_order": post_write_order,
+                    **(
+                        {"option_market_order_protection": option_market_order_protection}
+                        if option_market_order_protection is not None
+                        else {}
+                    ),
                     **fill_evidence,
                 },
             )

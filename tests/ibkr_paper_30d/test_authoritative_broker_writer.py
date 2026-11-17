@@ -897,24 +897,18 @@ def test_model_and_watchdog_commands_share_one_writer_owned_client_id():
     assert factory.gateway.cancel_calls == [41]
 
 
-def _position_command(*, command_type=BrokerCommandType.CLOSE_POSITION, quantity="4"):
-    contract = _trade().contract
-    contract_sha = canonical_contract_identity(
-        {
-            "conId": contract.conId,
-            "secType": contract.secType,
-            "currency": contract.currency,
-            "exchange": contract.exchange,
-            "localSymbol": contract.localSymbol,
-            "multiplier": contract.multiplier,
-        }
-    ).sha256
+def _position_command(
+    *, command_type=BrokerCommandType.CLOSE_POSITION, quantity="4",
+    contract=None, current_quantity="4", position_action="SELL",
+):
+    contract = contract or _trade().contract
+    contract_sha = AuthoritativeBrokerWriter._v4_contract_sha256(contract)
     account_sha = expected_identity_hash("DU123456")
     position_sha = sha256_json(
         {
             "account_identity_sha256": account_sha,
             "canonical_contract_sha256": contract_sha,
-            "signed_quantity": "4",
+            "signed_quantity": current_quantity,
         }
     )
     return _command(
@@ -929,7 +923,7 @@ def _position_command(*, command_type=BrokerCommandType.CLOSE_POSITION, quantity
         contract_identity_sha256=contract_sha,
         canonical_contract_sha256=contract_sha,
         position_identity_sha256=position_sha,
-        position_action="SELL",
+        position_action=position_action,
         position_quantity=Decimal(quantity),
         position_order_type="MKT",
         position_limit_price=None,
@@ -951,6 +945,96 @@ def test_writer_executes_exact_model_authored_position_close():
     assert gateway.trade.order.action == "SELL"
     assert Decimal(str(gateway.trade.order.totalQuantity)) == Decimal("4")
     assert gateway.trade.order.orderType == "MKT"
+
+
+class OptionPositionGateway(PositionGateway):
+    def __init__(self, client_id, *, bid=9.12, ask=9.19, position_quantity="1"):
+        super().__init__(client_id, quantity=Decimal(position_quantity))
+        self.trade.contract = SimpleNamespace(
+            conId=882140339, symbol="SPY",
+            localSymbol="SPY   261120P00735000", secType="OPT",
+            exchange="AMEX", currency="USD",
+            lastTradeDateOrContractMonth="20261120", strike=735,
+            right="P", multiplier="100", tradingClass="SPY",
+        )
+        self.position.contract = self.trade.contract
+        self.bid = bid
+        self.ask = ask
+        self.cancelled_market_data = []
+
+    def qualifyContracts(self, contract):
+        contract.exchange = "SMART"
+        contract.localSymbol = "SPY   261120P00735000"
+        contract.tradingClass = "SPY"
+        contract.multiplier = "100"
+        return [contract]
+
+    def reqMktData(self, contract, snapshot=False):
+        return SimpleNamespace(bid=self.bid, ask=self.ask)
+
+    def cancelMktData(self, contract):
+        self.cancelled_market_data.append(contract.conId)
+
+    def sleep(self, seconds):
+        return None
+
+
+def test_option_market_close_is_protected_with_executable_limit():
+    gateway = OptionPositionGateway(19761)
+    command = _position_command(quantity="1", current_quantity="1", contract=gateway.trade.contract)
+    coordinator, writer, _ = _start_writer(factory=lambda _: gateway)
+    try:
+        result = coordinator.submit(command).result(2)
+    finally:
+        writer.stop(2)
+
+    assert result.success is True
+    assert result.status == "BROKER_BOUND"
+    assert gateway.trade.order.orderType == "LMT"
+    assert Decimal(str(gateway.trade.order.lmtPrice)) == Decimal("9.12")
+    assert result.broker_validation["option_market_order_protection"] == {
+        "requested_order_type": "MKT",
+        "effective_order_type": "LMT",
+        "effective_limit_price": "9.12",
+        "quote_side": "bid",
+    }
+    assert gateway.cancelled_market_data == [882140339]
+
+
+def test_option_market_close_without_executable_quote_blocks_before_write():
+    gateway = OptionPositionGateway(19761, bid=float("nan"), ask=9.19)
+    command = _position_command(quantity="1", current_quantity="1", contract=gateway.trade.contract)
+    coordinator, writer, _ = _start_writer(
+        factory=lambda _: gateway, broker_request_timeout_seconds=0.05
+    )
+    try:
+        result = coordinator.submit(command).result(2)
+    finally:
+        writer.stop(2)
+
+    assert result.success is False
+    assert result.status == "BLOCKED"
+    assert result.reason_codes == ("OPTION_MARKETABLE_LIMIT_UNAVAILABLE",)
+    assert gateway.place_calls == []
+
+
+def test_short_option_market_close_uses_executable_ask_limit():
+    gateway = OptionPositionGateway(19761, position_quantity="-1")
+    command = _position_command(
+        quantity="1", current_quantity="-1", position_action="BUY",
+        contract=gateway.trade.contract,
+    )
+    coordinator, writer, _ = _start_writer(factory=lambda _: gateway)
+    try:
+        result = coordinator.submit(command).result(2)
+    finally:
+        writer.stop(2)
+
+    assert result.success is True
+    assert gateway.trade.order.action == "BUY"
+    assert gateway.trade.order.orderType == "LMT"
+    assert Decimal(str(gateway.trade.order.lmtPrice)) == Decimal("9.19")
+    assert result.broker_validation["option_market_order_protection"]["quote_side"] == "ask"
 
 
 def test_writer_accepts_exact_immediate_fill_when_order_leaves_open_orders():
