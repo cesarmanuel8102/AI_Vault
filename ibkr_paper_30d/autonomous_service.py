@@ -1080,6 +1080,8 @@ class AutonomousExperimentService:
             else:
                 next_state = PhysicalCanaryState.ENTRY_SELECTED
         elif decision == "NO_TRADE" and outcome.get("accepted") is True:
+            if "PHYSICAL_CANARY_WAITING_FOR_SESSION_OPEN" in reason_codes:
+                return
             next_state = PhysicalCanaryState.MODEL_DECLINED
         elif status in {"BLOCK", "STATE_GATE_BLOCK", "EXECUTION_BLOCKED"} or (
             str(outcome.get("validation") or "") == "BLOCK"

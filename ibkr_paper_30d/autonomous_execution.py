@@ -45,6 +45,7 @@ from .open_order_management import (
 )
 from .persistence import Database
 from .physical_canary import (
+    PhysicalCanaryCapabilityTarget,
     PhysicalCanaryState,
     PhysicalCanaryStore,
 )
@@ -90,6 +91,54 @@ class WriterOwnedModelExecutionMechanics:
             raise ValueError("PHYSICAL_CANARY_SLEEVE_INVALID")
         return (
             f"{EXPERIMENT_ORDER_PREFIX}-physical-{sleeve_token}-{canary_id}"
+        )
+
+    @staticmethod
+    def _physical_canary_capability_matches(
+        proposal: AutonomousTradeProposal,
+        target_value: object,
+    ) -> bool:
+        try:
+            target = PhysicalCanaryCapabilityTarget(
+                str(target_value or PhysicalCanaryCapabilityTarget.LEGACY_ANY.value)
+            )
+        except ValueError:
+            return False
+        if target is PhysicalCanaryCapabilityTarget.LEGACY_ANY:
+            return True
+        sec_type = proposal.sec_type.strip().upper()
+        action = proposal.action.strip().upper()
+        legs = proposal.legs
+        if target is PhysicalCanaryCapabilityTarget.OPT_LONG:
+            return (
+                sec_type == "OPT"
+                and action == "BUY"
+                and not legs
+                and proposal.loss_is_bounded
+            )
+        if sec_type != "BAG" or not proposal.loss_is_bounded:
+            return False
+        leg_actions = [leg.action.strip().upper() for leg in legs]
+        if any(leg.sec_type.strip().upper() != "OPT" for leg in legs):
+            return False
+        if target is PhysicalCanaryCapabilityTarget.BAG_DEBIT_VERTICAL:
+            return (
+                action == "BUY"
+                and len(legs) == 2
+                and sorted(leg_actions) == ["BUY", "SELL"]
+            )
+        if target is PhysicalCanaryCapabilityTarget.BAG_CREDIT_VERTICAL:
+            return (
+                action == "SELL"
+                and len(legs) == 2
+                and sorted(leg_actions) == ["BUY", "SELL"]
+            )
+        return (
+            target
+            is PhysicalCanaryCapabilityTarget.BAG_FOUR_LEG_DEFINED_RISK
+            and len(legs) == 4
+            and leg_actions.count("BUY") == 2
+            and leg_actions.count("SELL") == 2
         )
 
     def _existing_physical_canary_result(
@@ -1503,6 +1552,16 @@ class WriterOwnedModelExecutionMechanics:
                     order={},
                     broker_validation={},
                 )
+            if not self._physical_canary_capability_matches(
+                proposal, physical_directive.get("capability_target")
+            ):
+                return PaperExecutionResult(
+                    success=False,
+                    status="BLOCKED",
+                    reason_codes=("PHYSICAL_CANARY_CAPABILITY_MISMATCH",),
+                    order={},
+                    broker_validation={},
+                )
             try:
                 physical_order_ref = self._physical_canary_order_ref(
                     physical_directive
@@ -1523,6 +1582,11 @@ class WriterOwnedModelExecutionMechanics:
                 != str(physical_directive.get("canary_id") or "")
                 or physical_projection.directive.capital_sleeve.value
                 != target_sleeve
+                or physical_projection.directive.capability_target.value
+                != str(
+                    physical_directive.get("capability_target")
+                    or PhysicalCanaryCapabilityTarget.LEGACY_ANY.value
+                )
             ):
                 return PaperExecutionResult(
                     success=False,

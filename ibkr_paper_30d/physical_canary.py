@@ -30,6 +30,14 @@ class PhysicalCanaryState(str, Enum):
     UNCERTAIN = "UNCERTAIN"
 
 
+class PhysicalCanaryCapabilityTarget(str, Enum):
+    LEGACY_ANY = "LEGACY_ANY"
+    OPT_LONG = "OPT_LONG"
+    BAG_DEBIT_VERTICAL = "BAG_DEBIT_VERTICAL"
+    BAG_CREDIT_VERTICAL = "BAG_CREDIT_VERTICAL"
+    BAG_FOUR_LEG_DEFINED_RISK = "BAG_FOUR_LEG_DEFINED_RISK"
+
+
 class _PhysicalCanaryModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,6 +48,9 @@ class PhysicalCanaryDirective(_PhysicalCanaryModel):
     owner_authorization_sha256: str = Field(pattern=SHA256_PATTERN)
     requested_at_utc: datetime
     approved_head: str = Field(pattern=GIT_HEAD_PATTERN)
+    capability_target: PhysicalCanaryCapabilityTarget = (
+        PhysicalCanaryCapabilityTarget.LEGACY_ANY
+    )
 
 
 class PhysicalCanaryProjection(_PhysicalCanaryModel):

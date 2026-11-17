@@ -11,6 +11,7 @@ from ibkr_paper_30d.cli import (
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
 from ibkr_paper_30d.persistence import Database
 from ibkr_paper_30d.physical_canary import (
+    PhysicalCanaryCapabilityTarget,
     PhysicalCanaryError,
     PhysicalCanaryState,
     PhysicalCanaryStore,
@@ -135,3 +136,18 @@ def test_inspection_is_read_only_and_reports_durable_projection(tmp_path):
     assert report["projection"]["state"] == "REQUESTED"
     assert report["broker_calls_made"] == 0
     assert report["real_broker_writes"] == 0
+
+
+def test_request_propagates_capability_target(tmp_path):
+    report = request_physical_canary(
+        database_path=tmp_path / "target.sqlite3",
+        sleeve=CapitalSleeve.REGULAR_SLEEVE,
+        canary_id="regular-opt-long-1",
+        approved_head=HEAD,
+        owner_authorization_sha256=OWNER_AUTH,
+        capability_target=PhysicalCanaryCapabilityTarget.OPT_LONG,
+        requested_at_utc=datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc),
+        current_head=HEAD,
+    )
+
+    assert report["capability_target"] == "OPT_LONG"

@@ -5,6 +5,7 @@ import pytest
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
 from ibkr_paper_30d.persistence import Database
 from ibkr_paper_30d.physical_canary import (
+    PhysicalCanaryCapabilityTarget,
     PhysicalCanaryDirective,
     PhysicalCanaryError,
     PhysicalCanaryState,
@@ -109,3 +110,27 @@ def test_projection_rejects_cross_sleeve_event_chain(tmp_path):
             PhysicalCanaryError, match="PHYSICAL_CANARY_SLEEVE_MISMATCH"
         ):
             store.projection("regular-e2e-1")
+
+
+def test_legacy_request_event_defaults_to_unconstrained_capability(tmp_path):
+    with Database.open(tmp_path / "legacy.sqlite3") as db:
+        EventRepository(db).append(
+            "PHYSICAL_CANARY_REQUESTED",
+            {"directive": directive().model_dump(mode="json", exclude={"capability_target"})},
+        )
+
+        projection = PhysicalCanaryStore(db).projection("regular-e2e-1")
+
+    assert projection is not None
+    assert projection.directive.capability_target is PhysicalCanaryCapabilityTarget.LEGACY_ANY
+
+
+def test_capability_target_is_durable_and_part_of_identity(tmp_path):
+    targeted = directive().model_copy(
+        update={"capability_target": PhysicalCanaryCapabilityTarget.OPT_LONG}
+    )
+    with Database.open(tmp_path / "targeted.sqlite3") as db:
+        store = PhysicalCanaryStore(db)
+        projection = store.request(targeted)
+
+    assert projection.directive.capability_target is PhysicalCanaryCapabilityTarget.OPT_LONG

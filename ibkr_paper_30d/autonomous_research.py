@@ -1721,19 +1721,36 @@ class CodexAutonomousCLIProvider:
             payload["first_process_bootstrap"] = first_process_bootstrap
         if bundle.physical_canary_directive is not None:
             directive = dict(bundle.physical_canary_directive)
+            capability_target = str(
+                directive.get("capability_target") or "LEGACY_ANY"
+            )
+            capability_instruction = {
+                "LEGACY_ANY": "the smallest practical liquid contract",
+                "OPT_LONG": "one single long option contract with no combo legs",
+                "BAG_DEBIT_VERTICAL": "one two-leg defined-risk debit vertical option BAG",
+                "BAG_CREDIT_VERTICAL": "one two-leg defined-risk credit vertical option BAG",
+                "BAG_FOUR_LEG_DEFINED_RISK": (
+                    "one four-leg defined-risk option BAG with exactly two long and two short legs"
+                ),
+            }.get(capability_target, "an unsupported capability target")
             payload["technical_e2e_canary"] = {
                 "directive": directive,
                 "target_sleeve": directive.get("capital_sleeve"),
+                "capability_target": capability_target,
                 "maximum_new_entries": 1,
                 "instruction": (
                     "This is a technical E2E validation, not an economic signal. "
-                    "Independently select the smallest practical liquid contract and "
-                    "quantity for the target sleeve, supported by a fresh quote and "
+                    f"Independently select {capability_instruction}; do not substitute "
+                    "another instrument family. Select the underlying, expiry, strikes, "
+                    "direction, and quantity autonomously for the target sleeve, "
+                    "supported by a fresh quote and "
                     "IBKR what-if. Report costs, probabilities, expected value, and "
                     "uncertainty honestly; do not invent favorable economics. Submit "
                     "at most one entry through the normal proposal path. NO_TRADE is "
                     "valid only when exact safety or feasibility reasons prevent a "
-                    "sound entry. After a fill, ordinary autonomous management decides "
+                    "sound entry. If the required exchange session is not open, return "
+                    "NO_TRADE with PHYSICAL_CANARY_WAITING_FOR_SESSION_OPEN so the "
+                    "directive remains pending. After a fill, ordinary autonomous management decides "
                     "whether and when to hold, modify, reduce, or close; this directive "
                     "does not impose an exit."
                 ),

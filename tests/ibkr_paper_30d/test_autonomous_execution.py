@@ -18,6 +18,7 @@ from ibkr_paper_30d.autonomous_research import (
     AutonomousOpenOrderAction,
     AutonomousPositionAction,
     AutonomousTradeProposal,
+    ProposalLeg,
     ProposalValidation,
 )
 from ibkr_paper_30d.autonomy_toolbox import AutonomyToolbox
@@ -32,6 +33,7 @@ from ibkr_paper_30d.open_order_management import (
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
 from ibkr_paper_30d.physical_canary import (
+    PhysicalCanaryCapabilityTarget,
     PhysicalCanaryDirective,
     PhysicalCanaryState,
     PhysicalCanaryStore,
@@ -81,13 +83,14 @@ def v4_bundle(**kwargs):
     )
 
 
-def physical_canary_bundle(*, sleeve="REGULAR_SLEEVE"):
+def physical_canary_bundle(*, sleeve="REGULAR_SLEEVE", capability_target="LEGACY_ANY"):
     return v4_bundle().model_copy(
         update={
             "physical_canary_directive": {
                 "schema": "PHYSICAL_CANARY_DIRECTIVE_V1",
                 "canary_id": "regular-e2e-1",
                 "capital_sleeve": sleeve,
+                "capability_target": capability_target,
                 "owner_authorization_sha256": "a" * 64,
                 "requested_at_utc": "2026-11-13T18:00:00Z",
                 "approved_head": "b" * 40,
@@ -98,11 +101,17 @@ def physical_canary_bundle(*, sleeve="REGULAR_SLEEVE"):
     )
 
 
-def request_physical_canary(db, *, sleeve=CapitalSleeve.REGULAR_SLEEVE):
+def request_physical_canary(
+    db,
+    *,
+    sleeve=CapitalSleeve.REGULAR_SLEEVE,
+    capability_target=PhysicalCanaryCapabilityTarget.LEGACY_ANY,
+):
     return PhysicalCanaryStore(db).request(
         PhysicalCanaryDirective(
             canary_id="regular-e2e-1",
             capital_sleeve=sleeve,
+            capability_target=capability_target,
             owner_authorization_sha256="a" * 64,
             requested_at_utc=datetime(2026, 11, 13, 18, 0, tzinfo=timezone.utc),
             approved_head="b" * 40,
@@ -1100,6 +1109,94 @@ def test_physical_canary_wrong_sleeve_stops_before_place_order(tmp_path):
     assert result.status == "BLOCKED"
     assert result.reason_codes == ("PHYSICAL_CANARY_SLEEVE_MISMATCH",)
     assert toolbox.ib.place_calls == 0
+
+
+def test_physical_canary_capability_mismatch_stops_before_broker_connection(tmp_path):
+    from ibkr_paper_30d.persistence import Database
+
+    toolbox = _ResolvedBagToolbox()
+    with Database.open(tmp_path / "physical-canary-capability.sqlite3") as db:
+        request_physical_canary(
+            db, capability_target=PhysicalCanaryCapabilityTarget.OPT_LONG
+        )
+        mechanics = WriterOwnedModelExecutionMechanics(
+            toolbox,
+            armed=True,
+            database=db,
+            fresh_safety_check=lambda scope: (),
+            operator_control_check=lambda: (),
+        )
+        mechanics._connect_execution = lambda: (_ for _ in ()).throw(
+            AssertionError("broker connection must not occur")
+        )
+
+        selected = proposal().model_copy(
+            update={
+                "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE,
+                "product_family_sha256": "f" * 64,
+            }
+        )
+        result = mechanics.execute_with_broker(
+            toolbox.ib,
+            selected,
+            physical_canary_bundle(capability_target="OPT_LONG"),
+            final_write_authority_check=lambda context: (),
+        )
+
+    assert result.status == "BLOCKED"
+    assert result.reason_codes == ("PHYSICAL_CANARY_CAPABILITY_MISMATCH",)
+    assert toolbox.ib.place_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("target", "candidate"),
+    [
+        (
+            PhysicalCanaryCapabilityTarget.OPT_LONG,
+            proposal().model_copy(update={"sec_type": "OPT", "action": "BUY"}),
+        ),
+        (
+            PhysicalCanaryCapabilityTarget.BAG_DEBIT_VERTICAL,
+            bag_proposal().model_copy(
+                update={
+                    "action": "BUY",
+                    "legs": [
+                        ProposalLeg.model_validate(leg)
+                        for leg in bag_proposal().legs
+                    ],
+                }
+            ),
+        ),
+        (
+            PhysicalCanaryCapabilityTarget.BAG_CREDIT_VERTICAL,
+            bag_proposal().model_copy(
+                update={
+                    "action": "SELL",
+                    "legs": [
+                        ProposalLeg.model_validate(leg)
+                        for leg in bag_proposal().legs
+                    ],
+                }
+            ),
+        ),
+        (
+            PhysicalCanaryCapabilityTarget.BAG_FOUR_LEG_DEFINED_RISK,
+            bag_proposal().model_copy(
+                update={
+                    "legs": [
+                        ProposalLeg.model_validate(leg)
+                        for leg in bag_proposal().legs
+                    ]
+                    * 2,
+                }
+            ),
+        ),
+    ],
+)
+def test_physical_canary_exact_capability_shapes_are_accepted(target, candidate):
+    assert WriterOwnedModelExecutionMechanics._physical_canary_capability_matches(
+        candidate, target.value
+    )
 
 
 def test_bag_post_send_reconciles_delayed_broker_identity_before_result(tmp_path):

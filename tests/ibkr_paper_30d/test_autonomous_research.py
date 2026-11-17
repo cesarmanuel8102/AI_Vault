@@ -824,6 +824,31 @@ def test_physical_canary_prompt_requests_one_honest_agent_selected_entry():
         assert prescribed not in instruction
 
 
+def test_physical_canary_prompt_requires_exact_capability_without_prescribing_contract():
+    directive = {
+        "schema": "PHYSICAL_CANARY_DIRECTIVE_V1",
+        "canary_id": "regular-opt-long-1",
+        "capital_sleeve": "REGULAR_SLEEVE",
+        "capability_target": "OPT_LONG",
+        "state": "REQUESTED",
+        "purpose": "TECHNICAL_E2E_VALIDATION",
+    }
+    value = bundle().model_copy(update={"physical_canary_directive": directive})
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value), value, [], FakeToolbox().manifest()
+    )
+
+    canary = payload["technical_e2e_canary"]
+    assert canary["capability_target"] == "OPT_LONG"
+    instruction = canary["instruction"]
+    assert "single long option" in instruction.lower()
+    assert "do not substitute" in instruction.lower()
+    assert "PHYSICAL_CANARY_WAITING_FOR_SESSION_OPEN" in instruction
+    for prescribed in ("spy", "qqq", "strike 500", "2026-11-20"):
+        assert prescribed not in instruction.lower()
+
+
 def test_physical_canary_rejects_a_proposal_for_the_other_sleeve():
     value = _v4_bundle(
         legacy_equity="500.00",

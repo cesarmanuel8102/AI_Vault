@@ -62,6 +62,7 @@ from .market_observation_ledger import MarketObservationLedger
 from .market_policy import MarketPolicyFreezer, load_verified_policy
 from .persistence import Database
 from .physical_canary import (
+    PhysicalCanaryCapabilityTarget,
     PhysicalCanaryDirective,
     PhysicalCanaryError,
     PhysicalCanaryState,
@@ -113,6 +114,9 @@ def request_physical_canary(
     canary_id: str,
     approved_head: str,
     owner_authorization_sha256: str,
+    capability_target: PhysicalCanaryCapabilityTarget = (
+        PhysicalCanaryCapabilityTarget.LEGACY_ANY
+    ),
     requested_at_utc: datetime | None = None,
     current_head: str | None = None,
 ) -> dict[str, object]:
@@ -125,6 +129,7 @@ def request_physical_canary(
         owner_authorization_sha256=owner_authorization_sha256,
         requested_at_utc=requested_at_utc or datetime.now(timezone.utc),
         approved_head=approved_head,
+        capability_target=capability_target,
     )
     with Database.open(Path(database_path)) as db:
         store = PhysicalCanaryStore(db)
@@ -137,6 +142,8 @@ def request_physical_canary(
                 or existing.directive.owner_authorization_sha256
                 != directive.owner_authorization_sha256
                 or existing.directive.approved_head != directive.approved_head
+                or existing.directive.capability_target
+                is not directive.capability_target
             ):
                 raise PhysicalCanaryError("PHYSICAL_CANARY_IDENTITY_CONFLICT")
             projection = existing
@@ -163,6 +170,7 @@ def request_physical_canary(
         "capital_sleeve": projection.directive.capital_sleeve.value,
         "state": projection.state.value,
         "approved_head": projection.directive.approved_head,
+        "capability_target": projection.directive.capability_target.value,
         "broker_calls_made": 0,
         "real_broker_writes": 0,
     }
@@ -1238,6 +1246,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     physical_request_parser.add_argument(
         "--owner-authorization-sha256", required=True
     )
+    physical_request_parser.add_argument(
+        "--capability-target",
+        choices=[item.value for item in PhysicalCanaryCapabilityTarget],
+        default=PhysicalCanaryCapabilityTarget.LEGACY_ANY.value,
+    )
     physical_inspect_parser = commands.add_parser("inspect-physical-canary")
     physical_inspect_parser.add_argument("--database", type=Path, required=True)
     physical_inspect_parser.add_argument("--canary-id", required=True)
@@ -1288,6 +1301,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             canary_id=args.canary_id,
             approved_head=args.approved_head,
             owner_authorization_sha256=args.owner_authorization_sha256,
+            capability_target=PhysicalCanaryCapabilityTarget(
+                args.capability_target
+            ),
         )
     elif args.command == "inspect-physical-canary":
         report = inspect_physical_canary(

@@ -772,6 +772,28 @@ def test_physical_canary_terminal_model_result_is_durable(
     assert projection.state is expected_state
 
 
+def test_physical_canary_waiting_for_session_open_remains_requested(tmp_path):
+    with Database.open(tmp_path / "physical-canary-waiting.sqlite3") as db:
+        service = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(service)
+        bundle = service._with_physical_canary_directive(_physical_canary_bundle())
+        result = {
+            "status": "PASS",
+            "outcome": {
+                "accepted": True,
+                "validation": "PASS",
+                "decision": "NO_TRADE",
+                "reason_codes": ["PHYSICAL_CANARY_WAITING_FOR_SESSION_OPEN"],
+            },
+        }
+
+        service._record_physical_canary_terminal_result(result, bundle=bundle)
+        projection = service.physical_canary_store.projection(directive.canary_id)
+
+    assert projection is not None
+    assert projection.state is PhysicalCanaryState.REQUESTED
+
+
 def test_physical_canary_ignores_result_from_bundle_without_directive(tmp_path):
     with Database.open(tmp_path / "physical-canary-request-race.sqlite3") as db:
         service = _authorized_production_topology(db)
