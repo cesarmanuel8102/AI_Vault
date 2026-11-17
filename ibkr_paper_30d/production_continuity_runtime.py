@@ -542,7 +542,8 @@ def _compatible_owned_contract(
         except Exception:
             continue
         if durable.sha256 == observed.sha256:
-            return raw
+            candidates.append(raw)
+            continue
         if durable.con_id <= 0 or durable.con_id != observed.con_id:
             continue
         if (
@@ -552,7 +553,6 @@ def _compatible_owned_contract(
         ):
             continue
         optional_fields = (
-            "exchange",
             "primary_exchange",
             "local_symbol",
             "trading_class",
@@ -648,17 +648,12 @@ def _sleeve_broker_evidence_collector(
                 contract = durable.model_dump(mode="json")
                 contract_sha = durable.sha256
                 owned_sleeve = owned.get("sleeve")
-        if contract_sha is not None and owned_sleeve is None:
+        if (
+            contract_sha is not None
+            and owned_sleeve is None
+            and not ownership.get("active_contracts")
+        ):
             owned_sleeve = (ownership.get("contract_sleeves") or {}).get(contract_sha)
-            if owned_sleeve is None:
-                owned_sleeve = next(
-                    (
-                        item.get("sleeve")
-                        for item in ownership.get("active_contracts", ())
-                        if item.get("contract_identity_sha256") == contract_sha
-                    ),
-                    None,
-                )
         payload_contract_id = int(
             getattr(getattr(request, "payload", None), "contract_id", 0) or 0
         )

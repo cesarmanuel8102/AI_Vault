@@ -48,6 +48,7 @@ from ibkr_paper_30d.production_continuity_runtime import (
     validate_production_composition,
 )
 from ibkr_paper_30d.multi_universe_models import (
+    CanonicalBagLeg,
     CapitalSleeve,
     ProductFamilyKey,
     REGULAR_DAY1_PRODUCT_FAMILY,
@@ -977,6 +978,215 @@ def test_sleeve_broker_evidence_uses_durable_identity_when_broker_enriches_prima
     assert evidence["management_identity_match"] is True
     assert evidence["contract_identity_sha256"] == durable.sha256
     assert evidence["canonical_contract"] == durable.model_dump(mode="json")
+
+
+def test_sleeve_broker_evidence_uses_durable_option_identity_when_broker_reports_listing_exchange() -> None:
+    from ibkr_paper_30d.contract_ownership import canonical_contract_identity
+    from ibkr_paper_30d.production_continuity_runtime import (
+        _sleeve_broker_evidence_collector,
+    )
+
+    durable = canonical_contract_identity(
+        {
+            "conId": 882140339,
+            "secType": "OPT",
+            "currency": "USD",
+            "exchange": "SMART",
+            "localSymbol": "SPY   261120P00735000",
+            "tradingClass": "SPY",
+            "multiplier": "100",
+        }
+    )
+    broker_observed = canonical_contract_identity(
+        {
+            **durable.model_dump(mode="json"),
+            "exchange": "AMEX",
+        }
+    )
+    assert broker_observed.sha256 != durable.sha256
+
+    request = SimpleNamespace(
+        sha256="f" * 64,
+        capital_sleeve=SimpleNamespace(value="REGULAR_SLEEVE"),
+        payload=SimpleNamespace(contract_id=882140339),
+        input_bundle=SimpleNamespace(
+            multi_sleeve_portfolio={
+                "transition_target_sha256": "1" * 64,
+                "writer_binding_sha256": "2" * 64,
+            },
+            contract_ownership_snapshot={
+                "contract_sleeves": {durable.sha256: "REGULAR_SLEEVE"},
+                "active_contracts": [
+                    {
+                        "contract_identity_sha256": durable.sha256,
+                        "contract": durable.model_dump(mode="json"),
+                        "sleeve": "REGULAR_SLEEVE",
+                    }
+                ],
+            },
+            reconciliation_receipt={"status": "PASS"},
+        ),
+    )
+
+    evidence = _sleeve_broker_evidence_collector("a" * 64)(
+        SimpleNamespace(),
+        request,
+        {
+            "model_write_context": {
+                "canonical_contract": broker_observed.model_dump(mode="json"),
+                "order_ref": "codex-ibkr-paper-30d-p-option-test",
+                "trade_contract_market_data": {
+                    "success": True,
+                    "bid": "5.10",
+                    "ask": "5.20",
+                    "market_data_type": 1,
+                },
+            },
+            "production_authority": {"authority_snapshot_sha256": "b" * 64},
+        },
+    )
+
+    assert evidence["owned_contract_sleeve"] == "REGULAR_SLEEVE"
+    assert evidence["management_identity_match"] is True
+    assert evidence["contract_identity_sha256"] == durable.sha256
+    assert evidence["canonical_contract"] == durable.model_dump(mode="json")
+
+
+def test_sleeve_broker_evidence_fails_closed_for_exchange_equivalent_cross_sleeve_owners() -> None:
+    from ibkr_paper_30d.contract_ownership import canonical_contract_identity
+    from ibkr_paper_30d.production_continuity_runtime import (
+        _sleeve_broker_evidence_collector,
+    )
+
+    regular = canonical_contract_identity(
+        {
+            "conId": 882140339,
+            "secType": "OPT",
+            "currency": "USD",
+            "exchange": "SMART",
+            "localSymbol": "SPY   261120P00735000",
+            "tradingClass": "SPY",
+            "multiplier": "100",
+        }
+    )
+    continuous = canonical_contract_identity(
+        {
+            **regular.model_dump(mode="json"),
+            "exchange": "AMEX",
+        }
+    )
+
+    request = SimpleNamespace(
+        sha256="f" * 64,
+        capital_sleeve=SimpleNamespace(value="CONTINUOUS_SLEEVE"),
+        payload=SimpleNamespace(contract_id=882140339),
+        input_bundle=SimpleNamespace(
+            multi_sleeve_portfolio={
+                "transition_target_sha256": "1" * 64,
+                "writer_binding_sha256": "2" * 64,
+            },
+            contract_ownership_snapshot={
+                "contract_sleeves": {
+                    regular.sha256: "REGULAR_SLEEVE",
+                    continuous.sha256: "CONTINUOUS_SLEEVE",
+                },
+                "active_contracts": [
+                    {
+                        "contract_identity_sha256": regular.sha256,
+                        "contract": regular.model_dump(mode="json"),
+                        "sleeve": "REGULAR_SLEEVE",
+                    },
+                    {
+                        "contract_identity_sha256": continuous.sha256,
+                        "contract": continuous.model_dump(mode="json"),
+                        "sleeve": "CONTINUOUS_SLEEVE",
+                    },
+                ],
+            },
+            reconciliation_receipt={"status": "PASS"},
+        ),
+    )
+
+    evidence = _sleeve_broker_evidence_collector("a" * 64)(
+        SimpleNamespace(),
+        request,
+        {
+            "model_write_context": {
+                "canonical_contract": continuous.model_dump(mode="json"),
+                "order_ref": "codex-ibkr-paper-30d-p-ambiguous-option-test",
+                "trade_contract_market_data": {
+                    "success": True,
+                    "bid": "5.10",
+                    "ask": "5.20",
+                    "market_data_type": 1,
+                },
+            },
+            "production_authority": {"authority_snapshot_sha256": "b" * 64},
+        },
+    )
+
+    assert evidence["owned_contract_sleeve"] is None
+    assert evidence["contract_identity_sha256"] == continuous.sha256
+
+
+@pytest.mark.parametrize(
+    ("field", "conflicting_value"),
+    [
+        ("con_id", 882140340),
+        ("security_type", "STK"),
+        ("currency", "CAD"),
+        (
+            "bag_legs",
+            (
+                CanonicalBagLeg(
+                    con_id=882140340,
+                    ratio=1,
+                    action="BUY",
+                    exchange="SMART",
+                ),
+            ),
+        ),
+        ("primary_exchange", "CBOE"),
+        ("local_symbol", "SPY   261120P00730000"),
+        ("trading_class", "SPX"),
+        ("multiplier", Decimal("50")),
+    ],
+)
+def test_compatible_owned_contract_rejects_non_exchange_identity_mismatch(
+    field: str,
+    conflicting_value: object,
+) -> None:
+    from ibkr_paper_30d.contract_ownership import canonical_contract_identity
+    from ibkr_paper_30d.production_continuity_runtime import (
+        _compatible_owned_contract,
+    )
+
+    durable = canonical_contract_identity(
+        {
+            "conId": 882140339,
+            "secType": "OPT",
+            "currency": "USD",
+            "exchange": "SMART",
+            "primaryExchange": "ARCA",
+            "localSymbol": "SPY   261120P00735000",
+            "tradingClass": "SPY",
+            "multiplier": "100",
+        }
+    )
+    observed = durable.model_copy(
+        update={"exchange": "AMEX", field: conflicting_value}
+    )
+    ownership = {
+        "active_contracts": [
+            {
+                "contract_identity_sha256": durable.sha256,
+                "contract": durable.model_dump(mode="json"),
+                "sleeve": "REGULAR_SLEEVE",
+            }
+        ]
+    }
+
+    assert _compatible_owned_contract(observed, ownership) is None
 
 
 def test_v4_snapshot_reader_rejects_missing_or_non_hash_adapter_identity(tmp_path):
