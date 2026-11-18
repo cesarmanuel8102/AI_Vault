@@ -115,6 +115,55 @@ def test_charter_objective_is_terminal_equity_and_horizon_neutral():
     assert "30-day" not in m["objective"]
 
 
+def test_crypto_methods_evidence_is_an_advisory_prior_not_a_strategy_mandate():
+    payload = charter()
+    prior = payload["research_priors"]["crypto_methods_evidence_2026_11_17"]
+
+    assert prior["authority"] == "ADVISORY_NON_BINDING"
+    assert (
+        prior["evidence_scope"]
+        == "HISTORICAL_RESEARCH_NOT_CURRENT_MARKET_OR_BROKER_EVIDENCE"
+    )
+    assert prior["model_autonomy_preserved"] is True
+    for requirement in (
+        "requires_strategy",
+        "requires_instrument",
+        "requires_universe",
+        "requires_timeframe",
+        "requires_signal",
+        "requires_trade",
+    ):
+        assert prior[requirement] is False
+
+    assert prior["decision_use"] == (
+        "MODEL_MAY_WEIGH_CHALLENGE_IGNORE_COMBINE_OR_SUPERSEDE_WITH_CURRENT_EVIDENCE"
+    )
+    families = {finding["method_family"] for finding in prior["findings"]}
+    assert "LONG_ONLY_TIME_SERIES_MOMENTUM_OR_TREND" in families
+    assert "CROSS_SECTIONAL_OR_SHORT_HORIZON_PRICE_ONLY_SIGNALS" in families
+    assert "CONDITIONAL_CARRY_OR_BASIS" in families
+
+
+def test_crypto_research_prior_cannot_grant_authority_or_force_action():
+    payload = charter()
+    text = instruction_text(payload).lower()
+    contract = payload["mandate"]["economic_accountability_contract"]
+
+    assert "research_priors" not in contract
+    assert "weigh, challenge, ignore, combine, or supersede" in text
+    assert "not current executable evidence" in text
+    assert "does not prescribe" in text
+    assert "no_trade is a valid local decision whenever it is preferable" in text
+    for forbidden in (
+        "must use time-series momentum",
+        "must trade trend",
+        "must trade crypto",
+        "required crypto strategy",
+        "required crypto trade",
+    ):
+        assert forbidden not in text, forbidden
+
+
 # ---------------------------------------------------------------------------
 # 3. QuantConnect optional
 # ---------------------------------------------------------------------------

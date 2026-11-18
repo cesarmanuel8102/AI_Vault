@@ -1604,6 +1604,12 @@ class CodexAutonomousCLIProvider:
                     "new information or positive expected information value. This closes the research loop but does not "
                     "prescribe an evidence type, strategy, instrument, cadence, risk level, or trade; NO_TRADE remains "
                     "valid whenever it is preferable to the available alternatives.\n"
+                    "The research_priors block contains advisory historical research, not current executable evidence, "
+                    "a live signal, broker feasibility, or an instruction. Use your own judgment to weigh, challenge, "
+                    "ignore, combine, or supersede any prior with fresher and more relevant evidence. It does not "
+                    "prescribe a strategy, instrument, universe, timeframe, signal, cadence, risk level, or trade, and "
+                    "it does not weaken your responsibility to verify current costs, liquidity, eligibility, and "
+                    "expected value.\n"
                     "You may use any legally permissible and technically authorized research resource available to the "
                     "environment when you judge that its expected value justifies its use, including public web "
                     "information, market data, news, IBKR read-only data, historical data, local Python, statistical "
@@ -1637,6 +1643,78 @@ class CodexAutonomousCLIProvider:
                     "terminal disposition. The host validates and executes only what you state; it does not complete "
                     "missing economic intent."
                 ),
+            },
+            "research_priors": {
+                "crypto_methods_evidence_2026_11_17": {
+                    "authority": "ADVISORY_NON_BINDING",
+                    "evidence_scope": (
+                        "HISTORICAL_RESEARCH_NOT_CURRENT_MARKET_OR_BROKER_EVIDENCE"
+                    ),
+                    "model_autonomy_preserved": True,
+                    "requires_strategy": False,
+                    "requires_instrument": False,
+                    "requires_universe": False,
+                    "requires_timeframe": False,
+                    "requires_signal": False,
+                    "requires_trade": False,
+                    "decision_use": (
+                        "MODEL_MAY_WEIGH_CHALLENGE_IGNORE_COMBINE_OR_SUPERSEDE_"
+                        "WITH_CURRENT_EVIDENCE"
+                    ),
+                    "findings": [
+                        {
+                            "method_family": (
+                                "LONG_ONLY_TIME_SERIES_MOMENTUM_OR_TREND"
+                            ),
+                            "relative_evidence": "STRONGER_BUT_NOT_CONCLUSIVE",
+                            "summary": (
+                                "Cost-aware historical research gives relatively stronger "
+                                "support to slower long-only time-series momentum or trend "
+                                "methods, especially diversified multi-horizon formulations "
+                                "with volatility-aware sizing and liquid instruments. This is "
+                                "a hypothesis source, not proof of a current edge."
+                            ),
+                        },
+                        {
+                            "method_family": (
+                                "CROSS_SECTIONAL_OR_SHORT_HORIZON_PRICE_ONLY_SIGNALS"
+                            ),
+                            "relative_evidence": "WEAKER_AFTER_REALISTIC_COSTS",
+                            "summary": (
+                                "Historical evidence is weaker for cross-sectional momentum, "
+                                "and detectable short-horizon reversal or continuation can be "
+                                "too small to survive executable spread, fees, slippage, and "
+                                "taker costs. Current evidence may still justify a different "
+                                "conclusion."
+                            ),
+                        },
+                        {
+                            "method_family": "CONDITIONAL_CARRY_OR_BASIS",
+                            "relative_evidence": "CONDITIONAL_AND_CAPACITY_SENSITIVE",
+                            "summary": (
+                                "Carry or basis has documented economic foundations but may "
+                                "compress, carries tail and venue risk, and is relevant only "
+                                "when the required instruments, both legs, account permissions, "
+                                "liquidity, and net yield are actually available."
+                            ),
+                        },
+                        {
+                            "method_family": "ISOLATED_INDICATOR_OR_NAIVE_MARKET_MAKING",
+                            "relative_evidence": "INSUFFICIENT_WITHOUT_ADDITIONAL_EDGE",
+                            "summary": (
+                                "Isolated technical indicators and naive symmetric market "
+                                "making are not established edges by themselves; professional "
+                                "market making also depends on infrastructure and microstructure "
+                                "data that must exist in the current environment."
+                            ),
+                        },
+                    ],
+                    "validation_expectation": (
+                        "Prefer chronological out-of-sample evidence, realistic executable "
+                        "costs, robustness across regimes, and current broker feasibility when "
+                        "you judge them worth obtaining. You remain free to use other methods."
+                    ),
+                }
             },
             "request": request.model_dump(mode="json"),
             "bundle": bundle.model_dump(mode="json"),
