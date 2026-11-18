@@ -375,6 +375,7 @@ def test_disconnect_boundaries_never_claim_unconfirmed_success(fault, expected):
 def test_duplicate_evaluator_and_conflicting_identity_cannot_write_twice():
     gateway = FaultGateway()
     duplicate = copy.deepcopy(gateway.trade)
+    duplicate.orderStatus.status = "PreSubmitted"
     gateway.extra_trades.append(duplicate)
     command = _command(gateway.trade, execution_key="same-evaluation")
     result, _ = _run_writer(gateway, command)
