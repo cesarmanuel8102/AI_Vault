@@ -926,6 +926,15 @@ def test_autonomous_codex_invocation_enables_live_search_and_max_reasoning():
     assert "final by model turn 3" in convergence
     assert "no_trade" in convergence
     assert "do not fabricate" in convergence
+    attribution = prompt_payload["output_contract"]["advisory_prior_attribution"]
+    assert '"status":"CONSIDERED"' in attribution
+    assert '"considered_prior_ids"' in attribution
+    assert '"applied_prior_ids"' in attribution
+    assert '"rejected_prior_ids"' in attribution
+    assert '"impact_summary"' in attribution
+    assert '"considered"' not in attribution
+    assert '"applied"' not in attribution
+    assert '"impact"' not in attribution
     assert provider.last_native_tool_events == [
         {"type": "web_search", "status": "completed", "id": "w1"}
     ]

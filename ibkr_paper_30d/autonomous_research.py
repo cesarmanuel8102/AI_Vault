@@ -1833,7 +1833,12 @@ class CodexAutonomousCLIProvider:
                 "advisory_prior_attribution": (
                     "Optional JSON object string on FINAL turns and null on RESEARCH turns. When an advisory prior "
                     "materially affected your investigation or conclusion, encode considered, applied, or rejected "
-                    "prior IDs and a short impact summary. This is observability only: omitted or malformed content "
+                    "prior IDs and a short impact summary. Use these exact field names and shape: "
+                    "{\"status\":\"CONSIDERED\",\"considered_prior_ids\":[\"TRADING_SKILL_KITS_ADVISORY_V1\"],"
+                    "\"applied_prior_ids\":[],\"rejected_prior_ids\":[],\"impact_summary\":\"...\"}. "
+                    "Allowed status values are CONSIDERED, NOT_USED, CHALLENGED, or SUPERSEDED. Do not shorten "
+                    "the field names to considered, applied, rejected, or impact. This is observability only: "
+                    "omitted or malformed content "
                     "is recorded as UNDECLARED and never invalidates, repairs, or blocks an otherwise valid decision."
                 ),
                 "continuity_instruction": (
