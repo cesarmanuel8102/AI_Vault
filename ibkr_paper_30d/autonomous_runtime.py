@@ -12,6 +12,7 @@ from .autonomy_bootstrap import AutonomyBootstrapBuilder
 from .canonical import canonical_bytes, sha256_json
 from .continuity_reporting import ContinuityReviewGate
 from .decision_diagnostics import (
+    build_advisory_prior_comparison,
     build_risk_diagnostics,
     build_economic_learning_projection,
     EconomicLearningIntegrityError,
@@ -34,7 +35,7 @@ from .ibkr_research_tools import IBKRResearchToolbox
 from .interference_observability import build_interference_observation
 from .persistence import Database
 from .repositories import utc_now
-from .reporting import build_economic_learning_report
+from .reporting import build_advisory_prior_report, build_economic_learning_report
 from .trader_invocation import InvocationRequest, TraderDecision, TraderInputBundle
 from .types import new_uuid7
 
@@ -338,6 +339,23 @@ def run_autonomous_cycle(
                 "reason_code": "ANALYTICAL_PROJECTION_FAILED",
                 "error_class": type(exc).__name__,
             }
+        try:
+            advisory_comparison = build_advisory_prior_comparison(database)
+            context["advisory_prior_comparison"] = advisory_comparison
+            context["advisory_prior_report"] = build_advisory_prior_report(
+                advisory_comparison
+            )
+        except Exception as exc:
+            context["advisory_prior_comparison"] = {
+                "schema": "CODEX_ADVISORY_PRIOR_COMPARISON_V1",
+                "status": "UNAVAILABLE",
+                "reason_code": "ADVISORY_COMPARISON_FAILED",
+                "error_class": type(exc).__name__,
+                "policy_effect": "NONE_ADVISORY_ONLY",
+            }
+            context["advisory_prior_report"] = build_advisory_prior_report(
+                context["advisory_prior_comparison"]
+            )
     if context:
         provider.workspace_context = context
     lifecycle_token = None

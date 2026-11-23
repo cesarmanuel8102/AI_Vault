@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from decimal import Decimal
-from typing import Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from uuid import uuid4
 
 from .canonical import canonical_bytes
@@ -35,6 +35,20 @@ FAULT_SCENARIO_TEST_MATRIX = {
     "trader_malformed": "tests/ibkr_paper_30d/test_trader_invocation.py::test_malformed_wrong_schema_and_authority_excess_fail_to_no_trade",
     "auditor_access_attempt": "tests/ibkr_paper_30d/test_auditor_isolation.py::test_isolation_report_stays_blocked_when_forbidden_capabilities_exist",
 }
+
+
+def build_advisory_prior_report(comparison: Mapping[str, Any]) -> dict[str, Any]:
+    """Render the advisory comparison without implying causal performance."""
+
+    return {
+        "schema": "CODEX_ADVISORY_PRIOR_REPORT_V1",
+        "status": str(comparison.get("status") or "UNKNOWN"),
+        "prior_id": str(comparison.get("prior_id") or ""),
+        "policy_effect": "NONE_ADVISORY_ONLY",
+        "causal_claim": "NOT_ESTABLISHED",
+        "economic_metric": "MARK_TO_MARKET_EQUITY_CHANGE_NOT_REALIZED_PNL",
+        "comparison": dict(comparison),
+    }
 
 FAULT_SCENARIOS = (
     "crash_before_commit",

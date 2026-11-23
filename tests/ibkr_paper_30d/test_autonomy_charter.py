@@ -164,6 +164,49 @@ def test_crypto_research_prior_cannot_grant_authority_or_force_action():
         assert forbidden not in text, forbidden
 
 
+def test_trading_skill_kits_are_an_advisory_prior_with_source_limitations():
+    payload = charter()
+    prior = payload["research_priors"]["trading_skill_kits_2026_11_23"]
+
+    assert prior["prior_id"] == "TRADING_SKILL_KITS_ADVISORY_V1"
+    assert prior["authority"] == "ADVISORY_NON_BINDING"
+    assert prior["model_autonomy_preserved"] is True
+    assert prior["broker_connectors_enabled"] is False
+    assert prior["live_trading_authority"] is False
+    assert prior["current_market_evidence"] is False
+    for requirement in (
+        "requires_strategy",
+        "requires_instrument",
+        "requires_universe",
+        "requires_timeframe",
+        "requires_signal",
+        "requires_trade",
+    ):
+        assert prior[requirement] is False
+
+    lessons = " ".join(item["lesson"] for item in prior["lessons"]).lower()
+    assert "executable" in lessons
+    assert "delayed" in lessons
+    assert "backtest" in lessons
+    assert "hypothesis" in lessons
+
+
+def test_trading_skill_prior_does_not_change_host_authority_or_force_activity():
+    payload = charter()
+    text = instruction_text(payload).lower()
+    prior = payload["research_priors"]["trading_skill_kits_2026_11_23"]
+
+    assert prior["decision_use"] == (
+        "MODEL_MAY_WEIGH_CHALLENGE_IGNORE_COMBINE_OR_SUPERSEDE_WITH_CURRENT_EVIDENCE"
+    )
+    assert "trading_skill_kits_advisory_v1" in text
+    assert "does not grant broker authority" in text
+    assert "no_trade remains valid" in text
+    assert payload["mandate"]["economic_accountability_contract"][
+        "host_strategy_prescription"
+    ] is False
+
+
 # ---------------------------------------------------------------------------
 # 3. QuantConnect optional
 # ---------------------------------------------------------------------------

@@ -16,12 +16,187 @@ RISK_DIAGNOSTICS_SCHEMA = "CODEX_RISK_DIAGNOSTICS_V1"
 ECONOMIC_HYPOTHESIS_SCHEMA = "CODEX_ECONOMIC_HYPOTHESIS_V1"
 SHADOW_CANDIDATE_SCHEMA = "CODEX_SHADOW_CANDIDATE_V1"
 SHADOW_OUTCOME_SCHEMA = "CODEX_SHADOW_OUTCOME_V1"
+ADVISORY_PRIOR_COMPARISON_SCHEMA = "CODEX_ADVISORY_PRIOR_COMPARISON_V1"
+TRADING_SKILL_KITS_PRIOR_ID = "TRADING_SKILL_KITS_ADVISORY_V1"
 
 IDENTIFIABLE_CANDIDATE_FIELDS = ("symbol",)
 
 
 class EconomicLearningIntegrityError(RuntimeError):
     """Canonical economic evidence failed structural integrity validation."""
+
+
+def build_advisory_prior_comparison(
+    db: Any, *, maximum_cycles_per_phase: int = 20
+) -> dict[str, Any]:
+    """Compare equal accepted-cycle windows before and after prior exposure.
+
+    This is descriptive observability only.  It deliberately uses
+    system-generated telemetry and labels sleeve equity movement as
+    mark-to-market change, never as realized P&L or causal improvement.
+    """
+
+    if maximum_cycles_per_phase <= 0:
+        raise ValueError("maximum_cycles_per_phase must be positive")
+
+    attributed: list[tuple[int, str]] = []
+    for rowid, cycle_id, raw_payload, payload_sha256 in db.execute(
+        "SELECT r.rowid,r.decision_cycle_id,e.payload_json,e.payload_sha256 "
+        "FROM trader_results r JOIN autonomous_research_events e "
+        "ON e.decision_cycle_id=r.decision_cycle_id "
+        "WHERE r.accepted=1 AND e.event_type='research_prior_attribution' "
+        "ORDER BY r.rowid"
+    ).fetchall():
+        payload = _require_payload_integrity(
+            raw_payload, payload_sha256, "RESEARCH_PRIOR_ATTRIBUTION"
+        )
+        event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
+        if event.get("prior_id") == TRADING_SKILL_KITS_PRIOR_ID:
+            key = (int(rowid), str(cycle_id))
+            if key not in attributed:
+                attributed.append(key)
+
+    post_rows = attributed[:maximum_cycles_per_phase]
+    if not post_rows:
+        empty = _summarize_advisory_phase(db, [])
+        return {
+            "schema": ADVISORY_PRIOR_COMPARISON_SCHEMA,
+            "status": "AWAITING_POST_PRIOR_ACCEPTED_CYCLE",
+            "prior_id": TRADING_SKILL_KITS_PRIOR_ID,
+            "policy_effect": "NONE_ADVISORY_ONLY",
+            "causal_claim": "NOT_ESTABLISHED",
+            "baseline": empty,
+            "post_prior": empty,
+        }
+
+    earliest_post_rowid = post_rows[0][0]
+    baseline_rows = db.execute(
+        "SELECT rowid,decision_cycle_id FROM trader_results "
+        "WHERE accepted=1 AND rowid<? ORDER BY rowid DESC LIMIT ?",
+        (earliest_post_rowid, len(post_rows)),
+    ).fetchall()
+    baseline_rows = list(reversed([(int(row[0]), str(row[1])) for row in baseline_rows]))
+    return {
+        "schema": ADVISORY_PRIOR_COMPARISON_SCHEMA,
+        "status": (
+            "COMPARABLE" if len(baseline_rows) == len(post_rows) else "BASELINE_INCOMPLETE"
+        ),
+        "prior_id": TRADING_SKILL_KITS_PRIOR_ID,
+        "policy_effect": "NONE_ADVISORY_ONLY",
+        "causal_claim": "NOT_ESTABLISHED",
+        "window_policy": "EQUAL_NONOVERLAPPING_ACCEPTED_CYCLES_UP_TO_20",
+        "baseline": _summarize_advisory_phase(
+            db, [cycle_id for _, cycle_id in baseline_rows]
+        ),
+        "post_prior": _summarize_advisory_phase(
+            db, [cycle_id for _, cycle_id in post_rows]
+        ),
+    }
+
+
+def _summarize_advisory_phase(db: Any, cycle_ids: list[str]) -> dict[str, Any]:
+    if not cycle_ids:
+        return {
+            "accepted_cycle_count": 0,
+            "decision_cycle_ids": [],
+            "decision_counts": {},
+            "proposal_rate": "0.0000",
+            "research": {
+                "telemetry_source": "SYSTEM_GENERATED_ONLY",
+                "average_requests_per_cycle": "0.00",
+                "average_scanner_queries_per_cycle": "0.00",
+                "distinct_symbols_examined": 0,
+            },
+            "sleeves": {},
+        }
+    placeholders = ",".join("?" for _ in cycle_ids)
+    decisions: dict[str, int] = {}
+    for cycle_id, raw_payload, payload_sha256 in db.execute(
+        f"SELECT decision_cycle_id,payload_json,payload_sha256 FROM trader_results "
+        f"WHERE accepted=1 AND decision_cycle_id IN ({placeholders}) ORDER BY rowid",
+        tuple(cycle_ids),
+    ).fetchall():
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "TRADER_RESULT")
+        decision = str(payload.get("decision") or "UNKNOWN")
+        decisions[decision] = decisions.get(decision, 0) + 1
+
+    requests = 0
+    scanners = 0
+    symbols: set[str] = set()
+    seen_telemetry: set[str] = set()
+    for cycle_id, raw_payload, payload_sha256 in db.execute(
+        f"SELECT decision_cycle_id,payload_json,payload_sha256 FROM autonomous_research_events "
+        f"WHERE event_type='research_telemetry_summary' "
+        f"AND decision_cycle_id IN ({placeholders}) ORDER BY sequence",
+        tuple(cycle_ids),
+    ).fetchall():
+        if str(cycle_id) in seen_telemetry:
+            continue
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "RESEARCH_TELEMETRY")
+        event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
+        if event.get("telemetry_source") != "SYSTEM_GENERATED":
+            continue
+        seen_telemetry.add(str(cycle_id))
+        requests += int(event.get("research_requests_executed") or 0)
+        scanners += int(event.get("scanner_queries") or 0)
+        symbols.update(
+            str(symbol).upper()
+            for symbol in (event.get("symbols_examined") or [])
+            if str(symbol).strip()
+        )
+
+    sleeves: dict[str, dict[str, str]] = {}
+    bundle_rows = db.execute(
+        f"SELECT decision_cycle_id,payload_json,payload_sha256 FROM trader_input_bundles "
+        f"WHERE decision_cycle_id IN ({placeholders}) ORDER BY rowid",
+        tuple(cycle_ids),
+    ).fetchall()
+    histories: dict[str, list[Decimal]] = {
+        "REGULAR_SLEEVE": [],
+        "CONTINUOUS_SLEEVE": [],
+    }
+    for _cycle_id, raw_payload, payload_sha256 in bundle_rows:
+        payload = _require_payload_integrity(raw_payload, payload_sha256, "TRADER_INPUT_BUNDLE")
+        raw_sleeves = ((payload.get("multi_sleeve_portfolio") or {}).get("sleeves") or {})
+        for label, keys in {
+            "REGULAR_SLEEVE": ("regular", "REGULAR_SLEEVE"),
+            "CONTINUOUS_SLEEVE": ("continuous", "extended", "CONTINUOUS_SLEEVE"),
+        }.items():
+            sleeve = next(
+                (raw_sleeves.get(key) for key in keys if isinstance(raw_sleeves.get(key), dict)),
+                None,
+            )
+            if sleeve is None or sleeve.get("equity_usd") is None:
+                continue
+            try:
+                histories[label].append(Decimal(str(sleeve["equity_usd"])))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+    for label, values in histories.items():
+        if not values:
+            continue
+        sleeves[label] = {
+            "first_equity_usd": f"{values[0]:.2f}",
+            "last_equity_usd": f"{values[-1]:.2f}",
+            "mark_to_market_equity_change_usd": f"{values[-1] - values[0]:.2f}",
+            "metric_semantics": "MARK_TO_MARKET_CHANGE_NOT_REALIZED_PNL",
+        }
+
+    count = len(cycle_ids)
+    return {
+        "accepted_cycle_count": count,
+        "decision_cycle_ids": list(cycle_ids),
+        "decision_counts": dict(sorted(decisions.items())),
+        "proposal_rate": f"{Decimal(decisions.get('PROPOSE_TRADE', 0)) / Decimal(count):.4f}",
+        "research": {
+            "telemetry_source": "SYSTEM_GENERATED_ONLY",
+            "cycles_with_telemetry": len(seen_telemetry),
+            "average_requests_per_cycle": f"{Decimal(requests) / Decimal(count):.2f}",
+            "average_scanner_queries_per_cycle": f"{Decimal(scanners) / Decimal(count):.2f}",
+            "distinct_symbols_examined": len(symbols),
+        },
+        "sleeves": sleeves,
+    }
 
 
 def _utc_now() -> str:

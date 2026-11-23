@@ -1,0 +1,80 @@
+{
+  "schema": "CODEX_ADVISORY_SKILL_KITS_INSTALL_V1",
+  "installed_at_utc": "2026-11-23T15:12:40.1269047Z",
+  "backup_path": "C:\\Users\\cesar\\.codex-backups\\pre-skill-kits-20261120-132919",
+  "test_root": "C:\\AI_VAULT\\skill-kit-evaluation-20261120",
+  "active_codex_home": {
+    "skills_behavior_changed": false,
+    "config_toml_unchanged": true,
+    "agents_md_unchanged": true,
+    "verification_note": "The only active skills-tree hash difference was a Python __pycache__ artifact created by the official installer verifier; no SKILL.md or executable instruction changed."
+  },
+  "kits": [
+    {
+      "name": "ECC",
+      "official_origin": "https://github.com/affaan-m/ECC.git",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "method": "native Codex plugin install from audited local checkout",
+      "destination": "C:\\AI_VAULT\\skill-kit-evaluation-20261120\\codex-home\\plugins\\cache\\ecc\\ecc\\2.2.3",
+      "verification": "PASS",
+      "codex_hook_trust": "UNTRUSTED_NOT_ACTIVATED",
+      "mcp_invocation": "NOT_INVOKED"
+    },
+    {
+      "name": "trader-skill",
+      "official_origin": "https://github.com/Jakeschincariol/trader-skill.git",
+      "commit": "5189e79b9a480755a3733ac9713f5353981dbe18",
+      "method": "official Codex skill installer pinned to audited commit",
+      "destination": "C:\\AI_VAULT\\skill-kit-evaluation-20261120\\codex-home\\skills",
+      "installed_skills": [
+        "trader-alerts",
+        "trader-analyst",
+        "trader-budget",
+        "trader-copycat",
+        "trader-news",
+        "trader-pelosi",
+        "trader-rebalance",
+        "trader-risk",
+        "trader-screener",
+        "trader-tax"
+      ],
+      "excluded_skills": ["trader-broker"],
+      "verification": "PASS"
+    },
+    {
+      "name": "day-trader-skill",
+      "official_origin": "https://github.com/Jakeschincariol/day-trader-skill.git",
+      "commit": "3d0f4ef6986f4984b7c6bd46f7ff4f87744c3abd",
+      "method": "official Codex skill installer pinned to audited commit",
+      "destination": "C:\\AI_VAULT\\skill-kit-evaluation-20261120\\codex-home-day\\skills",
+      "installed_skills": [
+        "trader-alerts",
+        "trader-analyst",
+        "trader-budget",
+        "trader-entry",
+        "trader-exit",
+        "trader-news",
+        "trader-pelosi",
+        "trader-risk",
+        "trader-scanner",
+        "trader-timemachine"
+      ],
+      "excluded_skills": ["trader-broker"],
+      "verification": "PASS"
+    }
+  ],
+  "name_conflicts": [
+    "trader-alerts",
+    "trader-analyst",
+    "trader-budget",
+    "trader-broker",
+    "trader-news",
+    "trader-pelosi",
+    "trader-risk"
+  ],
+  "conflict_resolution": "SEPARATE_ISOLATED_CODEX_HOMES_NO_OVERWRITE",
+  "broker_connectors_configured": false,
+  "api_keys_requested_or_stored": false,
+  "live_accounts_connected": false,
+  "canonical_trading_repo_modified_by_installers": false
+}

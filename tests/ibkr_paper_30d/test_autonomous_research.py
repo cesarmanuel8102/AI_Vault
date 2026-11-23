@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from ibkr_paper_30d.canonical import sha256_json
 from ibkr_paper_30d.autonomous_research import (
+    AdvisoryPriorAttribution,
     AutonomousOpenOrderAction,
     CodexAutonomousCLIProvider,
     AutonomousPositionAction,
@@ -1161,6 +1162,60 @@ def test_stale_input_hash_blocks_before_autonomous_provider_call():
     assert outcome.accepted is False
     assert outcome.reason_codes == ("INPUT_HASH_MISMATCH",)
     assert provider.histories == []
+
+
+def test_final_turn_records_declared_advisory_prior_attribution():
+    value = bundle("500.00")
+    final = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.72",
+        reasoning_summary="Cash dominates after current costs.",
+        reason_codes=["NO_EDGE"],
+        advisory_prior_attribution=AdvisoryPriorAttribution(
+            status="CONSIDERED",
+            considered_prior_ids=["TRADING_SKILL_KITS_ADVISORY_V1"],
+            applied_prior_ids=[],
+            rejected_prior_ids=[],
+            impact_summary="Used its source hierarchy; no strategy rule was adopted.",
+        ),
+    )
+
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([final]), FakeToolbox()
+    ).run(request(value), value)
+
+    events = [
+        item for item in outcome.transcript
+        if item["type"] == "research_prior_attribution"
+    ]
+    assert outcome.accepted is True
+    assert len(events) == 1
+    assert events[0]["payload"]["status"] == "CONSIDERED"
+    assert events[0]["payload"]["prior_id"] == "TRADING_SKILL_KITS_ADVISORY_V1"
+
+
+def test_final_turn_without_prior_attribution_remains_valid_and_observable():
+    value = bundle("500.00")
+    final = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.72",
+        reasoning_summary="Cash dominates after current costs.",
+        reason_codes=["NO_EDGE"],
+    )
+
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([final]), FakeToolbox()
+    ).run(request(value), value)
+
+    events = [
+        item for item in outcome.transcript
+        if item["type"] == "research_prior_attribution"
+    ]
+    assert outcome.accepted is True
+    assert len(events) == 1
+    assert events[0]["payload"]["status"] == "UNDECLARED"
 
 
 def test_codex_can_reduce_existing_position_autonomously():

@@ -18,6 +18,10 @@ from typing import Any, Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator, model_serializer
 
+from .advisory_skill_priors import (
+    TRADING_SKILL_KITS_PRIOR_ID,
+    trading_skill_kits_prior,
+)
 from .canonical import canonical_bytes, sha256_json
 from .canary_candidate import CanaryCandidateProposal, CanaryDiscoveryOutcome
 from .continuity_models import (
@@ -602,6 +606,18 @@ def _validate_temporal_order_intent(value: Any) -> None:
         raise ValueError("GOOD_TILL_DATE_REQUIRES_GTD")
 
 
+class AdvisoryPriorAttribution(BaseModel, frozen=True):
+    """Optional model disclosure; omission never blocks an otherwise valid turn."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["CONSIDERED", "NOT_USED", "CHALLENGED", "SUPERSEDED"]
+    considered_prior_ids: list[str] = Field(default_factory=list, max_length=8)
+    applied_prior_ids: list[str] = Field(default_factory=list, max_length=8)
+    rejected_prior_ids: list[str] = Field(default_factory=list, max_length=8)
+    impact_summary: str = Field(min_length=1, max_length=1000)
+
+
 class AutonomousTurn(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
@@ -617,6 +633,7 @@ class AutonomousTurn(BaseModel, frozen=True):
     reasoning_summary: str
     reason_codes: list[str] = Field(default_factory=list)
     economic_accountability: EconomicDecisionAccountability | None = None
+    advisory_prior_attribution: AdvisoryPriorAttribution | None = None
     continuity_plan: CodexOrderContinuityPlan | None = None
     continuity_reviews: list[ContinuityReview] = Field(default_factory=list)
 
@@ -1610,6 +1627,11 @@ class CodexAutonomousCLIProvider:
                     "prescribe a strategy, instrument, universe, timeframe, signal, cadence, risk level, or trade, and "
                     "it does not weaken your responsibility to verify current costs, liquidity, eligibility, and "
                     "expected value.\n"
+                    f"The {TRADING_SKILL_KITS_PRIOR_ID} prior is a curated methods summary from audited public "
+                    "skills. It does not grant broker authority, install a strategy, validate an edge, or replace "
+                    "current primary/executable evidence. You may disclose whether it materially affected a FINAL "
+                    "decision; omission is recorded but never blocks the decision. NO_TRADE remains valid whenever "
+                    "it is economically preferable.\n"
                     "You may use any legally permissible and technically authorized research resource available to the "
                     "environment when you judge that its expected value justifies its use, including public web "
                     "information, market data, news, IBKR read-only data, historical data, local Python, statistical "
@@ -1714,7 +1736,8 @@ class CodexAutonomousCLIProvider:
                         "costs, robustness across regimes, and current broker feasibility when "
                         "you judge them worth obtaining. You remain free to use other methods."
                     ),
-                }
+                },
+                "trading_skill_kits_2026_11_23": trading_skill_kits_prior(),
             },
             "request": request.model_dump(mode="json"),
             "bundle": bundle.model_dump(mode="json"),
@@ -1755,6 +1778,12 @@ class CodexAutonomousCLIProvider:
                     "Reuse that name for materially equivalent methods; do not rename a method "
                     "merely to evade its measured history. This classification is descriptive and "
                     "does not prescribe a strategy."
+                ),
+                "advisory_prior_attribution": (
+                    "Optional on FINAL turns and null on RESEARCH turns. When an advisory prior materially "
+                    "affected your investigation or conclusion, identify considered, applied, or rejected prior "
+                    "IDs and summarize the impact. This is observability only: omission is recorded as UNDECLARED "
+                    "and never invalidates, repairs, or blocks an otherwise valid decision."
                 ),
                 "continuity_instruction": (
                     "When continuity authority is required, every final PROPOSE_TRADE or "
@@ -2595,6 +2624,32 @@ class AutonomousResearchLoop:
         continuity_plan: CodexOrderContinuityPlan | None = None,
         continuity_reviews: tuple[ContinuityReview, ...] = (),
     ) -> AutonomousResearchOutcome:
+        declared: dict[str, Any] | None = None
+        for item in reversed(history):
+            if item.get("type") != "model_turn":
+                continue
+            payload = item.get("payload")
+            if isinstance(payload, dict) and isinstance(
+                payload.get("advisory_prior_attribution"), dict
+            ):
+                declared = dict(payload["advisory_prior_attribution"])
+            break
+        attribution_payload: dict[str, Any] = {
+            "schema": "CODEX_ADVISORY_PRIOR_ATTRIBUTION_V1",
+            "prior_id": TRADING_SKILL_KITS_PRIOR_ID,
+            "status": "UNDECLARED",
+            "considered_prior_ids": [],
+            "applied_prior_ids": [],
+            "rejected_prior_ids": [],
+            "impact_summary": "No advisory-prior attribution was declared; decision validity is unchanged.",
+        }
+        if declared is not None:
+            attribution_payload.update(declared)
+        history.append({
+            "round": rounds,
+            "type": "research_prior_attribution",
+            "payload": attribution_payload,
+        })
         history.append({
             "round": rounds,
             "type": "research_telemetry_summary",

@@ -331,6 +331,14 @@ def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_pat
     report = provider.received_context["economic_learning_report"]
     assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
     assert report["shadow"]["included_in_actual_pnl"] is False
+    comparison = provider.received_context["advisory_prior_comparison"]
+    assert comparison["policy_effect"] == "NONE_ADVISORY_ONLY"
+    assert comparison["status"] == "AWAITING_POST_PRIOR_ACCEPTED_CYCLE"
+    advisory_report = provider.received_context["advisory_prior_report"]
+    assert advisory_report["causal_claim"] == "NOT_ESTABLISHED"
+    assert advisory_report["economic_metric"] == (
+        "MARK_TO_MARKET_EQUITY_CHANGE_NOT_REALIZED_PNL"
+    )
 
 
 def test_analytical_projection_failure_is_advisory_and_does_not_change_decision(tmp_path, monkeypatch):
