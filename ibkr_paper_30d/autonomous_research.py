@@ -1406,10 +1406,21 @@ class CodexAutonomousCLIProvider:
             "research_history": model_visible_history(history),
             "output_contract": {
                 "maximum_research_requests_per_turn": 16,
+                "total_invocation_timeout_seconds": request.timeout_seconds,
                 "research_batch_instruction": (
                     "Submit no more than 16 research requests in one turn. Prioritize "
-                    "the requests with the highest expected information value and defer "
-                    "lower-priority work to a later research turn or cycle."
+                    "the independent requests with the highest expected information value, "
+                    "batch them when possible, and defer lower-priority work to a later cycle "
+                    "unless it is essential to the current decision."
+                ),
+                "convergence_instruction": (
+                    "The timeout is total across all model and tool turns, not per turn. "
+                    "Normally emit FINAL by model turn 3. If decision-relevant evidence "
+                    "remains incomplete near the deadline, emit FINAL NO_TRADE with explicit "
+                    "limitations, staleness conditions, and a next recheck trigger instead of "
+                    "starting lower-value research. Do not fabricate evidence, candidates, "
+                    "estimates, or a trade. This computational budget does not prescribe "
+                    "strategy, instrument, or decision."
                 ),
                 "research_request_arguments": (
                     "Encode each research_requests[].arguments value as a JSON object string."
@@ -1774,10 +1785,21 @@ class CodexAutonomousCLIProvider:
             "research_history": model_visible_history(history),
             "output_contract": {
                 "maximum_research_requests_per_turn": 16,
+                "total_invocation_timeout_seconds": request.timeout_seconds,
                 "research_batch_instruction": (
                     "Submit no more than 16 research requests in one turn. Prioritize "
-                    "the requests with the highest expected information value and defer "
-                    "lower-priority work to a later research turn or cycle."
+                    "the independent requests with the highest expected information value, "
+                    "batch them when possible, and defer lower-priority work to a later cycle "
+                    "unless it is essential to the current decision."
+                ),
+                "convergence_instruction": (
+                    "The timeout is total across all model and tool turns, not per turn. "
+                    "Normally emit FINAL by model turn 3. If decision-relevant evidence "
+                    "remains incomplete near the deadline, emit FINAL NO_TRADE with explicit "
+                    "limitations, staleness conditions, and a next recheck trigger instead of "
+                    "starting lower-value research. Do not fabricate evidence, candidates, "
+                    "estimates, or a trade. This computational budget does not prescribe "
+                    "strategy, instrument, or decision."
                 ),
                 "research_request_arguments": (
                     "Encode each research_requests[].arguments value as a JSON "

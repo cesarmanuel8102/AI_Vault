@@ -917,6 +917,15 @@ def test_autonomous_codex_invocation_enables_live_search_and_max_reasoning():
     assert "trader_style" not in prompt_payload["mandate"]
     assert prompt_payload["mandate"]["predefined_symbol_universe"] is False
     assert prompt_payload["mandate"]["predefined_strategy_family"] is False
+    assert (
+        prompt_payload["output_contract"]["total_invocation_timeout_seconds"]
+        == request(value).timeout_seconds
+    )
+    convergence = prompt_payload["output_contract"]["convergence_instruction"].lower()
+    assert "total across all model and tool turns" in convergence
+    assert "final by model turn 3" in convergence
+    assert "no_trade" in convergence
+    assert "do not fabricate" in convergence
     assert provider.last_native_tool_events == [
         {"type": "web_search", "status": "completed", "id": "w1"}
     ]
