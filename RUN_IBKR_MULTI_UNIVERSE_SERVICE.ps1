@@ -36,6 +36,7 @@ $CurrentHead = ([string]((& git -C $ResolvedRepoRoot rev-parse HEAD 2>$null) | S
 if ($CurrentHead -ne $ApprovedHead.ToLowerInvariant()) {
     throw "APPROVED_HEAD_MISMATCH"
 }
+$DatabasePath = Join-Path $ResolvedRepoRoot "state\ibkr_paper_30d\autonomous.sqlite3"
 $LaunchAttemptId = [guid]::NewGuid().ToString("D")
 $Arguments = @(
     "-B", "-m", "ibkr_paper_30d.day1_launch",
@@ -77,6 +78,17 @@ Set-Location -LiteralPath $ResolvedRepoRoot
 & powershell.exe @ReceiptFinalizerArguments
 if ($LASTEXITCODE -ne 0) {
     throw "SUCCESSOR_RECEIPT_FINALIZER_FAILED:$LASTEXITCODE"
+}
+# A watchdog kill may only be recovered after the independent auditor receipt
+# has been refreshed for this exact launch attempt.  Keeping this ordering in
+# the canonical launcher avoids the dead-runtime renewal cycle: the supervisor
+# renews while running, while the launcher renews before recovery at startup.
+$KillSwitchState = (& $PythonExe -c "import sqlite3; c=sqlite3.connect(r'$DatabasePath'); r=c.execute('SELECT state FROM kill_switch_events ORDER BY sequence DESC LIMIT 1').fetchone(); print('' if r is None else r[0])").Trim()
+if ($KillSwitchState -eq "KILL_SWITCH_TRIGGERED") {
+    & $PythonExe -B -m ibkr_paper_30d.runtime_supervisor recover-kill-switch --repo-root $ResolvedRepoRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "KILL_SWITCH_RECOVERY_BLOCKED:$LASTEXITCODE"
+    }
 }
 & $PythonExe @Arguments
 exit $LASTEXITCODE

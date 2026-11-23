@@ -43,6 +43,18 @@ def test_multi_universe_launcher_is_direct_and_fail_closed() -> None:
     assert "--new-continuous-entries-allowed" not in lowered
 
 
+def test_fresh_receipts_precede_reason_scoped_kill_switch_recovery() -> None:
+    source = SCRIPT.read_text(encoding="utf-8")
+
+    receipt_finalizer = source.index("& powershell.exe @ReceiptFinalizerArguments")
+    recovery = source.index("recover-kill-switch")
+    runtime = source.index("& $PythonExe @Arguments")
+
+    assert receipt_finalizer < recovery < runtime
+    assert "$KillSwitchState -eq \"KILL_SWITCH_TRIGGERED\"" in source
+    assert "KILL_SWITCH_RECOVERY_BLOCKED" in source
+
+
 def test_validate_only_binds_receipt_finalizer_and_runtime_to_same_attempt(
     tmp_path: Path,
 ) -> None:
