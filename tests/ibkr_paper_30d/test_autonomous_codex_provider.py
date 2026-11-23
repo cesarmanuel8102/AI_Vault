@@ -922,6 +922,48 @@ def test_autonomous_codex_invocation_enables_live_search_and_max_reasoning():
     ]
 
 
+def test_autonomous_codex_provider_uses_host_remaining_turn_budget():
+    value = bundle()
+    captured = {}
+
+    def runner(command, **kwargs):
+        captured["timeout"] = kwargs["timeout"]
+        output_path = command[command.index("--output-last-message") + 1]
+        with open(output_path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "mode": "FINAL",
+                    "research_requests": [],
+                    "decision": "NO_TRADE",
+                    "proposal": None,
+                    "position_action": None,
+                    "confidence": "0.75",
+                    "reasoning_summary": "No sufficiently attractive opportunity.",
+                    "reason_codes": ["NO_EDGE_FOUND"],
+                },
+                handle,
+            )
+        stdout = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "thread.started",
+                        "thread_id": "t",
+                        "actual_model": "gpt-5.6-sol",
+                    }
+                ),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.set_turn_timeout_budget(7)
+    provider.next_turn(request(value), value, [], [])
+
+    assert 0 < captured["timeout"] <= 7
+
+
 def test_autonomous_codex_rejects_reported_model_substitution():
     value = bundle()
 

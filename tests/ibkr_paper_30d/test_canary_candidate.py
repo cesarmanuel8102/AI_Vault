@@ -435,6 +435,61 @@ def test_dedicated_discovery_persists_research_and_accepted_candidate_hash() -> 
     assert events[-1][1]["candidate_sha256"] == candidate.sha256
 
 
+def test_canary_discovery_does_not_start_another_model_turn_after_deadline(
+    monkeypatch,
+) -> None:
+    from test_autonomous_research import bundle, request
+
+    clock = [200.0]
+    monkeypatch.setattr(
+        "ibkr_paper_30d.autonomous_research.time.monotonic",
+        lambda: clock[0],
+    )
+    research = CanaryDiscoveryTurn(
+        mode=AutonomousTurnMode.RESEARCH,
+        research_requests=[
+            ResearchRequest(
+                request_id="canary-deadline-research",
+                tool=ResearchTool.RESOLVE_CONTRACT,
+                arguments={"symbol": "BTC", "security_type": "CRYPTO"},
+                purpose="Use the bounded canary discovery budget.",
+            )
+        ],
+        reasoning_summary="Qualify the candidate before deciding.",
+    )
+
+    class Provider:
+        calls = 0
+
+        def next_canary_candidate(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls > 1:
+                raise AssertionError("a second canary model turn crossed the deadline")
+            return research
+
+    class Toolbox:
+        def manifest(self):
+            return [{"name": "RESOLVE_CONTRACT", "read_only": True}]
+
+        def execute(self, research_request, input_bundle):
+            clock[0] = 261.0
+            return ResearchResult(
+                request_id=research_request.request_id,
+                tool=research_request.tool,
+                success=True,
+                data={"qualified": True},
+            )
+
+    value = bundle()
+    invocation = request(value).model_copy(update={"timeout_seconds": 60})
+    provider = Provider()
+
+    with pytest.raises(TimeoutError, match="canary discovery invocation timed out"):
+        CanaryCandidateDiscoveryLoop(provider, Toolbox()).run(invocation, value)
+
+    assert provider.calls == 1
+
+
 def test_real_codex_provider_has_attested_read_only_canary_mode() -> None:
     from test_autonomous_research import bundle, request
     from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider

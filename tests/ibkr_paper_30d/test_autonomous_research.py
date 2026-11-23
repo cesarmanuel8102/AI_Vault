@@ -1164,6 +1164,109 @@ def test_stale_input_hash_blocks_before_autonomous_provider_call():
     assert provider.histories == []
 
 
+def test_research_loop_does_not_start_another_model_turn_after_invocation_deadline(
+    monkeypatch,
+):
+    value = bundle("500.00")
+    clock = [100.0]
+    monkeypatch.setattr(
+        "ibkr_paper_30d.autonomous_research.time.monotonic",
+        lambda: clock[0],
+    )
+    research = AutonomousTurn(
+        mode=AutonomousTurnMode.RESEARCH,
+        research_requests=[
+            ResearchRequest(
+                request_id="deadline-research",
+                tool=ResearchTool.MARKET_SCANNER,
+                arguments={"scan_code": "TOP_PERC_GAIN"},
+                purpose="Use the first turn's remaining invocation budget.",
+            )
+        ],
+        confidence="0.5",
+        reasoning_summary="Research is required before a final decision.",
+        reason_codes=["NEED_RESEARCH"],
+    )
+    provider = SequenceProvider([research])
+
+    class DeadlineExpiringToolbox(FakeToolbox):
+        def execute(self, research_request, input_bundle):
+            result = super().execute(research_request, input_bundle)
+            clock[0] = 161.0
+            return result
+
+    invocation = request(value).model_copy(update={"timeout_seconds": 60})
+
+    with pytest.raises(TimeoutError, match="autonomous research invocation timed out"):
+        AutonomousResearchLoop(provider, DeadlineExpiringToolbox()).run(
+            invocation, value
+        )
+
+    assert len(provider.histories) == 1
+
+
+def test_research_loop_passes_only_remaining_invocation_budget_to_later_turns(
+    monkeypatch,
+):
+    value = bundle("500.00")
+    clock = [100.0]
+    monkeypatch.setattr(
+        "ibkr_paper_30d.autonomous_research.time.monotonic",
+        lambda: clock[0],
+    )
+    research = AutonomousTurn(
+        mode=AutonomousTurnMode.RESEARCH,
+        research_requests=[
+            ResearchRequest(
+                request_id="remaining-budget-research",
+                tool=ResearchTool.MARKET_SCANNER,
+                arguments={"scan_code": "TOP_PERC_GAIN"},
+                purpose="Consume part of the invocation budget.",
+            )
+        ],
+        confidence="0.5",
+        reasoning_summary="Research before final decision.",
+        reason_codes=["NEED_RESEARCH"],
+    )
+    final = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.7",
+        reasoning_summary="No opportunity clears costs.",
+        reason_codes=["NO_EDGE"],
+    )
+
+    class RecordingProvider(SequenceProvider):
+        def __init__(self, turns):
+            super().__init__(turns)
+            self.requests = []
+            self.timeout_budgets = []
+
+        def set_turn_timeout_budget(self, timeout_seconds):
+            self.timeout_budgets.append(timeout_seconds)
+
+        def next_turn(self, invocation, *args):
+            self.requests.append(invocation)
+            return super().next_turn(invocation, *args)
+
+    class BudgetConsumingToolbox(FakeToolbox):
+        def execute(self, research_request, input_bundle):
+            result = super().execute(research_request, input_bundle)
+            clock[0] = 130.0
+            return result
+
+    provider = RecordingProvider([research, final])
+    invocation = request(value).model_copy(update={"timeout_seconds": 60})
+
+    outcome = AutonomousResearchLoop(provider, BudgetConsumingToolbox()).run(
+        invocation, value
+    )
+
+    assert outcome.accepted is True
+    assert [item.timeout_seconds for item in provider.requests] == [60, 60]
+    assert provider.timeout_budgets == [60, 30]
+
+
 def test_final_turn_records_declared_advisory_prior_attribution():
     value = bundle("500.00")
     final = AutonomousTurn(

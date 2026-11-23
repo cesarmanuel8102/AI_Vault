@@ -4,6 +4,7 @@ import copy
 from contextlib import ExitStack
 import json
 import locale
+import math
 import os
 import signal
 import shutil
@@ -913,6 +914,26 @@ class CodexAutonomousCLIProvider:
         self.last_native_tool_events: list[dict[str, Any]] = []
         self.last_model_attestation_mode = "SERVER_REPORTED"
         self._first_process_bootstrap: dict[str, Any] | None = None
+        self._turn_timeout_budget_seconds: int | None = None
+
+    def set_turn_timeout_budget(self, timeout_seconds: int) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("turn timeout budget must be positive")
+        self._turn_timeout_budget_seconds = int(timeout_seconds)
+
+    def _turn_deadline(self, request: InvocationRequest) -> float:
+        budget = min(
+            request.timeout_seconds,
+            self._turn_timeout_budget_seconds or request.timeout_seconds,
+        )
+        return time.monotonic() + budget
+
+    @staticmethod
+    def _remaining_turn_timeout(deadline_monotonic: float) -> float:
+        remaining = deadline_monotonic - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Codex provider turn timed out")
+        return remaining
 
     def install_first_process_bootstrap(self, value: dict[str, Any]) -> None:
         if self._first_process_bootstrap is not None:
@@ -931,6 +952,7 @@ class CodexAutonomousCLIProvider:
         history: list[dict[str, Any]],
         toolbox_manifest: list[dict[str, Any]],
     ) -> AutonomousTurn:
+        turn_deadline_monotonic = self._turn_deadline(request)
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
@@ -977,7 +999,9 @@ class CodexAutonomousCLIProvider:
                             input=canonical_bytes(payload).decode("utf-8"),
                             text=True,
                             capture_output=True,
-                            timeout=request.timeout_seconds,
+                            timeout=self._remaining_turn_timeout(
+                                turn_deadline_monotonic
+                            ),
                             cwd=workdir,
                             env=self._sanitized_environment(),
                             check=False,
@@ -1131,6 +1155,7 @@ class CodexAutonomousCLIProvider:
     ) -> CanaryDiscoveryTurn:
         """Run the same attested Codex provider in discovery-only mode."""
 
+        turn_deadline_monotonic = self._turn_deadline(request)
         with tempfile.TemporaryDirectory(prefix="codex-canary-discovery-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "canary_discovery_schema.json"
@@ -1185,7 +1210,9 @@ class CodexAutonomousCLIProvider:
                             input=canonical_bytes(payload).decode("utf-8"),
                             text=True,
                             capture_output=True,
-                            timeout=request.timeout_seconds,
+                            timeout=self._remaining_turn_timeout(
+                                turn_deadline_monotonic
+                            ),
                             cwd=workdir,
                             env=self._sanitized_environment(),
                             check=False,
@@ -2070,8 +2097,22 @@ class CanaryCandidateDiscoveryLoop:
             raise ValueError("KILL_SWITCH_TRIGGERED")
 
         history: list[dict[str, Any]] = []
+        deadline_monotonic = time.monotonic() + request.timeout_seconds
         manifest = self.toolbox.manifest()
         for round_index in range(1, self.max_rounds + 1):
+            remaining_seconds = deadline_monotonic - time.monotonic()
+            if remaining_seconds <= 0:
+                raise TimeoutError("canary discovery invocation timed out")
+            timeout_setter = getattr(
+                self.provider, "set_turn_timeout_budget", None
+            )
+            if callable(timeout_setter):
+                timeout_setter(
+                    max(
+                        1,
+                        min(request.timeout_seconds, math.ceil(remaining_seconds)),
+                    )
+                )
             turn = self.provider.next_canary_candidate(
                 request, bundle, history, manifest
             )
@@ -2166,6 +2207,7 @@ class AutonomousResearchLoop:
     ) -> AutonomousResearchOutcome:
         history: list[dict[str, Any]] = []
         telemetry = ResearchTelemetryAccumulator()
+        deadline_monotonic = time.monotonic() + request.timeout_seconds
         if request.decision_cycle_id != bundle.decision_cycle_id:
             return self._blocked(history, telemetry, 0, "CYCLE_MISMATCH")
         if request.input_bundle_sha256 != bundle.sha256:
@@ -2179,7 +2221,22 @@ class AutonomousResearchLoop:
 
         manifest = self.toolbox.manifest()
         for round_index in range(1, self.max_rounds + 1):
-            turn = self.provider.next_turn(request, bundle, model_visible_history(history), manifest)
+            remaining_seconds = deadline_monotonic - time.monotonic()
+            if remaining_seconds <= 0:
+                raise TimeoutError("autonomous research invocation timed out")
+            timeout_setter = getattr(
+                self.provider, "set_turn_timeout_budget", None
+            )
+            if callable(timeout_setter):
+                timeout_setter(
+                    max(
+                        1,
+                        min(request.timeout_seconds, math.ceil(remaining_seconds)),
+                    )
+                )
+            turn = self.provider.next_turn(
+                request, bundle, model_visible_history(history), manifest
+            )
             history.append({
                 "round": round_index,
                 "type": "model_turn",
