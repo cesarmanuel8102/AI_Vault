@@ -633,7 +633,9 @@ class AutonomousTurn(BaseModel, frozen=True):
     reasoning_summary: str
     reason_codes: list[str] = Field(default_factory=list)
     economic_accountability: EconomicDecisionAccountability | None = None
-    advisory_prior_attribution: AdvisoryPriorAttribution | None = None
+    # A JSON string keeps the strict provider schema supported while allowing
+    # malformed disclosure content to fail open after the economic turn parses.
+    advisory_prior_attribution: str | None = None
     continuity_plan: CodexOrderContinuityPlan | None = None
     continuity_reviews: list[ContinuityReview] = Field(default_factory=list)
 
@@ -1780,10 +1782,10 @@ class CodexAutonomousCLIProvider:
                     "does not prescribe a strategy."
                 ),
                 "advisory_prior_attribution": (
-                    "Optional on FINAL turns and null on RESEARCH turns. When an advisory prior materially "
-                    "affected your investigation or conclusion, identify considered, applied, or rejected prior "
-                    "IDs and summarize the impact. This is observability only: omission is recorded as UNDECLARED "
-                    "and never invalidates, repairs, or blocks an otherwise valid decision."
+                    "Optional JSON object string on FINAL turns and null on RESEARCH turns. When an advisory prior "
+                    "materially affected your investigation or conclusion, encode considered, applied, or rejected "
+                    "prior IDs and a short impact summary. This is observability only: omitted or malformed content "
+                    "is recorded as UNDECLARED and never invalidates, repairs, or blocks an otherwise valid decision."
                 ),
                 "continuity_instruction": (
                     "When continuity authority is required, every final PROPOSE_TRADE or "
@@ -2625,14 +2627,20 @@ class AutonomousResearchLoop:
         continuity_reviews: tuple[ContinuityReview, ...] = (),
     ) -> AutonomousResearchOutcome:
         declared: dict[str, Any] | None = None
+        malformed_attribution = False
         for item in reversed(history):
             if item.get("type") != "model_turn":
                 continue
             payload = item.get("payload")
-            if isinstance(payload, dict) and isinstance(
-                payload.get("advisory_prior_attribution"), dict
-            ):
-                declared = dict(payload["advisory_prior_attribution"])
+            if isinstance(payload, dict):
+                raw_attribution = payload.get("advisory_prior_attribution")
+                if raw_attribution is not None:
+                    try:
+                        declared = AdvisoryPriorAttribution.model_validate(
+                            json.loads(str(raw_attribution))
+                        ).model_dump(mode="json")
+                    except (json.JSONDecodeError, TypeError, ValueError, ValidationError):
+                        malformed_attribution = True
             break
         attribution_payload: dict[str, Any] = {
             "schema": "CODEX_ADVISORY_PRIOR_ATTRIBUTION_V1",
@@ -2645,6 +2653,8 @@ class AutonomousResearchLoop:
         }
         if declared is not None:
             attribution_payload.update(declared)
+        elif malformed_attribution:
+            attribution_payload["reason_code"] = "MALFORMED_ATTRIBUTION_IGNORED"
         history.append({
             "round": rounds,
             "type": "research_prior_attribution",

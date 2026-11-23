@@ -1178,7 +1178,7 @@ def test_final_turn_records_declared_advisory_prior_attribution():
             applied_prior_ids=[],
             rejected_prior_ids=[],
             impact_summary="Used its source hierarchy; no strategy rule was adopted.",
-        ),
+        ).model_dump_json(),
     )
 
     outcome = AutonomousResearchLoop(
@@ -1216,6 +1216,40 @@ def test_final_turn_without_prior_attribution_remains_valid_and_observable():
     assert outcome.accepted is True
     assert len(events) == 1
     assert events[0]["payload"]["status"] == "UNDECLARED"
+
+
+def test_malformed_advisory_attribution_never_invalidates_an_otherwise_valid_turn():
+    value = bundle("500.00")
+    final = AutonomousTurn.model_validate(
+        {
+            "mode": "FINAL",
+            "decision": "NO_TRADE",
+            "confidence": "0.72",
+            "reasoning_summary": "Cash dominates after current costs.",
+            "reason_codes": ["NO_EDGE"],
+            "advisory_prior_attribution": "{not-valid-json",
+        }
+    )
+
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([final]), FakeToolbox()
+    ).run(request(value), value)
+
+    events = [
+        item for item in outcome.transcript
+        if item["type"] == "research_prior_attribution"
+    ]
+    assert outcome.accepted is True
+    assert events[0]["payload"]["status"] == "UNDECLARED"
+    assert events[0]["payload"]["reason_code"] == "MALFORMED_ATTRIBUTION_IGNORED"
+
+
+def test_advisory_attribution_has_a_supported_strict_output_schema():
+    schema = CodexAutonomousCLIProvider.strict_output_schema()
+    field = schema["properties"]["advisory_prior_attribution"]
+
+    assert "anyOf" in field
+    assert {item.get("type") for item in field["anyOf"]} == {"string", "null"}
 
 
 def test_codex_can_reduce_existing_position_autonomously():

@@ -43,7 +43,7 @@ def build_advisory_prior_comparison(
     for rowid, cycle_id, raw_payload, payload_sha256 in db.execute(
         "SELECT r.rowid,r.decision_cycle_id,e.payload_json,e.payload_sha256 "
         "FROM trader_results r JOIN autonomous_research_events e "
-        "ON e.decision_cycle_id=r.decision_cycle_id "
+        "ON e.invocation_id=r.invocation_id "
         "WHERE r.accepted=1 AND e.event_type='research_prior_attribution' "
         "ORDER BY r.rowid"
     ).fetchall():
@@ -76,21 +76,30 @@ def build_advisory_prior_comparison(
         (earliest_post_rowid, len(post_rows)),
     ).fetchall()
     baseline_rows = list(reversed([(int(row[0]), str(row[1])) for row in baseline_rows]))
+    baseline_summary = _summarize_advisory_phase(
+        db, [cycle_id for _, cycle_id in baseline_rows]
+    )
+    post_summary = _summarize_advisory_phase(
+        db, [cycle_id for _, cycle_id in post_rows]
+    )
+    if len(baseline_rows) != len(post_rows):
+        status = "BASELINE_INCOMPLETE"
+    elif any(
+        summary.get("research", {}).get("status") != "COMPLETE"
+        for summary in (baseline_summary, post_summary)
+    ):
+        status = "EVIDENCE_INCOMPLETE"
+    else:
+        status = "COMPARABLE"
     return {
         "schema": ADVISORY_PRIOR_COMPARISON_SCHEMA,
-        "status": (
-            "COMPARABLE" if len(baseline_rows) == len(post_rows) else "BASELINE_INCOMPLETE"
-        ),
+        "status": status,
         "prior_id": TRADING_SKILL_KITS_PRIOR_ID,
         "policy_effect": "NONE_ADVISORY_ONLY",
         "causal_claim": "NOT_ESTABLISHED",
         "window_policy": "EQUAL_NONOVERLAPPING_ACCEPTED_CYCLES_UP_TO_20",
-        "baseline": _summarize_advisory_phase(
-            db, [cycle_id for _, cycle_id in baseline_rows]
-        ),
-        "post_prior": _summarize_advisory_phase(
-            db, [cycle_id for _, cycle_id in post_rows]
-        ),
+        "baseline": baseline_summary,
+        "post_prior": post_summary,
     }
 
 
@@ -102,6 +111,7 @@ def _summarize_advisory_phase(db: Any, cycle_ids: list[str]) -> dict[str, Any]:
             "decision_counts": {},
             "proposal_rate": "0.0000",
             "research": {
+                "status": "NO_CYCLES",
                 "telemetry_source": "SYSTEM_GENERATED_ONLY",
                 "average_requests_per_cycle": "0.00",
                 "average_scanner_queries_per_cycle": "0.00",
@@ -125,9 +135,11 @@ def _summarize_advisory_phase(db: Any, cycle_ids: list[str]) -> dict[str, Any]:
     symbols: set[str] = set()
     seen_telemetry: set[str] = set()
     for cycle_id, raw_payload, payload_sha256 in db.execute(
-        f"SELECT decision_cycle_id,payload_json,payload_sha256 FROM autonomous_research_events "
-        f"WHERE event_type='research_telemetry_summary' "
-        f"AND decision_cycle_id IN ({placeholders}) ORDER BY sequence",
+        f"SELECT e.decision_cycle_id,e.payload_json,e.payload_sha256 "
+        f"FROM autonomous_research_events e JOIN trader_results r "
+        f"ON r.invocation_id=e.invocation_id "
+        f"WHERE e.event_type='research_telemetry_summary' AND r.accepted=1 "
+        f"AND e.decision_cycle_id IN ({placeholders}) ORDER BY e.sequence",
         tuple(cycle_ids),
     ).fetchall():
         if str(cycle_id) in seen_telemetry:
@@ -183,16 +195,29 @@ def _summarize_advisory_phase(db: Any, cycle_ids: list[str]) -> dict[str, Any]:
         }
 
     count = len(cycle_ids)
+    telemetry_complete = len(seen_telemetry) == count
     return {
         "accepted_cycle_count": count,
         "decision_cycle_ids": list(cycle_ids),
         "decision_counts": dict(sorted(decisions.items())),
         "proposal_rate": f"{Decimal(decisions.get('PROPOSE_TRADE', 0)) / Decimal(count):.4f}",
         "research": {
+            "status": (
+                "COMPLETE" if telemetry_complete else "UNAVAILABLE_INCOMPLETE_TELEMETRY"
+            ),
             "telemetry_source": "SYSTEM_GENERATED_ONLY",
             "cycles_with_telemetry": len(seen_telemetry),
-            "average_requests_per_cycle": f"{Decimal(requests) / Decimal(count):.2f}",
-            "average_scanner_queries_per_cycle": f"{Decimal(scanners) / Decimal(count):.2f}",
+            "missing_cycle_count": count - len(seen_telemetry),
+            "average_requests_per_cycle": (
+                f"{Decimal(requests) / Decimal(count):.2f}"
+                if telemetry_complete
+                else None
+            ),
+            "average_scanner_queries_per_cycle": (
+                f"{Decimal(scanners) / Decimal(count):.2f}"
+                if telemetry_complete
+                else None
+            ),
             "distinct_symbols_examined": len(symbols),
         },
         "sleeves": sleeves,

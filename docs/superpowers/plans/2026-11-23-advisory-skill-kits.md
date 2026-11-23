@@ -104,9 +104,9 @@
 **Files:**
 - Regenerate: `IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json`
 
-- [ ] Regenerate the kernel manifest.
-- [ ] Run focused tests and complete `tests/ibkr_paper_30d` suite.
-- [ ] Run `git diff --check` and inspect the complete diff.
-- [ ] Perform a fresh whole-branch review and fix Critical/Important findings with RED→GREEN tests.
-- [ ] Commit the verified integration and prepare the canonical deployment without changing broker state.
+- [x] Regenerate the kernel manifest.
+- [x] Run focused tests and complete `tests/ibkr_paper_30d` suite.
+- [x] Run `git diff --check` and inspect the complete diff.
+- [x] Perform a fresh whole-branch review and fix Critical/Important findings with RED→GREEN tests.
+- [x] Commit the verified integration and prepare the canonical deployment without changing broker state.
 
