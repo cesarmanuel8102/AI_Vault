@@ -538,6 +538,11 @@ class AutonomyToolbox:
                         "input_request_ids are appended as absolute /workspace/datasets/"
                         "research_inputs/<request_id>.json paths"
                     ),
+                    "rerun_contract": (
+                        "each invocation is stateless: repeat every explicit non-file argument on every "
+                        "rerun; input_request_ids append file paths after those arguments and never "
+                        "replace them"
+                    ),
                     "sandbox_visible_roots": [
                         "/workspace/memory/",
                         "/workspace/research/",
@@ -815,10 +820,11 @@ class AutonomyToolbox:
         raw_inputs = arguments.get("input_request_ids") or []
         if isinstance(raw_inputs, str):
             raw_inputs = [raw_inputs]
+        input_request_ids = [str(item) for item in raw_inputs]
         cycle_id = str(arguments.get("cycle_id", ""))
         missing = []
         documents = []
-        for request_id in (str(item) for item in raw_inputs):
+        for request_id in input_request_ids:
             if not _SAFE_INPUT_ID.fullmatch(request_id):
                 missing.append(request_id)
                 continue
@@ -860,9 +866,13 @@ class AutonomyToolbox:
                     "error_type": str(run.get("failure_reason") or run.get("status") or "SCRIPT_FAILED"),
                     "retryable": True,
                     "corrective_hint": (
-                        "Inspect stderr/returncode; scripts run with cwd /workspace/experiments "
-                        "and receive input files as absolute /workspace/... paths."
+                        "Inspect stderr/returncode. Each invocation is stateless: repeat every "
+                        "explicit non-file argument on every rerun. input_request_ids append "
+                        "absolute /workspace/... file paths after those arguments and never replace "
+                        "them."
                     ),
+                    "explicit_arguments": [str(item) for item in raw_arguments],
+                    "input_request_ids": input_request_ids,
                     "error": "run_failed",
                 }
             )

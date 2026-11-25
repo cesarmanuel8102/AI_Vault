@@ -235,6 +235,26 @@ def test_no_forced_trades_and_no_manufactured_activity():
     assert "must be aggressive" not in text
 
 
+def test_positive_after_cost_expectancy_is_converted_to_controlled_action():
+    text = instruction().lower()
+
+    assert "translate supported positive after-cost expectancy into a timely proposal" in text
+    assert "incomplete certainty alone is not a reason for zero exposure" in text
+    assert "scale size down when uncertainty is material" in text
+    assert "maximum loss, liquidity, exit path, and broker feasibility" in text
+
+
+def test_action_intensity_preserves_autonomy_and_hard_safety_boundaries():
+    text = instruction().lower()
+
+    assert "faster evidence-to-action conversion" in text
+    assert "does not mean forced trades" in text
+    assert "does not mean weaker evidence" in text
+    assert "does not mean larger acceptable loss" in text
+    assert "does not bypass any safety or execution control" in text
+    assert "no executable alternative has positive expectancy" in text
+
+
 def test_stagnation_redirects_to_methodology_not_trading():
     text = instruction().lower()
     assert "diagnose the cause" in text

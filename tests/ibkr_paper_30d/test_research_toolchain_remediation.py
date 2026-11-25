@@ -140,6 +140,11 @@ def test_research_tool_manifest_exposes_exact_script_argument_and_path_contract(
         "/workspace/datasets/",
         "/workspace/experiments/",
     ]
+    assert runner["rerun_contract"] == (
+        "each invocation is stateless: repeat every explicit non-file argument on every "
+        "rerun; input_request_ids append file paths after those arguments and never "
+        "replace them"
+    )
 
 
 def test_run_research_script_rejects_unsupported_keys_instead_of_ignoring_them(toolbox, sandbox) -> None:
@@ -186,6 +191,57 @@ def test_run_research_script_transports_prior_research_results_as_files(toolbox,
     assert arguments[2] == "/workspace/datasets/research_inputs/r1-btc-bars.json"
     stored = tmp_path / "workspace" / "datasets" / "research_inputs" / "r1-btc-bars.json"
     assert json.loads(stored.read_text(encoding="utf-8")) == bars
+
+
+def test_failed_script_exposes_exact_rerun_contract(toolbox, sandbox) -> None:
+    toolbox.execute(
+        _req(
+            ResearchTool.WORKSPACE,
+            {
+                "operation": "write",
+                "path": "tools/s.py",
+                "content": "raise ValueError('bad contract')",
+            },
+        ),
+        None,
+    )
+    def failing_run(**kwargs):
+        sandbox.calls.append(
+            {
+                "script": kwargs["script_relative"],
+                "arguments": tuple(kwargs["arguments"]),
+                "timeout": kwargs["timeout_seconds"],
+            }
+        )
+        return {
+            "status": "FAILED",
+            "returncode": 1,
+            "failure_reason": "ValueError",
+            "stderr": "bad contract",
+        }
+
+    sandbox.run = failing_run
+
+    result = toolbox.execute_with_history(
+        _req(
+            ResearchTool.RUN_RESEARCH_SCRIPT,
+            {
+                "path": "tools/s.py",
+                "arguments": ["SPY,QQQ", "13:05", "0.0007,0.0007"],
+                "input_request_ids": ["r1-bars", "r2-bars"],
+            },
+            rid="r3",
+        ),
+        None,
+        _history_with("r1-bars", {"bars": []})
+        + _history_with("r2-bars", {"bars": []}),
+    )
+
+    assert result.success is False
+    assert result.data["explicit_arguments"] == ["SPY,QQQ", "13:05", "0.0007,0.0007"]
+    assert result.data["input_request_ids"] == ["r1-bars", "r2-bars"]
+    assert "repeat every explicit non-file argument" in result.data["corrective_hint"]
+    assert "never replace" in result.data["corrective_hint"]
 
 
 def test_run_research_script_reports_unknown_input_request(toolbox, sandbox) -> None:
