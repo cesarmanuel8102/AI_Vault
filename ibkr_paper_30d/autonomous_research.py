@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import ExitStack
+from dataclasses import dataclass
 import json
 import locale
 import math
@@ -323,13 +324,86 @@ def build_canary_candidate_bindings(
     }
 
 
+class ResearchPhase(str, Enum):
+    DISCOVERY = "DISCOVERY"
+    FAST_ACTIVATION = "FAST_ACTIVATION"
+
+
+@dataclass(frozen=True)
+class DecisionPhaseContext:
+    phase: ResearchPhase
+    latency_target_seconds: int | None = None
+    trigger_request_id: str | None = None
+
+
+def _activation_target_seconds(arguments: dict[str, Any]) -> int:
+    proposal = arguments.get("proposal")
+    if not isinstance(proposal, dict):
+        return 60
+    sec_type = str(proposal.get("sec_type") or "").strip().upper()
+    legs = proposal.get("legs")
+    if sec_type == "BAG" or (isinstance(legs, list) and len(legs) > 1):
+        return 60
+    if sec_type in {"OPT", "FOP"}:
+        return 45
+    return 30
+
+
+def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseContext:
+    """Return the host-observed phase from model-authored exact feasibility work."""
+
+    for item in reversed(history):
+        if item.get("type") != "model_turn":
+            continue
+        payload = item.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        requests = payload.get("research_requests")
+        if not isinstance(requests, list):
+            continue
+        for request in reversed(requests):
+            if not isinstance(request, dict):
+                continue
+            if (
+                str(request.get("phase") or ResearchPhase.DISCOVERY.value)
+                != ResearchPhase.FAST_ACTIVATION.value
+                or str(request.get("tool")) != ResearchTool.BROKER_FEASIBILITY.value
+            ):
+                continue
+            arguments = request.get("arguments")
+            return DecisionPhaseContext(
+                phase=ResearchPhase.FAST_ACTIVATION,
+                latency_target_seconds=_activation_target_seconds(
+                    arguments if isinstance(arguments, dict) else {}
+                ),
+                trigger_request_id=str(request.get("request_id") or "") or None,
+            )
+    return DecisionPhaseContext(phase=ResearchPhase.DISCOVERY)
+
+
+def reasoning_effort_for_phase(phase: ResearchPhase, configured: str) -> str:
+    """Keep full discovery reasoning and shorten exact-candidate finalization."""
+
+    return "medium" if phase is ResearchPhase.FAST_ACTIVATION else configured.lower()
+
+
 class ResearchRequest(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
     tool: ResearchTool
+    phase: ResearchPhase = ResearchPhase.DISCOVERY
     arguments: dict[str, Any]
     purpose: str
+
+    @model_validator(mode="after")
+    def validate_phase(self) -> "ResearchRequest":
+        if (
+            self.phase is ResearchPhase.FAST_ACTIVATION
+            and self.tool is not ResearchTool.BROKER_FEASIBILITY
+        ):
+            raise ValueError("FAST_ACTIVATION_REQUIRES_BROKER_FEASIBILITY")
+        return self
 
 
 class ResearchResult(BaseModel, frozen=True):
@@ -955,6 +1029,7 @@ class CodexAutonomousCLIProvider:
         toolbox_manifest: list[dict[str, Any]],
     ) -> AutonomousTurn:
         turn_deadline_monotonic = self._turn_deadline(request)
+        decision_phase = decision_phase_from_history(history)
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
@@ -974,7 +1049,10 @@ class CodexAutonomousCLIProvider:
                 "--ignore-user-config", "--skip-git-repo-check",
                 "--sandbox", "read-only", "--json",
                 "--model", request.requested_model,
-                "-c", f'model_reasoning_effort="{request.reasoning_effort.lower()}"',
+                "-c", (
+                    "model_reasoning_effort="
+                    f'"{reasoning_effort_for_phase(decision_phase.phase, request.reasoning_effort)}"'
+                ),
                 "--output-schema", str(schema_path),
                 "--output-last-message", str(output_path), "-",
             ]
@@ -1811,6 +1889,22 @@ class CodexAutonomousCLIProvider:
                 "quantconnect_hive": hive_research_prior(),
             },
             "global_opportunity_policy": global_opportunity_policy(),
+            "decision_timing": {
+                "phase": decision_phase_from_history(history).phase.value,
+                "latency_target_seconds": decision_phase_from_history(
+                    history
+                ).latency_target_seconds,
+                "trigger_request_id": decision_phase_from_history(
+                    history
+                ).trigger_request_id,
+                "instruction": (
+                    "DISCOVERY may compare broadly. FAST_ACTIVATION means an exact proposal "
+                    "already entered broker feasibility: return FINAL immediately, either the "
+                    "exact validated proposal with required continuity bindings or NO_TRADE with "
+                    "a precise rejection. Do not reopen scanners, unrelated symbols, priors, or "
+                    "broad analysis during FAST_ACTIVATION."
+                ),
+            },
             "request": request.model_dump(mode="json"),
             "bundle": bundle.model_dump(mode="json"),
             "toolbox": toolbox_manifest,
@@ -2280,6 +2374,7 @@ class AutonomousResearchLoop:
 
         manifest = self.toolbox.manifest()
         for round_index in range(1, self.max_rounds + 1):
+            phase_before_turn = decision_phase_from_history(history)
             remaining_seconds = deadline_monotonic - time.monotonic()
             if remaining_seconds <= 0:
                 raise TimeoutError("autonomous research invocation timed out")
@@ -2314,10 +2409,32 @@ class AutonomousResearchLoop:
                     "payload": {"native_tools": native_tool_provenance(native_events)},
                 })
             if turn.mode == AutonomousTurnMode.RESEARCH:
+                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index,
+                        "FAST_ACTIVATION_RESEARCH_FORBIDDEN",
+                    )
                 if len(turn.research_requests) > self.max_requests_per_round:
                     return self._blocked(history, telemetry, round_index, "RESEARCH_REQUEST_BATCH_TOO_LARGE"
                     )
                 for research_request in turn.research_requests:
+                    if research_request.phase is ResearchPhase.FAST_ACTIVATION:
+                        history.append(
+                            {
+                                "round": round_index,
+                                "type": "fast_activation_timing",
+                                "payload": {
+                                    "phase": ResearchPhase.FAST_ACTIVATION.value,
+                                    "trigger_request_id": research_request.request_id,
+                                    "activation_triggered_at_utc": utc_now(),
+                                    "latency_target_seconds": _activation_target_seconds(
+                                        research_request.arguments
+                                    ),
+                                },
+                            }
+                        )
                     telemetry.observe_request(research_request)
                     requested_at_utc = utc_now()
                     execute_with_history = getattr(self.toolbox, "execute_with_history", None)
