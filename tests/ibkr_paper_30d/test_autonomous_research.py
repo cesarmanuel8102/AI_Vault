@@ -850,6 +850,29 @@ def test_physical_canary_prompt_requires_exact_capability_without_prescribing_co
         assert prescribed not in instruction.lower()
 
 
+def test_physical_canary_prompt_describes_calendar_topology_without_prescribing_contract():
+    directive = {
+        "schema": "PHYSICAL_CANARY_DIRECTIVE_V1",
+        "canary_id": "regular-calendar-1",
+        "capital_sleeve": "REGULAR_SLEEVE",
+        "capability_target": "BAG_CALENDAR",
+        "state": "REQUESTED",
+        "purpose": "TECHNICAL_E2E_VALIDATION",
+    }
+    value = bundle().model_copy(update={"physical_canary_directive": directive})
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value), value, [], FakeToolbox().manifest()
+    )
+
+    instruction = payload["technical_e2e_canary"]["instruction"].lower()
+    assert "calendar" in instruction
+    assert "same strike" in instruction
+    assert "different expir" in instruction
+    for prescribed in ("spy", "qqq", "strike 500", "2026-12-18"):
+        assert prescribed not in instruction
+
+
 def test_physical_canary_rejects_a_proposal_for_the_other_sleeve():
     value = _v4_bundle(
         legacy_equity="500.00",

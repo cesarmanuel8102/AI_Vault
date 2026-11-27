@@ -134,6 +134,26 @@ class WriterOwnedModelExecutionMechanics:
                 and len(legs) == 2
                 and sorted(leg_actions) == ["BUY", "SELL"]
             )
+        if target is PhysicalCanaryCapabilityTarget.BAG_CALENDAR:
+            if (
+                action != "BUY"
+                or len(legs) != 2
+                or sorted(leg_actions) != ["BUY", "SELL"]
+            ):
+                return False
+            long_leg = next(leg for leg in legs if leg.action.strip().upper() == "BUY")
+            short_leg = next(
+                leg for leg in legs if leg.action.strip().upper() == "SELL"
+            )
+            return (
+                long_leg.symbol.strip().upper()
+                == short_leg.symbol.strip().upper()
+                and long_leg.right.strip().upper()
+                == short_leg.right.strip().upper()
+                and long_leg.strike == short_leg.strike
+                and long_leg.expiry != short_leg.expiry
+                and long_leg.expiry > short_leg.expiry
+            )
         return (
             target
             is PhysicalCanaryCapabilityTarget.BAG_FOUR_LEG_DEFINED_RISK

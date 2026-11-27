@@ -2261,6 +2261,11 @@ class CodexAutonomousCLIProvider:
                 "OPT_LONG": "one single long option contract with no combo legs",
                 "BAG_DEBIT_VERTICAL": "one two-leg defined-risk debit vertical option BAG",
                 "BAG_CREDIT_VERTICAL": "one two-leg defined-risk credit vertical option BAG",
+                "BAG_CALENDAR": (
+                    "one defined-risk debit calendar option BAG: buy the farther "
+                    "expiry and sell the nearer expiry, using different expirations "
+                    "on the same underlying, same right, and same strike"
+                ),
                 "BAG_FOUR_LEG_DEFINED_RISK": (
                     "one four-leg defined-risk option BAG with exactly two long and two short legs"
                 ),

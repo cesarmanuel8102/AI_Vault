@@ -1180,6 +1180,34 @@ def test_physical_canary_capability_mismatch_stops_before_broker_connection(tmp_
             ),
         ),
         (
+            PhysicalCanaryCapabilityTarget.BAG_CALENDAR,
+            bag_proposal().model_copy(
+                update={
+                    "action": "BUY",
+                    "legs": [
+                        ProposalLeg.model_validate(
+                            {
+                                **bag_proposal().legs[0],
+                                "expiry": "20261120",
+                                "strike": Decimal("15"),
+                                "right": "C",
+                                "action": "BUY",
+                            }
+                        ),
+                        ProposalLeg.model_validate(
+                            {
+                                **bag_proposal().legs[1],
+                                "expiry": "20261016",
+                                "strike": Decimal("15"),
+                                "right": "C",
+                                "action": "SELL",
+                            }
+                        ),
+                    ],
+                }
+            ),
+        ),
+        (
             PhysicalCanaryCapabilityTarget.BAG_FOUR_LEG_DEFINED_RISK,
             bag_proposal().model_copy(
                 update={
@@ -1196,6 +1224,49 @@ def test_physical_canary_capability_mismatch_stops_before_broker_connection(tmp_
 def test_physical_canary_exact_capability_shapes_are_accepted(target, candidate):
     assert WriterOwnedModelExecutionMechanics._physical_canary_capability_matches(
         candidate, target.value
+    )
+
+
+@pytest.mark.parametrize(
+    "mutated_leg",
+    [
+        {"symbol": "QQQ"},
+        {"strike": Decimal("16")},
+        {"right": "P"},
+        {"expiry": "20261120"},
+        {"action": "BUY"},
+    ],
+)
+def test_physical_canary_calendar_rejects_non_calendar_shapes(mutated_leg):
+    candidate = bag_proposal().model_copy(
+        update={
+            "action": "BUY",
+            "legs": [
+                ProposalLeg.model_validate(
+                    {
+                        **bag_proposal().legs[0],
+                        "expiry": "20261120",
+                        "strike": Decimal("15"),
+                        "right": "C",
+                        "action": "BUY",
+                    }
+                ),
+                ProposalLeg.model_validate(
+                    {
+                        **bag_proposal().legs[1],
+                        "expiry": "20261016",
+                        "strike": Decimal("15"),
+                        "right": "C",
+                        "action": "SELL",
+                        **mutated_leg,
+                    }
+                ),
+            ],
+        }
+    )
+
+    assert not WriterOwnedModelExecutionMechanics._physical_canary_capability_matches(
+        candidate, "BAG_CALENDAR"
     )
 
 
