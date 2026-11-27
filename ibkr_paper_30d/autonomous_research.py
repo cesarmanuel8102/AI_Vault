@@ -855,6 +855,8 @@ class InformationGapAcquisition(BaseModel, frozen=True):
     retry_trigger: str = Field(min_length=1)
     unresolved_consequence: str = Field(min_length=1)
     value_of_information_rationale: str | None = None
+    value_of_information_cost_usd: Decimal | None = Field(default=None, ge=0)
+    maximum_decision_value_usd: Decimal | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def validate_value_of_information(self) -> "InformationGapAcquisition":
@@ -865,7 +867,30 @@ class InformationGapAcquisition(BaseModel, frozen=True):
             raise ValueError(
                 "NOT_ECONOMIC_TO_ACQUIRE requires value_of_information_rationale"
             )
+        if self.classification == "NOT_ECONOMIC_TO_ACQUIRE":
+            if self.value_of_information_cost_usd is None:
+                raise ValueError(
+                    "NOT_ECONOMIC_TO_ACQUIRE requires value_of_information_cost_usd"
+                )
+            if self.maximum_decision_value_usd is None:
+                raise ValueError(
+                    "NOT_ECONOMIC_TO_ACQUIRE requires maximum_decision_value_usd"
+                )
+            if self.value_of_information_cost_usd <= self.maximum_decision_value_usd:
+                raise ValueError(
+                    "value_of_information_cost_usd must exceed maximum_decision_value_usd"
+                )
         return self
+
+
+class InformationGapResolution(BaseModel, frozen=True):
+    """Explicit, evidence-backed closure of one durable information obligation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gap_id: str = Field(min_length=1, max_length=128)
+    resolution_summary: str = Field(min_length=1)
+    resolution_evidence_refs: list[str] = Field(min_length=1)
 
 
 class SleeveEconomicAccountability(BaseModel, frozen=True):
@@ -911,6 +936,9 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
     sample_size_summary: str = "UNDECLARED_LEGACY"
     quality_limitations: list[str] = Field(default_factory=list)
     information_gaps: list[InformationGapAcquisition] = Field(default_factory=list)
+    resolved_information_gaps: list[InformationGapResolution] = Field(
+        default_factory=list
+    )
 
     @model_validator(mode="after")
     def validate_accountability(self) -> "SleeveEconomicAccountability":
@@ -2342,8 +2370,16 @@ class CodexAutonomousCLIProvider:
                     "instrument scope, timeframe, history depth, resolution, freshness, decision "
                     "impact, expected source, attempts and failure codes, alternatives, retry "
                     "trigger, and unresolved consequence. Use OWNER_OR_PROVIDER_REQUIRED only for "
-                    "a precise capability, entitlement, dataset, or credential the host cannot "
-                    "supply. When the regular session is closed, use SESSION_UNAVAILABLE with the "
+                    "a precise capability, entitlement, dataset, or credential after a current "
+                    "authoritative acquisition failure proves the host cannot supply it. Use "
+                    "NOT_ECONOMIC_TO_ACQUIRE only with quantified value_of_information_cost_usd "
+                    "greater than maximum_decision_value_usd. Every method-family assessment must "
+                    "cite nonempty host evidence_refs; EXECUTABLE evidence requires a quote, broker "
+                    "feasibility result, or authenticated execution-economics bundle evidence. "
+                    "Close a prior durable gap only through resolved_information_gaps with its "
+                    "gap_id, resolution summary, and successful resolution_evidence_refs; omission, "
+                    "renaming, or an unrelated source/method change does not resolve it. When the "
+                    "regular session is closed, use SESSION_UNAVAILABLE with the "
                     "exact evidence to collect and retry trigger while assessing the continuous "
                     "sleeve independently. This discipline does not require a trade."
                 ),

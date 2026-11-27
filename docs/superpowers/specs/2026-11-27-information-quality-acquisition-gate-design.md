@@ -94,7 +94,18 @@ For each gap the model supplies:
 `OBTAINABLE_NOW` cannot appear in a final turn unless the cycle history proves
 that the model attempted acquisition or explains quantitatively why the
 remaining latency would invalidate the decision.  `NOT_ECONOMIC_TO_ACQUIRE`
-requires an explicit value-of-information versus latency/cost rationale.
+requires an explicit value-of-information rationale plus quantified acquisition
+cost and maximum decision value; the acquisition cost must be greater.
+
+Every method-family conclusion cites at least one host-observed evidence ref.
+An `EXECUTABLE` conclusion additionally requires a successful quote, broker
+feasibility result, or authenticated execution-economics evidence. Duplicate
+request IDs are ambiguous and cannot support evidence or acquisition.
+
+Durable gaps close only through an explicit `InformationGapResolution` carrying
+the stable `gap_id`, a resolution summary, and successful current-cycle evidence
+refs. Omission, a renamed method, or an unrelated new source cannot clear a gap.
+Management and risk-reduction cycles neither enforce nor erase these obligations.
 
 ## Sleeve-specific minimums
 

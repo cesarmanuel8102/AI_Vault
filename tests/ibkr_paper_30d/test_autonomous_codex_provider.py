@@ -1523,8 +1523,11 @@ def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
                             "value_of_information_rationale": (
                                 "Additional fixture acquisition has no decision value."
                             ),
+                            "value_of_information_cost_usd": "2",
+                            "maximum_decision_value_usd": "1",
                         }
                     ],
+                    "resolved_information_gaps": [],
             }
 
         return {

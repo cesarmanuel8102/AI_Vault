@@ -38,7 +38,8 @@
 - Modify: `tests/ibkr_paper_30d/test_autonomous_research.py`
 
 **Interfaces:**
-- Produces: `InformationGapAcquisition(BaseModel)` with `gap_id`, `classification`, `required_information`, `instrument_scope`, `timeframe`, `history_depth`, `resolution`, `freshness_requirement`, `decision_impact`, `expected_source`, `acquisition_attempt_refs`, `observed_failure_codes`, `alternative_sources_attempted`, `retry_trigger`, `unresolved_consequence`, and optional `value_of_information_rationale`.
+- Produces: `InformationGapAcquisition(BaseModel)` with `gap_id`, `classification`, `required_information`, `instrument_scope`, `timeframe`, `history_depth`, `resolution`, `freshness_requirement`, `decision_impact`, `expected_source`, `acquisition_attempt_refs`, `observed_failure_codes`, `alternative_sources_attempted`, `retry_trigger`, `unresolved_consequence`, optional `value_of_information_rationale`, and quantified value-of-information cost/value fields when economically deprioritized.
+- Produces: `InformationGapResolution(BaseModel)` with stable `gap_id`, a resolution summary, and successful host evidence refs; this is the only omission-safe way to clear a durable gap.
 - Produces: `MethodFamilyResearchAssessment(BaseModel)` with `method_family`, `conclusion`, `evidence_refs`, and `after_cost_evidence` so method breadth is evidence-backed rather than a free-text list.
 - Extends: `SleeveEconomicAccountability` with `decision_scope`, `quality_verdict`, structured `cash_baseline_assessment`, examined instrument/symbol collections, `method_family_assessments`, source collections, `after_cost_evidence`, `sample_size_summary`, `quality_limitations`, and `information_gaps`.
 - Preserves: `EconomicDecisionAccountability` requires both sleeves exactly once.
@@ -144,7 +145,7 @@
 
 - [ ] **Step 2: Write failing follow-up tests**
 
-  Assert that a prior gap is satisfied only by a current acquisition attempt, an authoritative transition to temporary/provider unavailability, a materially different canonical method/source, or a value-of-information rationale. Assert that relabeling `BREAKOUT_V1` as `BREAKOUT_V2` and repeating the same gap fails. Assert that a closed regular obligation never blocks a valid continuous assessment.
+  Assert that a prior gap remains present until an explicit evidence-backed resolution; a current acquisition attempt, authoritative transition, or quantified value-of-information decision may satisfy the current follow-up while leaving the obligation visible. Assert that omission, a different method/source, relabeling `BREAKOUT_V1` as `BREAKOUT_V2`, and management-only cycles cannot clear it. Assert that a closed regular obligation never blocks a valid continuous assessment.
 
 - [ ] **Step 3: Run focused tests and verify RED**
 
