@@ -1214,11 +1214,15 @@ class CodexAutonomousCLIProvider:
         self.last_model_attestation_mode = "SERVER_REPORTED"
         self._first_process_bootstrap: dict[str, Any] | None = None
         self._turn_timeout_budget_seconds: int | None = None
+        self._final_turn_required = False
 
     def set_turn_timeout_budget(self, timeout_seconds: int) -> None:
         if timeout_seconds <= 0:
             raise ValueError("turn timeout budget must be positive")
         self._turn_timeout_budget_seconds = int(timeout_seconds)
+
+    def set_final_turn_required(self, required: bool) -> None:
+        self._final_turn_required = bool(required)
 
     def _turn_deadline(self, request: InvocationRequest) -> float:
         budget = min(
@@ -1289,6 +1293,7 @@ class CodexAutonomousCLIProvider:
                 toolbox_manifest,
                 workspace_context=getattr(self, "workspace_context", None),
                 first_process_bootstrap=self._take_first_process_bootstrap(),
+                final_turn_required=self._final_turn_required,
             )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 2
@@ -1387,6 +1392,33 @@ class CodexAutonomousCLIProvider:
                         ),
                         "invalid_output": raw,
                         "validation_errors": errors,
+                    }
+                    continue
+                if self._final_turn_required and turn.mode is AutonomousTurnMode.RESEARCH:
+                    self.last_failure_code = "FINAL_TURN_REQUIRED"
+                    self.last_failure_detail = (
+                        "The bounded research budget is exhausted; the model must emit FINAL."
+                    )
+                    if semantic_attempt == maximum_repairs:
+                        raise RuntimeError("AUTONOMOUS_FINAL_TURN_REQUIRED")
+                    repair_context = {
+                        "attempt": semantic_attempt + 1,
+                        "maximum_attempts": maximum_repairs,
+                        "instruction": (
+                            "The bounded research budget is exhausted. You must emit FINAL now "
+                            "using only the evidence already present in research_history. Preserve "
+                            "your independent trading judgment; choose a supported action or FINAL "
+                            "NO_TRADE with complete economic accountability. Do not request more "
+                            "research and do not invent evidence, candidates, or estimates."
+                        ),
+                        "invalid_output": raw,
+                        "validation_errors": [
+                            {
+                                "location": ["mode"],
+                                "message": "Final bounded model turn cannot request more research.",
+                                "type": "final_turn_required",
+                            }
+                        ],
                     }
                     continue
                 continuity_error = AutonomousResearchLoop._validate_continuity_turn(
@@ -1773,6 +1805,7 @@ class CodexAutonomousCLIProvider:
         toolbox_manifest: list[dict[str, Any]],
         workspace_context: dict[str, Any] | None = None,
         first_process_bootstrap: dict[str, Any] | None = None,
+        final_turn_required: bool = False,
     ) -> dict[str, Any]:
         context = bundle.continuity_context
         host_provenance_bindings = {
@@ -2158,6 +2191,15 @@ class CodexAutonomousCLIProvider:
             "toolbox": toolbox_manifest,
             "research_history": model_visible_history(history),
             "output_contract": {
+                "final_turn_required": final_turn_required,
+                "final_turn_instruction": (
+                    "This is the last bounded model turn. Emit FINAL now from existing evidence; "
+                    "do not request additional research. A supported action or FINAL NO_TRADE is "
+                    "valid, but economic accountability must be complete and evidence must not be "
+                    "invented."
+                    if final_turn_required
+                    else "Further research remains available within the host's bounded loop."
+                ),
                 "maximum_research_requests_per_turn": MAX_RESEARCH_REQUESTS_PER_TURN,
                 "total_invocation_timeout_seconds": request.timeout_seconds,
                 "research_batch_instruction": (
@@ -2725,6 +2767,11 @@ class AutonomousResearchLoop:
                         min(request.timeout_seconds, math.ceil(turn_budget)),
                     )
                 )
+            final_turn_setter = getattr(
+                self.provider, "set_final_turn_required", None
+            )
+            if callable(final_turn_setter):
+                final_turn_setter(round_index == self.max_rounds)
             try:
                 turn = self.provider.next_turn(
                     request, bundle, model_visible_history(history), manifest

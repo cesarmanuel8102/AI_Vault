@@ -1401,6 +1401,75 @@ def test_semantically_invalid_turn_is_returned_to_codex_for_bounded_repair():
     assert provider.last_failure_code is None
 
 
+def test_final_turn_requirement_repairs_additional_research_into_final_decision():
+    value = bundle()
+    prompts = []
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        output_path = command[command.index("--output-last-message") + 1]
+        if len(prompts) == 1:
+            payload = {
+                "mode": "RESEARCH",
+                "research_requests": [
+                    {
+                        "request_id": "too-late-research",
+                        "tool": "MARKET_SCANNER",
+                        "arguments": json.dumps({"scan_code": "TOP_PERC_GAIN"}),
+                        "purpose": "Request one more scan.",
+                    }
+                ],
+                "decision": None,
+                "proposal": None,
+                "position_action": None,
+                "open_order_action": None,
+                "confidence": "0.6",
+                "reasoning_summary": "More research might help.",
+                "reason_codes": ["NEED_RESEARCH"],
+                "continuity_plan": None,
+                "continuity_reviews": [],
+            }
+        else:
+            payload = {
+                "mode": "FINAL",
+                "research_requests": [],
+                "decision": "NO_TRADE",
+                "proposal": None,
+                "position_action": None,
+                "open_order_action": None,
+                "confidence": "0.7",
+                "reasoning_summary": "Current evidence does not support a trade.",
+                "reason_codes": ["NO_EDGE_FOUND"],
+                "continuity_plan": None,
+                "continuity_reviews": [],
+            }
+        Path(output_path).write_text(json.dumps(payload), encoding="utf-8")
+        stdout = "\n".join(
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(
+        runner=runner,
+        owner_model_attestation_exception_sha256="e" * 64,
+    )
+    provider.set_final_turn_required(True)
+
+    turn = provider.next_turn(
+        request(value), value, [], [{"tool": "MARKET_SCANNER"}]
+    )
+
+    assert turn.mode.value == "FINAL"
+    assert turn.decision.value == "NO_TRADE"
+    assert prompts[0]["output_contract"]["final_turn_required"] is True
+    repair = prompts[1]["semantic_repair"]
+    assert repair["validation_errors"][0]["type"] == "final_turn_required"
+    assert "must emit final" in repair["instruction"].lower()
+
+
 def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
     value = bundle()
     prompts = []

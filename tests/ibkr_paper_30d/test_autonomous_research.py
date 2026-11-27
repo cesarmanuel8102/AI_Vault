@@ -1383,6 +1383,52 @@ def test_research_loop_passes_only_remaining_invocation_budget_to_later_turns(
     assert provider.timeout_budgets == [60, 30]
 
 
+def test_research_loop_requires_a_final_decision_on_last_model_turn():
+    value = bundle("500.00")
+    research_turns = [
+        AutonomousTurn(
+            mode=AutonomousTurnMode.RESEARCH,
+            research_requests=[
+                ResearchRequest(
+                    request_id=f"bounded-research-{index}",
+                    tool=ResearchTool.MARKET_SCANNER,
+                    arguments={"scan_code": "TOP_PERC_GAIN"},
+                    purpose="Gather bounded decision evidence.",
+                )
+            ],
+            confidence="0.5",
+            reasoning_summary="Continue bounded research.",
+            reason_codes=["NEED_RESEARCH"],
+        )
+        for index in range(3)
+    ]
+    final = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.7",
+        reasoning_summary="Available evidence does not justify a trade.",
+        reason_codes=["NO_EDGE"],
+    )
+
+    class FinalTurnAwareProvider(SequenceProvider):
+        def __init__(self, turns):
+            super().__init__(turns)
+            self.final_turn_requirements = []
+
+        def set_final_turn_required(self, required):
+            self.final_turn_requirements.append(required)
+
+    provider = FinalTurnAwareProvider([*research_turns, final])
+
+    outcome = AutonomousResearchLoop(provider, FakeToolbox(), max_rounds=4).run(
+        request(value), value
+    )
+
+    assert outcome.accepted is True
+    assert outcome.decision is TraderDecision.NO_TRADE
+    assert provider.final_turn_requirements == [False, False, False, True]
+
+
 def test_final_turn_records_declared_advisory_prior_attribution():
     value = bundle("500.00")
     final = AutonomousTurn(
