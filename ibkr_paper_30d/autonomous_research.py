@@ -2279,6 +2279,7 @@ class CodexAutonomousCLIProvider:
         def normalize(node: object) -> None:
             if isinstance(node, dict):
                 node.pop("pattern", None)
+                node.pop("default", None)
                 properties = node.get("properties")
                 if isinstance(properties, dict):
                     node["required"] = list(properties)
@@ -2326,6 +2327,7 @@ class CodexAutonomousCLIProvider:
         def normalize(node: object) -> None:
             if isinstance(node, dict):
                 node.pop("pattern", None)
+                node.pop("default", None)
                 properties = node.get("properties")
                 if isinstance(properties, dict):
                     node["required"] = list(properties)

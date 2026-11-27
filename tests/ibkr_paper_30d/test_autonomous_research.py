@@ -1355,6 +1355,25 @@ def test_advisory_attribution_has_a_supported_strict_output_schema():
     assert {item.get("type") for item in field["anyOf"]} == {"string", "null"}
 
 
+def test_strict_output_schemas_have_no_defaults_or_ref_siblings():
+    def violations(node, path=""):
+        found = []
+        if isinstance(node, dict):
+            if "default" in node:
+                found.append(f"{path}:default")
+            if "$ref" in node and len(node) != 1:
+                found.append(f"{path}:ref-sibling")
+            for key, value in node.items():
+                found.extend(violations(value, f"{path}/{key}"))
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                found.extend(violations(value, f"{path}/{index}"))
+        return found
+
+    assert violations(CodexAutonomousCLIProvider.strict_output_schema()) == []
+    assert violations(CodexAutonomousCLIProvider.canary_strict_output_schema()) == []
+
+
 def test_codex_can_reduce_existing_position_autonomously():
     value = bundle("650.00").model_copy(update={
         "positions_snapshot": [
