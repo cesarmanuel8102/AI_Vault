@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 from ibkr_paper_30d.global_opportunity_policy import global_opportunity_policy
 from ibkr_paper_30d.hive_research_prior import hive_research_prior
 from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
@@ -104,10 +107,23 @@ def test_hive_prior_is_self_contained_advisory_and_keeps_negative_evidence() -> 
     statuses = {item["status"] for item in prior["entries"]}
     assert {"PROMISING", "REJECTED", "INCONCLUSIVE", "LIVE_PAPER_NEGATIVE"} <= statuses
     assert all(len(item["source_sha256"]) == 64 for item in prior["entries"])
+    assert all(item.get("evidence_period") for item in prior["entries"])
+    assert all(item.get("regime_scope") for item in prior["entries"])
+    assert all(item.get("cost_assumptions") for item in prior["entries"])
     assert any(item["method_family"] == "BPE_EARNINGS_BULL_PUT" for item in prior["entries"])
     assert any(item["method_family"] == "P62_FUTURES_ORB" and item["status"] == "REJECTED" for item in prior["entries"])
     live = next(item for item in prior["entries"] if item["status"] == "LIVE_PAPER_NEGATIVE")
     assert live["net_pnl_usd"] < 0
+
+
+def test_hive_prior_hashes_match_available_canonical_sources() -> None:
+    source_root = Path("C:/AI_VAULT")
+    if not source_root.is_dir():
+        return
+    for item in hive_research_prior()["entries"]:
+        source = source_root / item["source_path"]
+        assert source.is_file(), source
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == item["source_sha256"]
 
 
 def test_prompt_exposes_policy_and_hive_without_granting_authority() -> None:
@@ -129,6 +145,7 @@ def test_prompt_makes_priority_search_and_option_fallback_explicit() -> None:
     assert "evaluate options first" in instruction
     assert "option infeasibility alone" in instruction
     assert "does not require an option trade" in instruction
+    assert "not merely one convenient fallback" in instruction
     assert payload["mandate"]["predefined_symbol_universe"] is False
     assert payload["mandate"]["predefined_strategy_family"] is False
 

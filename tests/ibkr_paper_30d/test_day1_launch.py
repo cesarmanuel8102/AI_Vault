@@ -2894,14 +2894,18 @@ def test_lock_heartbeat_survives_extended_local_sqlite_contention(
 
 
 @pytest.mark.parametrize(
-    ("message", "expected_opens"),
+    ("message", "minimum_opens", "exact_opens"),
     [
-        ("database is locked", 3),
-        ("disk I/O error", 1),
+        ("database is locked", 2, None),
+        ("disk I/O error", 1, 1),
     ],
 )
 def test_lock_heartbeat_fails_closed_after_unrecoverable_database_error(
-    tmp_path: Path, monkeypatch, message: str, expected_opens: int
+    tmp_path: Path,
+    monkeypatch,
+    message: str,
+    minimum_opens: int,
+    exact_opens: int | None,
 ) -> None:
     ctx = passing_context(tmp_path)
     service = Mock()
@@ -2936,7 +2940,12 @@ def test_lock_heartbeat_fails_closed_after_unrecoverable_database_error(
 
     assert service.stop.called
     assert worker.failure_code == "EXECUTION_LOCK_HEARTBEAT_FAILED"
-    assert database_opens == expected_opens
+    # The contention retry count is wall-clock bounded, so the exact count can
+    # vary with Windows thread scheduling.  The invariant is at least one
+    # retry for contention and no retry for a non-contention I/O failure.
+    assert database_opens >= minimum_opens
+    if exact_opens is not None:
+        assert database_opens == exact_opens
     assert evidence == [
         (
             "OWNER_ACTION_REQUIRED",

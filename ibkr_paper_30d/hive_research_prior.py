@@ -38,11 +38,14 @@ def hive_research_prior() -> dict[str, Any]:
                     "EVENT_TIME_AND_OPTION_CHAIN_DEPENDENT",
                     "NOT_A_CURRENT_SIGNAL",
                 ],
+                "evidence_period": "QC historical validation through 2026-06-29",
+                "regime_scope": "IS_OOS_STRESS_AND_CURRENT_VALIDATION",
+                "cost_assumptions": "Cost-aware QuantConnect assumptions in source report",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
-                    "phase381c2_hive_on_aggregator_is_oos_stress_current_validation_2026-06-29.json"
+                    "phase381c2_hive_on_aggregator_is_oos_stress_current_validation_2026-06-29.md"
                 ),
-                "source_sha256": "cc702d94ff21e48801075733c0ed05e2c842b130f1e2a8044299e49302293f50",
+                "source_sha256": "fbb120a33c2abbbf90e9ef3e1b1ea0c9ac8ca41a12f69c6b27dd81dd6b2f84b4",
             },
             {
                 "method_family": "ETF_4H_15M_STRUCTURE",
@@ -53,6 +56,9 @@ def hive_research_prior() -> dict[str, Any]:
                     "a standalone edge."
                 ),
                 "limitations": ["AGGREGATE_ATTRIBUTION", "LIMITED_LIVE_ACTIVITY"],
+                "evidence_period": "Canonical registry through 2026-07-07",
+                "regime_scope": "AGGREGATE_HISTORICAL_AND_LIMITED_PAPER",
+                "cost_assumptions": "Per-component assumptions in canonical registry",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
                     "trading_hive_canonical_registry_2026-07-07.json"
@@ -67,6 +73,9 @@ def hive_research_prior() -> dict[str, Any]:
                     "the deployment was retained only for trace evidence."
                 ),
                 "limitations": ["REPRODUCED_LIVE_LOSS", "NO_QUALITY_GATE"],
+                "evidence_period": "Canonical registry through 2026-07-07",
+                "regime_scope": "HISTORICAL_PLUS_REPRODUCED_PAPER_LOSS",
+                "cost_assumptions": "Per-component assumptions in canonical registry",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
                     "trading_hive_canonical_registry_2026-07-07.json"
@@ -81,11 +90,14 @@ def hive_research_prior() -> dict[str, Any]:
                     "return 0.089% with Sharpe -1.899 and only five liquid-large trades."
                 ),
                 "limitations": ["OOS_DEGRADATION", "LOW_TRADE_COUNT"],
+                "evidence_period": "Isolated OOS integration through 2026-07-08",
+                "regime_scope": "ISOLATED_OUT_OF_SAMPLE",
+                "cost_assumptions": "QuantConnect execution assumptions in source report",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
-                    "phase393_liquid_large_structural_hive_integration_qc_2026-07-08.json"
+                    "phase393_liquid_large_structural_hive_integration_qc_2026-07-08.md"
                 ),
-                "source_sha256": "c418a899b49c4d5abea43ed7de9ae9c14ac025ee5a637bcd68d2b251826dbdaa",
+                "source_sha256": "9d8e80d7a47ee22ef2a634b1efce57ca766baa6b04463470459a77afb7497be4",
             },
             {
                 "method_family": "PEAD_POSITIVE_GAP_LONG_H5",
@@ -95,11 +107,14 @@ def hive_research_prior() -> dict[str, Any]:
                     "sample; it remains event-dependent and requires prospective confirmation."
                 ),
                 "limitations": ["SMALL_SAMPLE", "PROSPECTIVE_CONFIRMATION_REQUIRED"],
+                "evidence_period": "PEAD ablation through 2026-07-09",
+                "regime_scope": "HISTORICAL_ABLATION",
+                "cost_assumptions": "QuantConnect execution assumptions in source report",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
-                    "phase397b_equity_pead_hive_ablation_qc_2026-07-09.json"
+                    "phase397b_equity_pead_hive_ablation_qc_2026-07-09.md"
                 ),
-                "source_sha256": "b859e324eb5c3fb58b601c38d0a30c2851947e4c1a06a05726a34722db542642",
+                "source_sha256": "c02354da0a77430c155c84520c8ff469a6623964233a402ff1c374ff5f419d1f",
             },
             {
                 "method_family": "HIVE_AGGREGATE_LIVE_PAPER",
@@ -111,6 +126,9 @@ def hive_research_prior() -> dict[str, Any]:
                 "net_pnl_usd": -905.506983,
                 "account_net_profit_usd": -506.93,
                 "limitations": ["PAPER_NOT_LIVE_CAPITAL", "COMPONENT_ATTRIBUTION_INCOMPLETE"],
+                "evidence_period": "Latest paper snapshot at catalog build",
+                "regime_scope": "LIVE_PAPER_AGGREGATE",
+                "cost_assumptions": "Reported paper net performance and recorded fees",
                 "source_path": (
                     "tmp_agent/strategies/mean_reversion_eq/"
                     "qc_hive_live_paper_status_latest.json"

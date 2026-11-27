@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -10,6 +11,7 @@ from ibkr_paper_30d.experiment_control import ExperimentClock
 from ibkr_paper_30d.experiment_control import ExperimentClockStore
 from ibkr_paper_30d.experiment_epoch import EpochDefinition, ExperimentEpochStore
 from ibkr_paper_30d.measurement_clock import (
+    continue_measurement_horizon,
     MeasurementClockError,
     MeasurementClockStore,
 )
@@ -93,6 +95,307 @@ def test_start_is_idempotent_but_rejects_a_second_horizon(tmp_path) -> None:
                 actor_sid="S-1-5-21-owner",
                 owner_authorized=True,
             )
+
+
+def test_expired_horizon_can_start_one_append_only_continuation(tmp_path) -> None:
+    db_path = tmp_path / "clock.sqlite3"
+    continued_at = START + timedelta(days=30, seconds=5)
+    with Database.open(db_path) as db:
+        store = MeasurementClockStore(db)
+        first = store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(),
+            approved_git_head="b" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+        )
+        second = store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(continued_at),
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+            continuation_reason="OWNER_CONTINUES_ECONOMIC_EXPERIMENT_AFTER_FIRST_HORIZON",
+        )
+        count = db.execute(
+            "SELECT COUNT(*) FROM state_events "
+            "WHERE event_type='EXPERIMENT_MEASUREMENT_CLOCK_STARTED'"
+        ).fetchone()[0]
+        payloads = [
+            __import__("json").loads(str(row[0]))
+            for row in db.execute(
+                "SELECT payload_json FROM state_events "
+                "WHERE event_type='EXPERIMENT_MEASUREMENT_CLOCK_STARTED' "
+                "ORDER BY sequence"
+            )
+        ]
+
+    assert count == 2
+    assert first.end_utc < second.end_utc
+    assert second.start_utc == continued_at
+    assert second.end_utc == continued_at + timedelta(days=30)
+    assert second.event_sha256 == BASE_CLOCK.event_sha256
+    assert second.initial_allocation == BASE_CLOCK.initial_allocation
+    assert payloads[0]["schema"] == "EXPERIMENT_MEASUREMENT_CLOCK_STARTED_V1"
+    assert payloads[1]["schema"] == "EXPERIMENT_MEASUREMENT_CLOCK_STARTED_V2"
+    assert payloads[1]["previous_measurement_payload_sha256"] == sha256_json(
+        payloads[0]
+    )
+    assert payloads[1]["economic_state_policy"] == "CARRY_FORWARD_WITHOUT_RESET"
+
+
+def test_exact_continuation_retry_is_idempotent(tmp_path) -> None:
+    continued_at = START + timedelta(days=30, seconds=5)
+    with Database.open(tmp_path / "clock.sqlite3") as db:
+        store = MeasurementClockStore(db)
+        store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(),
+            approved_git_head="b" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+        )
+        first = store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(continued_at),
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+            continuation_reason="OWNER_CONTINUATION",
+        )
+        second = store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(continued_at + timedelta(seconds=20)),
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+            continuation_reason="OWNER_CONTINUATION",
+        )
+        count = db.execute(
+            "SELECT COUNT(*) FROM state_events WHERE event_type=?",
+            ("EXPERIMENT_MEASUREMENT_CLOCK_STARTED",),
+        ).fetchone()[0]
+
+    assert second == first
+    assert count == 2
+
+
+def test_concurrent_exact_continuation_retries_append_once(tmp_path) -> None:
+    db_path = tmp_path / "clock.sqlite3"
+    continued_at = START + timedelta(days=30, seconds=5)
+    with Database.open(db_path) as db:
+        MeasurementClockStore(db).start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(),
+            approved_git_head="b" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+        )
+
+    def append() -> datetime:
+        with Database.open(db_path) as db:
+            return MeasurementClockStore(db).start(
+                base_clock=BASE_CLOCK,
+                observation=_observation(continued_at),
+                approved_git_head="c" * 40,
+                actor_sid="S-1-5-21-owner",
+                owner_authorized=True,
+                continuation_reason="OWNER_CONTINUATION",
+            ).start_utc
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        starts = list(executor.map(lambda _: append(), range(2)))
+
+    with Database.open(db_path) as db:
+        store = MeasurementClockStore(db)
+        count = db.execute(
+            "SELECT COUNT(*) FROM state_events WHERE event_type=?",
+            ("EXPERIMENT_MEASUREMENT_CLOCK_STARTED",),
+        ).fetchone()[0]
+        payloads = store._payloads()
+
+    assert starts == [continued_at, continued_at]
+    assert count == 2
+    assert len(payloads) == 2
+
+
+def test_continuation_cannot_overlap_or_omit_reason(tmp_path) -> None:
+    with Database.open(tmp_path / "clock.sqlite3") as db:
+        store = MeasurementClockStore(db)
+        store.start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(),
+            approved_git_head="b" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+        )
+        with pytest.raises(
+            MeasurementClockError, match="MEASUREMENT_CLOCK_CONTINUATION_REASON_REQUIRED"
+        ):
+            store.start(
+                base_clock=BASE_CLOCK,
+                observation=_observation(START + timedelta(days=31)),
+                approved_git_head="c" * 40,
+                actor_sid="S-1-5-21-owner",
+                owner_authorized=True,
+            )
+        with pytest.raises(
+            MeasurementClockError, match="MEASUREMENT_CLOCK_CONTINUATION_OVERLAP"
+        ):
+            store.start(
+                base_clock=BASE_CLOCK,
+                observation=_observation(START + timedelta(days=1)),
+                approved_git_head="c" * 40,
+                actor_sid="S-1-5-21-owner",
+                owner_authorized=True,
+                continuation_reason="OWNER_CONTINUATION",
+            )
+
+
+def test_operational_continuation_uses_exact_head_and_authenticated_paper_time(
+    tmp_path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    db_path = repo_root / "state" / "ibkr_paper_30d" / "autonomous.sqlite3"
+    continued_at = START + timedelta(days=30, seconds=10)
+    with Database.open(db_path) as db:
+        MeasurementClockStore(db).start(
+            base_clock=BASE_CLOCK,
+            observation=_observation(),
+            approved_git_head="b" * 40,
+            actor_sid="S-1-5-21-owner",
+            owner_authorized=True,
+        )
+    identity_path = repo_root / "Secrets" / "expected_paper_account_identity_v1.json"
+    identity_path.parent.mkdir(parents=True)
+    identity_path.write_text(
+        '{"schema":"EXPECTED_PAPER_ACCOUNT_IDENTITY_V1","account_sha256":"'
+        + "d" * 64
+        + '"}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._git_head",
+        lambda _: "c" * 40,
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.successor_epoch.current_epoch_definition",
+        lambda db: type(
+            "Epoch",
+            (),
+            {"epoch_id": "AUTONOMY_EPOCH_2", "definition_sha256": "e" * 64},
+        )(),
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.successor_epoch._validated_authorization_payload",
+        lambda db, epoch_id, definition_sha256: {
+            "actor_sid": "S-1-5-21-owner",
+            "authorization_state": "AUTHORIZED",
+        },
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.successor_clock.clock_for_epoch",
+        lambda db, epoch_id: BASE_CLOCK,
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._current_windows_sid",
+        lambda: "S-1-5-21-owner",
+    )
+
+    receipt = continue_measurement_horizon(
+        repo_root=repo_root,
+        approved_git_head="c" * 40,
+        actor_sid="S-1-5-21-owner",
+        continuation_reason="OWNER_CONTINUES_AUTONOMOUS_ECONOMIC_EXPERIMENT",
+        expected_account_hash="d" * 64,
+        owner_authorized=True,
+        broker_time_reader=lambda: continued_at.isoformat(),
+        observed_at_factory=lambda: continued_at + timedelta(seconds=1),
+    )
+
+    assert receipt["status"] == "MEASUREMENT_HORIZON_CONTINUED"
+    assert receipt["schema"] == "EXPERIMENT_MEASUREMENT_CLOCK_STARTED_V2"
+    assert receipt["approved_git_head"] == "c" * 40
+    assert receipt["start_utc"] == "2026-11-27T12:30:10Z"
+    assert receipt["end_utc"] == "2026-12-27T12:30:10Z"
+    assert receipt["economic_state_policy"] == "CARRY_FORWARD_WITHOUT_RESET"
+
+
+def test_operational_continuation_rejects_wrong_deployed_head(
+    tmp_path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    db_path = repo_root / "state" / "ibkr_paper_30d" / "autonomous.sqlite3"
+    with Database.open(db_path):
+        pass
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._git_head",
+        lambda _: "a" * 40,
+    )
+
+    with pytest.raises(
+        MeasurementClockError, match="MEASUREMENT_CLOCK_DEPLOYED_HEAD_MISMATCH"
+    ):
+        continue_measurement_horizon(
+            repo_root=repo_root,
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-owner",
+            continuation_reason="OWNER_CONTINUATION",
+            expected_account_hash="d" * 64,
+            owner_authorized=True,
+            broker_time_reader=lambda: START.isoformat(),
+        )
+
+
+def test_operational_continuation_rejects_unbound_account_or_owner(
+    tmp_path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    db_path = repo_root / "state" / "ibkr_paper_30d" / "autonomous.sqlite3"
+    with Database.open(db_path):
+        pass
+    identity_path = repo_root / "Secrets" / "expected_paper_account_identity_v1.json"
+    identity_path.parent.mkdir(parents=True)
+    identity_path.write_text(
+        '{"schema":"EXPECTED_PAPER_ACCOUNT_IDENTITY_V1","account_sha256":"'
+        + "d" * 64
+        + '"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._git_head", lambda _: "c" * 40
+    )
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._current_windows_sid",
+        lambda: "S-1-5-21-owner",
+    )
+
+    with pytest.raises(
+        MeasurementClockError, match="MEASUREMENT_CLOCK_ACCOUNT_IDENTITY_MISMATCH"
+    ):
+        continue_measurement_horizon(
+            repo_root=repo_root,
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-owner",
+            continuation_reason="OWNER_CONTINUATION",
+            expected_account_hash="f" * 64,
+            owner_authorized=True,
+            broker_time_reader=lambda: START.isoformat(),
+        )
+
+    with pytest.raises(
+        MeasurementClockError, match="MEASUREMENT_CLOCK_OWNER_SID_MISMATCH"
+    ):
+        continue_measurement_horizon(
+            repo_root=repo_root,
+            approved_git_head="c" * 40,
+            actor_sid="S-1-5-21-other",
+            continuation_reason="OWNER_CONTINUATION",
+            expected_account_hash="d" * 64,
+            owner_authorized=True,
+            broker_time_reader=lambda: START.isoformat(),
+        )
 
 
 @pytest.mark.parametrize(

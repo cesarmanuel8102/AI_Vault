@@ -327,6 +327,22 @@ def build_canary_candidate_bindings(
 class ResearchPhase(str, Enum):
     DISCOVERY = "DISCOVERY"
     FAST_ACTIVATION = "FAST_ACTIVATION"
+    FALLBACK_COMPARISON = "FALLBACK_COMPARISON"
+
+
+REQUIRED_OPTION_FALLBACK_FAMILIES = frozenset(
+    global_opportunity_policy()["instrument_preference"]["fallback_families"]
+)
+OPTION_FALLBACK_RESEARCH_TOOLS = frozenset(
+    {
+        ResearchTool.MARKET_SCANNER,
+        ResearchTool.RESOLVE_CONTRACT,
+        ResearchTool.QUOTE,
+        ResearchTool.HISTORICAL_BARS,
+        ResearchTool.NEWS_SEARCH,
+        ResearchTool.BROKER_FEASIBILITY,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -334,6 +350,8 @@ class DecisionPhaseContext:
     phase: ResearchPhase
     latency_target_seconds: int | None = None
     trigger_request_id: str | None = None
+    proposal_sha256: str | None = None
+    proposal_sec_type: str | None = None
 
 
 def _activation_target_seconds(arguments: dict[str, Any]) -> int:
@@ -349,10 +367,43 @@ def _activation_target_seconds(arguments: dict[str, Any]) -> int:
     return 30
 
 
+def _validated_activation_proposal(arguments: dict[str, Any]) -> "AutonomousTradeProposal":
+    proposal = arguments.get("proposal")
+    if not isinstance(proposal, dict):
+        raise ValueError("FAST_ACTIVATION_EXACT_PROPOSAL_REQUIRED")
+    try:
+        return AutonomousTradeProposal.model_validate(proposal)
+    except ValidationError as exc:
+        raise ValueError("FAST_ACTIVATION_EXACT_PROPOSAL_REQUIRED") from exc
+
+
+def _is_option_proposal(proposal: "AutonomousTradeProposal") -> bool:
+    if proposal.sec_type.strip().upper() in {"OPT", "FOP", "BAG"}:
+        return True
+    return any(leg.sec_type.strip().upper() in {"OPT", "FOP"} for leg in proposal.legs)
+
+
+def _request_is_option_focused(arguments: dict[str, Any]) -> bool:
+    proposal = arguments.get("proposal")
+    if isinstance(proposal, dict):
+        try:
+            return _is_option_proposal(AutonomousTradeProposal.model_validate(proposal))
+        except ValidationError:
+            return True
+    contract = arguments.get("contract")
+    values = [arguments, contract if isinstance(contract, dict) else {}]
+    return any(
+        str(value.get("sec_type") or value.get("secType") or "").upper()
+        in {"OPT", "FOP", "BAG"}
+        for value in values
+    )
+
+
 def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseContext:
     """Return the host-observed phase from model-authored exact feasibility work."""
 
-    for item in reversed(history):
+    activation: tuple[int, dict[str, Any], AutonomousTradeProposal] | None = None
+    for index, item in reversed(list(enumerate(history))):
         if item.get("type") != "model_turn":
             continue
         payload = item.get("payload")
@@ -371,13 +422,84 @@ def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseC
             ):
                 continue
             arguments = request.get("arguments")
-            return DecisionPhaseContext(
-                phase=ResearchPhase.FAST_ACTIVATION,
-                latency_target_seconds=_activation_target_seconds(
+            try:
+                proposal = _validated_activation_proposal(
                     arguments if isinstance(arguments, dict) else {}
-                ),
-                trigger_request_id=str(request.get("request_id") or "") or None,
-            )
+                )
+            except ValueError:
+                continue
+            activation = (index, request, proposal)
+            break
+        if activation is not None:
+            break
+    if activation is None:
+        return DecisionPhaseContext(phase=ResearchPhase.DISCOVERY)
+
+    activation_index, activation_request, proposal = activation
+    request_id = str(activation_request.get("request_id") or "")
+    feasibility_success: bool | None = None
+    fallback_requests: dict[str, str] = {}
+    fallback_results: dict[str, str] = {}
+    for item in history[activation_index + 1 :]:
+        if item.get("type") == "research_result":
+            payload = item.get("payload")
+            if isinstance(payload, dict) and str(payload.get("request_id") or "") == request_id:
+                feasibility_success = payload.get("success") is True
+        if item.get("type") == "research_result":
+            payload = item.get("payload")
+            if isinstance(payload, dict):
+                data = payload.get("data")
+                verified_family = (
+                    data.get("host_verified_fallback_family")
+                    if isinstance(data, dict)
+                    else None
+                )
+                if isinstance(verified_family, str):
+                    fallback_results[str(payload.get("request_id") or "")] = (
+                        verified_family
+                    )
+            continue
+        if item.get("type") == "model_turn":
+            payload = item.get("payload")
+            requests = payload.get("research_requests") if isinstance(payload, dict) else None
+            if isinstance(requests, list):
+                for request in requests:
+                    if (
+                        isinstance(request, dict)
+                        and str(request.get("phase") or "")
+                        == ResearchPhase.FALLBACK_COMPARISON.value
+                    ):
+                        fallback_requests[str(request.get("request_id") or "")] = str(
+                            request.get("fallback_family") or ""
+                        )
+
+    fallback_compared = (
+        set(fallback_requests.values()) == REQUIRED_OPTION_FALLBACK_FAMILIES
+        and set(fallback_requests) == set(fallback_results)
+        and all(
+            fallback_results[request_id] == family
+            for request_id, family in fallback_requests.items()
+        )
+    )
+
+    common = {
+        "latency_target_seconds": _activation_target_seconds(
+            dict(activation_request.get("arguments") or {})
+        ),
+        "trigger_request_id": request_id or None,
+        "proposal_sha256": sha256_json(proposal),
+        "proposal_sec_type": proposal.sec_type.strip().upper(),
+    }
+    if feasibility_success is False and _is_option_proposal(proposal) and not fallback_compared:
+        return DecisionPhaseContext(
+            phase=ResearchPhase.FALLBACK_COMPARISON,
+            **common,
+        )
+    if feasibility_success in {None, True}:
+        return DecisionPhaseContext(
+            phase=ResearchPhase.FAST_ACTIVATION,
+            **common,
+        )
     return DecisionPhaseContext(phase=ResearchPhase.DISCOVERY)
 
 
@@ -387,12 +509,17 @@ def reasoning_effort_for_phase(phase: ResearchPhase, configured: str) -> str:
     return "medium" if phase is ResearchPhase.FAST_ACTIVATION else configured.lower()
 
 
+def native_search_enabled_for_phase(phase: ResearchPhase) -> bool:
+    return phase is not ResearchPhase.FAST_ACTIVATION
+
+
 class ResearchRequest(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
     tool: ResearchTool
     phase: ResearchPhase = ResearchPhase.DISCOVERY
+    fallback_family: str | None = None
     arguments: dict[str, Any]
     purpose: str
 
@@ -403,6 +530,19 @@ class ResearchRequest(BaseModel, frozen=True):
             and self.tool is not ResearchTool.BROKER_FEASIBILITY
         ):
             raise ValueError("FAST_ACTIVATION_REQUIRES_BROKER_FEASIBILITY")
+        if self.phase is ResearchPhase.FAST_ACTIVATION:
+            _validated_activation_proposal(self.arguments)
+        if self.phase is ResearchPhase.FALLBACK_COMPARISON:
+            if self.fallback_family not in REQUIRED_OPTION_FALLBACK_FAMILIES:
+                raise ValueError("OPTION_FALLBACK_FAMILY_REQUIRED")
+            if self.tool not in OPTION_FALLBACK_RESEARCH_TOOLS:
+                raise ValueError("OPTION_FALLBACK_RESEARCH_TOOL_REQUIRED")
+            if self.tool is ResearchTool.OPTION_CHAIN or _request_is_option_focused(
+                self.arguments
+            ):
+                raise ValueError("OPTION_FALLBACK_MUST_COMPARE_NON_OPTION")
+        elif self.fallback_family is not None:
+            raise ValueError("OPTION_FALLBACK_FAMILY_PHASE_MISMATCH")
         return self
 
 
@@ -414,6 +554,63 @@ class ResearchResult(BaseModel, frozen=True):
     success: bool
     data: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
+
+
+def _host_verified_fallback_family(
+    request: ResearchRequest,
+    result: ResearchResult,
+) -> str | None:
+    if request.phase is not ResearchPhase.FALLBACK_COMPARISON:
+        return None
+    data = result.data
+    scan = data.get("scan") if isinstance(data, dict) else None
+    contract = data.get("contract") if isinstance(data, dict) else None
+    def classify(instrument: object, sec_type: object) -> str | None:
+        instrument_value = str(instrument or "").upper()
+        sec_type_value = str(sec_type or "").upper()
+        if instrument_value.startswith("ETF"):
+            return "ETF"
+        if instrument_value.startswith("STK"):
+            return "STK"
+        if instrument_value.startswith("FUT"):
+            return "FUT"
+        if instrument_value.startswith("CRYPTO"):
+            return "CRYPTO"
+        if instrument_value:
+            return "OTHER_AUTHORIZED"
+        if sec_type_value == "STK":
+            return "STK"
+        if sec_type_value == "FUT":
+            return "FUT"
+        if sec_type_value == "CRYPTO":
+            return "CRYPTO"
+        if sec_type_value and sec_type_value not in {"OPT", "FOP", "BAG"}:
+            return "OTHER_AUTHORIZED"
+        return None
+
+    returned_scan_family = classify(
+        scan.get("instrument") if isinstance(scan, dict) else None,
+        None,
+    )
+    returned_contract_family = classify(
+        None,
+        contract.get("secType") if isinstance(contract, dict) else None,
+    )
+    requested_family = classify(
+        request.arguments.get("instrument"),
+        request.arguments.get("sec_type") or request.arguments.get("secType"),
+    )
+    if result.success:
+        derived = returned_scan_family or returned_contract_family
+        if derived is None:
+            return None
+        if requested_family is not None and requested_family != derived:
+            return None
+    else:
+        derived = requested_family
+        if derived is None:
+            return None
+    return derived if derived == request.fallback_family else None
 
 
 class AutonomousTurnMode(str, Enum):
@@ -721,6 +918,24 @@ class AutonomousTurn(BaseModel, frozen=True):
         if self.mode == AutonomousTurnMode.RESEARCH:
             if not self.research_requests:
                 raise ValueError("RESEARCH mode requires at least one research request")
+            fast_requests = [
+                request
+                for request in self.research_requests
+                if request.phase is ResearchPhase.FAST_ACTIVATION
+            ]
+            if fast_requests and len(self.research_requests) != 1:
+                raise ValueError("FAST_ACTIVATION_MUST_BE_SOLE_REQUEST")
+            fallback_requests = [
+                request
+                for request in self.research_requests
+                if request.phase is ResearchPhase.FALLBACK_COMPARISON
+            ]
+            if fallback_requests and (
+                len(fallback_requests) != len(self.research_requests)
+                or {request.fallback_family for request in fallback_requests}
+                != REQUIRED_OPTION_FALLBACK_FAMILIES
+            ):
+                raise ValueError("OPTION_FALLBACK_FAMILY_COVERAGE_REQUIRED")
             if (
                 self.decision is not None
                 or self.proposal is not None
@@ -1044,8 +1259,11 @@ class CodexAutonomousCLIProvider:
                     if self._uses_default_runner
                     else "codex"
                 )
-            command = [
-                executable, "--search", "exec", "--ephemeral", "--ignore-rules",
+            command = [executable]
+            if native_search_enabled_for_phase(decision_phase.phase):
+                command.append("--search")
+            command.extend([
+                "exec", "--ephemeral", "--ignore-rules",
                 "--ignore-user-config", "--skip-git-repo-check",
                 "--sandbox", "read-only", "--json",
                 "--model", request.requested_model,
@@ -1055,7 +1273,7 @@ class CodexAutonomousCLIProvider:
                 ),
                 "--output-schema", str(schema_path),
                 "--output-last-message", str(output_path), "-",
-            ]
+            ])
             base_payload = self._prompt_payload(
                 request,
                 bundle,
@@ -1700,7 +1918,8 @@ class CodexAutonomousCLIProvider:
                     "liquidity, spread, fresh quotes, bounded maximum loss, exit path, buying power, costs, and broker "
                     "what-if are acceptable and its uncertainty-adjusted after-cost expectancy is superior or "
                     "complementary to the direct instrument. Option infeasibility alone is not sufficient justification "
-                    "for NO_TRADE: immediately compare authorized stocks, ETFs, futures, crypto, or other instruments. "
+                    "for NO_TRADE: immediately compare the authorized non-option families that are relevant and available "
+                    "(stocks, ETFs, futures, crypto, or other supported instruments), not merely one convenient fallback. "
                     "This preference does not require an option trade or any trade.\n"
                     f"Treat doubling each ${per_sleeve_allocation:,.0f} sleeve to "
                     f"${per_sleeve_target:,.0f} and aggregate ${aggregate_allocation:,.0f} "
@@ -1897,12 +2116,19 @@ class CodexAutonomousCLIProvider:
                 "trigger_request_id": decision_phase_from_history(
                     history
                 ).trigger_request_id,
+                "proposal_sha256": decision_phase_from_history(
+                    history
+                ).proposal_sha256,
                 "instruction": (
                     "DISCOVERY may compare broadly. FAST_ACTIVATION means an exact proposal "
-                    "already entered broker feasibility: return FINAL immediately, either the "
-                    "exact validated proposal with required continuity bindings or NO_TRADE with "
-                    "a precise rejection. Do not reopen scanners, unrelated symbols, priors, or "
-                    "broad analysis during FAST_ACTIVATION."
+                    "passed broker feasibility: return FINAL immediately with that exact proposal "
+                    "and required continuity bindings, or reject it precisely without switching "
+                    "candidates. Do not reopen scanners, unrelated symbols, priors, native web "
+                    "search, or broad analysis during FAST_ACTIVATION. FALLBACK_COMPARISON means "
+                    "the preferred option failed feasibility; compare the currently authorized "
+                    "non-option families that are relevant and available (stocks, ETFs, futures, "
+                    "crypto, or other supported instruments), not merely one convenient fallback, "
+                    "before FINAL NO_TRADE."
                 ),
             },
             "request": request.model_dump(mode="json"),
@@ -2281,6 +2507,19 @@ class CanaryCandidateDiscoveryLoop:
                     raise ValueError("RESEARCH_REQUEST_BATCH_TOO_LARGE")
                 for research_request in turn.research_requests:
                     result = self.toolbox.execute(research_request, bundle)
+                    if research_request.phase is ResearchPhase.FALLBACK_COMPARISON:
+                        verified_family = _host_verified_fallback_family(
+                            research_request, result
+                        )
+                        if verified_family is not None:
+                            result = result.model_copy(
+                                update={
+                                    "data": {
+                                        **result.data,
+                                        "host_verified_fallback_family": verified_family,
+                                    }
+                                }
+                            )
                     event = {
                         "round": round_index,
                         "request": research_request.model_dump(mode="json"),
@@ -2373,11 +2612,65 @@ class AutonomousResearchLoop:
             return self._blocked(history, telemetry, 0, "MARKET_DATA_GATE_BLOCK")
 
         manifest = self.toolbox.manifest()
+        activation_started_monotonic: float | None = None
+        activation_target_seconds: int | None = None
+        activation_proposal_sha256: str | None = None
+
+        def append_activation_completion(result: str) -> None:
+            nonlocal activation_started_monotonic
+            if activation_started_monotonic is None:
+                return
+            elapsed = max(time.monotonic() - activation_started_monotonic, 0.0)
+            target = activation_target_seconds
+            history.append(
+                {
+                    "round": round_index,
+                    "type": "fast_activation_completion",
+                    "payload": {
+                        "phase": ResearchPhase.FAST_ACTIVATION.value,
+                        "proposal_sha256": activation_proposal_sha256,
+                        "completed_at_utc": utc_now(),
+                        "elapsed_seconds": elapsed,
+                        "latency_target_seconds": target,
+                        "target_met": target is not None and elapsed <= target,
+                        "result": result,
+                    },
+                }
+            )
+            activation_started_monotonic = None
+
+        def activation_deadline_exceeded() -> bool:
+            return bool(
+                activation_started_monotonic is not None
+                and activation_target_seconds is not None
+                and time.monotonic()
+                > activation_started_monotonic + activation_target_seconds
+            )
+
         for round_index in range(1, self.max_rounds + 1):
             phase_before_turn = decision_phase_from_history(history)
             remaining_seconds = deadline_monotonic - time.monotonic()
             if remaining_seconds <= 0:
                 raise TimeoutError("autonomous research invocation timed out")
+            if (
+                phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
+                and activation_started_monotonic is not None
+                and activation_target_seconds is not None
+            ):
+                activation_remaining = (
+                    activation_started_monotonic
+                    + activation_target_seconds
+                    - time.monotonic()
+                )
+                if activation_remaining <= 0:
+                    append_activation_completion("DEADLINE_EXCEEDED")
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index - 1,
+                        "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                    )
+                remaining_seconds = min(remaining_seconds, activation_remaining)
             timeout_setter = getattr(
                 self.provider, "set_turn_timeout_budget", None
             )
@@ -2388,14 +2681,36 @@ class AutonomousResearchLoop:
                         min(request.timeout_seconds, math.ceil(remaining_seconds)),
                     )
                 )
-            turn = self.provider.next_turn(
-                request, bundle, model_visible_history(history), manifest
-            )
+            try:
+                turn = self.provider.next_turn(
+                    request, bundle, model_visible_history(history), manifest
+                )
+            except TimeoutError:
+                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                    append_activation_completion("DEADLINE_EXCEEDED")
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index - 1,
+                        "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                    )
+                raise
             history.append({
                 "round": round_index,
                 "type": "model_turn",
                 "payload": turn.model_dump(mode="json"),
             })
+            if (
+                phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
+                and activation_deadline_exceeded()
+            ):
+                append_activation_completion("DEADLINE_EXCEEDED")
+                return self._blocked(
+                    history,
+                    telemetry,
+                    round_index,
+                    "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                )
             native_events = getattr(self.provider, "last_native_tool_events", None)
             if native_events:
                 history.append({
@@ -2416,11 +2731,30 @@ class AutonomousResearchLoop:
                         round_index,
                         "FAST_ACTIVATION_RESEARCH_FORBIDDEN",
                     )
+                if phase_before_turn.phase is ResearchPhase.FALLBACK_COMPARISON:
+                    if any(
+                        item.phase is not ResearchPhase.FALLBACK_COMPARISON
+                        for item in turn.research_requests
+                    ):
+                        return self._blocked(
+                            history,
+                            telemetry,
+                            round_index,
+                            "OPTION_FALLBACK_COMPARISON_REQUIRED",
+                        )
                 if len(turn.research_requests) > self.max_requests_per_round:
                     return self._blocked(history, telemetry, round_index, "RESEARCH_REQUEST_BATCH_TOO_LARGE"
                     )
                 for research_request in turn.research_requests:
                     if research_request.phase is ResearchPhase.FAST_ACTIVATION:
+                        candidate = _validated_activation_proposal(
+                            research_request.arguments
+                        )
+                        activation_started_monotonic = time.monotonic()
+                        activation_target_seconds = _activation_target_seconds(
+                            research_request.arguments
+                        )
+                        activation_proposal_sha256 = sha256_json(candidate)
                         history.append(
                             {
                                 "round": round_index,
@@ -2429,9 +2763,8 @@ class AutonomousResearchLoop:
                                     "phase": ResearchPhase.FAST_ACTIVATION.value,
                                     "trigger_request_id": research_request.request_id,
                                     "activation_triggered_at_utc": utc_now(),
-                                    "latency_target_seconds": _activation_target_seconds(
-                                        research_request.arguments
-                                    ),
+                                    "latency_target_seconds": activation_target_seconds,
+                                    "proposal_sha256": activation_proposal_sha256,
                                 },
                             }
                         )
@@ -2443,6 +2776,19 @@ class AutonomousResearchLoop:
                         if callable(execute_with_history)
                         else self.toolbox.execute(research_request, bundle)
                     )
+                    if research_request.phase is ResearchPhase.FALLBACK_COMPARISON:
+                        verified_family = _host_verified_fallback_family(
+                            research_request, result
+                        )
+                        if verified_family is not None:
+                            result = result.model_copy(
+                                update={
+                                    "data": {
+                                        **result.data,
+                                        "host_verified_fallback_family": verified_family,
+                                    }
+                                }
+                            )
                     received_at_utc = utc_now()
                     if (bundle.multi_sleeve_v4_active and result.success
                             and research_request.tool == ResearchTool.BROKER_FEASIBILITY
@@ -2477,7 +2823,51 @@ class AutonomousResearchLoop:
                             received_at_utc=received_at_utc,
                         ),
                     })
+                    if (
+                        research_request.phase is ResearchPhase.FAST_ACTIVATION
+                        and not result.success
+                    ):
+                        append_activation_completion(
+                            "BROKER_FEASIBILITY_REJECTED"
+                        )
                 continue
+
+            if phase_before_turn.phase is ResearchPhase.FALLBACK_COMPARISON:
+                return self._blocked(
+                    history,
+                    telemetry,
+                    round_index,
+                    "OPTION_FALLBACK_COMPARISON_REQUIRED",
+                )
+
+            decision = turn.decision or TraderDecision.NO_TRADE
+            if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                if decision not in {
+                    TraderDecision.PROPOSE_TRADE,
+                    TraderDecision.NO_TRADE,
+                }:
+                    append_activation_completion("INVALID_TERMINAL_DECISION")
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index,
+                        "FAST_ACTIVATION_TERMINAL_DECISION_REQUIRED",
+                    )
+                if (
+                    decision is TraderDecision.PROPOSE_TRADE
+                    and (
+                        turn.proposal is None
+                        or sha256_json(turn.proposal)
+                        != phase_before_turn.proposal_sha256
+                    )
+                ):
+                    append_activation_completion("CANDIDATE_MISMATCH")
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index,
+                        "FAST_ACTIVATION_CANDIDATE_MISMATCH",
+                    )
 
             continuity_error = self._validate_continuity_turn(
                 turn, request=request, bundle=bundle
@@ -2493,7 +2883,6 @@ class AutonomousResearchLoop:
             if sleeve_error is not None:
                 return self._blocked(history, telemetry, round_index, sleeve_error)
 
-            decision = turn.decision or TraderDecision.NO_TRADE
             if decision in {TraderDecision.CANCEL_ORDER, TraderDecision.MODIFY_ORDER}:
                 action = turn.open_order_action
                 if action is None:
@@ -2579,6 +2968,16 @@ class AutonomousResearchLoop:
                 )
 
             if decision != TraderDecision.PROPOSE_TRADE:
+                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                    if activation_deadline_exceeded():
+                        append_activation_completion("DEADLINE_EXCEEDED")
+                        return self._blocked(
+                            history,
+                            telemetry,
+                            round_index,
+                            "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                        )
+                    append_activation_completion(decision.value)
                 return self._finish(
                     telemetry=telemetry,
                     history=history,
@@ -2614,6 +3013,16 @@ class AutonomousResearchLoop:
                 "payload": validation.model_dump(mode="json"),
             })
             if not validation.passed:
+                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                    if activation_deadline_exceeded():
+                        append_activation_completion("DEADLINE_EXCEEDED")
+                        return self._blocked(
+                            history,
+                            telemetry,
+                            round_index,
+                            "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                        )
+                    append_activation_completion("HOST_VALIDATION_BLOCK")
                 return self._finish(
                     telemetry=telemetry,
                     history=history,
@@ -2634,6 +3043,16 @@ class AutonomousResearchLoop:
                 proposal=proposal,
             )
             if continuity_binding_error is not None:
+                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                    if activation_deadline_exceeded():
+                        append_activation_completion("DEADLINE_EXCEEDED")
+                        return self._blocked(
+                            history,
+                            telemetry,
+                            round_index,
+                            "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                        )
+                    append_activation_completion("HOST_BINDING_BLOCK")
                 return self._finish(
                     telemetry=telemetry,
                     history=history,
@@ -2646,6 +3065,16 @@ class AutonomousResearchLoop:
                     reason_codes=(continuity_binding_error,),
                     broker_validation=validation.broker_evidence,
                 )
+            if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                if activation_deadline_exceeded():
+                    append_activation_completion("DEADLINE_EXCEEDED")
+                    return self._blocked(
+                        history,
+                        telemetry,
+                        round_index,
+                        "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                    )
+                append_activation_completion(decision.value)
             return self._finish(
                     telemetry=telemetry,
                     history=history,

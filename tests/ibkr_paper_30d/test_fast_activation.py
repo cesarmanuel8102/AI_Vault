@@ -4,15 +4,19 @@ import pytest
 
 from ibkr_paper_30d.autonomous_research import (
     AutonomousResearchLoop,
+    AutonomousTradeProposal,
     AutonomousTurn,
     AutonomousTurnMode,
     ResearchPhase,
     ResearchRequest,
     ResearchResult,
     ResearchTool,
+    ProposalValidation,
     decision_phase_from_history,
+    native_search_enabled_for_phase,
     reasoning_effort_for_phase,
 )
+from ibkr_paper_30d.canonical import sha256_json
 from ibkr_paper_30d.trader_invocation import InvocationRequest, TraderInputBundle
 
 
@@ -54,18 +58,47 @@ def _request(bundle: TraderInputBundle) -> InvocationRequest:
     )
 
 
-def _feasibility_request() -> ResearchRequest:
+def _proposal(*, symbol: str = "AAPL", sec_type: str = "OPT") -> AutonomousTradeProposal:
+    option = sec_type in {"OPT", "FOP"}
+    return AutonomousTradeProposal(
+        thesis="Current evidence supports a bounded positive-expectancy candidate.",
+        method_family="TEST_EXACT_CANDIDATE",
+        symbol=symbol,
+        sec_type=sec_type,
+        direction="LONG",
+        action="BUY",
+        quantity="1",
+        order_type="LMT",
+        limit_price="1.00",
+        expiry="20261218" if option else None,
+        strike="250" if option else None,
+        right="C" if option else None,
+        capital_required="100",
+        maximum_loss="100",
+        loss_is_bounded=True,
+        probability_profit="0.55",
+        probability_loss="0.45",
+        expected_gain="35",
+        expected_loss="20",
+        expected_value="10.25",
+        expected_holding_period="intraday",
+        entry_condition="Executable quote remains valid.",
+        invalidation_condition="Thesis or quote becomes stale.",
+        exit_plan="Exit on invalidation or target.",
+        alternatives_considered=["cash", "underlying"],
+        evidence_used=["current quote", "broker what-if"],
+        disconfirming_evidence=["spread expansion"],
+        confidence="0.70",
+    )
+
+
+def _feasibility_request(*, proposal: AutonomousTradeProposal | None = None) -> ResearchRequest:
+    candidate = proposal or _proposal()
     return ResearchRequest(
         request_id="activate-exact-aapl-option",
         tool=ResearchTool.BROKER_FEASIBILITY,
         phase=ResearchPhase.FAST_ACTIVATION,
-        arguments={
-            "proposal": {
-                "symbol": "AAPL",
-                "sec_type": "OPT",
-                "legs": [],
-            }
-        },
+        arguments={"proposal": candidate.model_dump(mode="json")},
         purpose="Validate the exact option candidate now.",
     )
 
@@ -91,6 +124,33 @@ def test_fast_activation_can_only_begin_with_exact_broker_feasibility() -> None:
             purpose="Do more broad work.",
         )
 
+    with pytest.raises(ValueError, match="FAST_ACTIVATION_EXACT_PROPOSAL_REQUIRED"):
+        ResearchRequest(
+            request_id="incomplete-fast-option",
+            tool=ResearchTool.BROKER_FEASIBILITY,
+            phase=ResearchPhase.FAST_ACTIVATION,
+            arguments={"proposal": {"symbol": "AAPL", "sec_type": "OPT"}},
+            purpose="Attempt incomplete activation.",
+        )
+
+
+def test_fast_activation_request_must_be_the_only_request_in_its_turn() -> None:
+    with pytest.raises(ValueError, match="FAST_ACTIVATION_MUST_BE_SOLE_REQUEST"):
+        AutonomousTurn(
+            mode=AutonomousTurnMode.RESEARCH,
+            research_requests=[
+                _feasibility_request(),
+                ResearchRequest(
+                    request_id="same-batch-scan",
+                    tool=ResearchTool.MARKET_SCANNER,
+                    arguments={"rows": 50},
+                    purpose="Illegally continue broad research.",
+                ),
+            ],
+            confidence="0.7",
+            reasoning_summary="This mixed batch must fail closed.",
+        )
+
 
 def test_phase_and_latency_target_are_derived_from_exact_option_request() -> None:
     history = [
@@ -111,22 +171,26 @@ def test_phase_and_latency_target_are_derived_from_exact_option_request() -> Non
 
 
 def test_option_bag_gets_sixty_second_target_and_discovery_keeps_max_reasoning() -> None:
-    request = _feasibility_request().model_copy(
-        update={
-            "arguments": {
-                "proposal": {
-                    "symbol": "SPY",
-                    "sec_type": "BAG",
-                    "legs": [{"sec_type": "OPT"}, {"sec_type": "OPT"}],
-                }
-            }
+    candidate = AutonomousTradeProposal.model_validate(
+        {
+            **_proposal(symbol="SPY").model_dump(mode="json"),
+            "sec_type": "BAG",
+            "legs": [
+                {"symbol": "SPY", "sec_type": "OPT", "action": "SELL", "ratio": 1,
+                 "expiry": "20261218", "strike": "600", "right": "P"},
+                {"symbol": "SPY", "sec_type": "OPT", "action": "BUY", "ratio": 1,
+                 "expiry": "20261218", "strike": "590", "right": "P"},
+            ],
         }
     )
+    request = _feasibility_request(proposal=candidate)
     history = [{"type": "model_turn", "payload": {"research_requests": [request.model_dump(mode="json")]}}]
 
     assert decision_phase_from_history(history).latency_target_seconds == 60
     assert reasoning_effort_for_phase(ResearchPhase.DISCOVERY, "max") == "max"
     assert reasoning_effort_for_phase(ResearchPhase.FAST_ACTIVATION, "max") == "medium"
+    assert native_search_enabled_for_phase(ResearchPhase.DISCOVERY) is True
+    assert native_search_enabled_for_phase(ResearchPhase.FAST_ACTIVATION) is False
 
 
 class _Provider:
@@ -158,15 +222,36 @@ class _Provider:
 
 
 class _Toolbox:
+    def __init__(self, *, feasible: bool = True) -> None:
+        self.feasible = feasible
+        self.requests = []
+
     def manifest(self):
         return []
 
     def execute(self, request, bundle):
+        self.requests.append(request)
+        success = self.feasible
+        data = {"what_if": {"commission": "1.00"}}
+        if request.phase is ResearchPhase.FALLBACK_COMPARISON:
+            success = True
+            if request.tool is ResearchTool.MARKET_SCANNER:
+                data = {"scan": {"instrument": request.arguments.get("instrument")}}
+            else:
+                data = {"contract": {"secType": "STK", "symbol": "AAPL"}}
         return ResearchResult(
             request_id=request.request_id,
             tool=request.tool,
-            success=True,
-            data={"what_if": {"commission": "1.00"}},
+            success=success,
+            data=data,
+            error=None if success else "BROKER_FEASIBILITY_FAILED",
+        )
+
+    def validate_proposal(self, proposal, bundle):
+        return ProposalValidation(
+            passed=True,
+            reason_codes=(),
+            broker_evidence={"what_if": "PASS"},
         )
 
 
@@ -182,4 +267,254 @@ def test_loop_fails_closed_if_broad_research_resumes_after_activation() -> None:
     timing = [item for item in outcome.transcript if item["type"] == "fast_activation_timing"]
     assert timing
     assert timing[0]["payload"]["latency_target_seconds"] == 45
+
+
+class _ExactFinalProvider:
+    def __init__(self, final_proposal: AutonomousTradeProposal) -> None:
+        self.turns = [
+            AutonomousTurn(
+                mode=AutonomousTurnMode.RESEARCH,
+                research_requests=[_feasibility_request()],
+                confidence="0.7",
+                reasoning_summary="Exact candidate ready for what-if.",
+            ),
+            AutonomousTurn(
+                mode=AutonomousTurnMode.FINAL,
+                decision="PROPOSE_TRADE",
+                proposal=final_proposal,
+                confidence="0.8",
+                reasoning_summary="Activate the exact validated candidate.",
+            ),
+        ]
+
+    def next_turn(self, request, bundle, history, toolbox_manifest):
+        return self.turns.pop(0)
+
+
+def test_final_trade_must_match_activation_candidate_and_records_latency() -> None:
+    bundle = _bundle()
+    changed = _proposal(symbol="MSFT")
+    blocked = AutonomousResearchLoop(_ExactFinalProvider(changed), _Toolbox()).run(
+        _request(bundle), bundle
+    )
+    assert blocked.accepted is False
+    assert blocked.reason_codes == ("FAST_ACTIVATION_CANDIDATE_MISMATCH",)
+
+    exact = _proposal()
+    passed = AutonomousResearchLoop(_ExactFinalProvider(exact), _Toolbox()).run(
+        _request(bundle), bundle
+    )
+    assert passed.accepted is True
+    timings = [
+        item for item in passed.transcript
+        if item["type"] == "fast_activation_completion"
+    ]
+    assert timings
+    assert timings[-1]["payload"]["proposal_sha256"] == sha256_json(exact)
+    assert timings[-1]["payload"]["elapsed_seconds"] >= 0
+    assert isinstance(timings[-1]["payload"]["target_met"], bool)
+
+
+class _OptionFailureProvider:
+    def __init__(self, *, compare_fallback: bool) -> None:
+        self.turns = [
+            AutonomousTurn(
+                mode=AutonomousTurnMode.RESEARCH,
+                research_requests=[_feasibility_request()],
+                confidence="0.7",
+                reasoning_summary="Check the preferred option.",
+            )
+        ]
+        if compare_fallback:
+            fallback_specs = (
+                ("STK", ResearchTool.MARKET_SCANNER, {"instrument": "STK"}),
+                ("ETF", ResearchTool.MARKET_SCANNER, {"instrument": "ETF"}),
+                ("FUT", ResearchTool.MARKET_SCANNER, {"instrument": "FUT"}),
+                ("CRYPTO", ResearchTool.MARKET_SCANNER, {"instrument": "CRYPTO"}),
+                ("OTHER_AUTHORIZED", ResearchTool.MARKET_SCANNER, {"instrument": "CASH"}),
+            )
+            self.turns.append(
+                AutonomousTurn(
+                    mode=AutonomousTurnMode.RESEARCH,
+                    research_requests=[
+                        ResearchRequest(
+                            request_id=f"compare-{family.lower()}-now",
+                            tool=tool,
+                            phase=ResearchPhase.FALLBACK_COMPARISON,
+                            fallback_family=family,
+                            arguments=arguments,
+                            purpose=f"Compare {family} after option rejection.",
+                        )
+                        for family, tool, arguments in fallback_specs
+                    ],
+                    confidence="0.6",
+                    reasoning_summary="Compare every authorized non-option family now.",
+                )
+            )
+        self.turns.append(
+            AutonomousTurn(
+                mode=AutonomousTurnMode.FINAL,
+                decision="NO_TRADE",
+                confidence="0.6",
+                reasoning_summary="No fallback exceeds cash after current costs.",
+                reason_codes=["NO_POSITIVE_EXPECTANCY_AFTER_FALLBACK"],
+            )
+        )
+
+    def next_turn(self, request, bundle, history, toolbox_manifest):
+        return self.turns.pop(0)
+
+
+def test_failed_option_requires_non_option_fallback_before_no_trade() -> None:
+    bundle = _bundle()
+    blocked = AutonomousResearchLoop(
+        _OptionFailureProvider(compare_fallback=False), _Toolbox(feasible=False)
+    ).run(_request(bundle), bundle)
+    assert blocked.accepted is False
+    assert blocked.reason_codes == ("OPTION_FALLBACK_COMPARISON_REQUIRED",)
+
+    toolbox = _Toolbox(feasible=False)
+    passed = AutonomousResearchLoop(
+        _OptionFailureProvider(compare_fallback=True), toolbox
+    ).run(_request(bundle), bundle)
+    assert passed.accepted is True
+    assert [item.tool for item in toolbox.requests] == [
+        ResearchTool.BROKER_FEASIBILITY,
+        ResearchTool.MARKET_SCANNER,
+        ResearchTool.MARKET_SCANNER,
+        ResearchTool.MARKET_SCANNER,
+        ResearchTool.MARKET_SCANNER,
+        ResearchTool.MARKET_SCANNER,
+    ]
+
+
+def test_fallback_rejects_account_state_and_partial_family_coverage() -> None:
+    with pytest.raises(ValueError, match="OPTION_FALLBACK_RESEARCH_TOOL_REQUIRED"):
+        ResearchRequest(
+            request_id="fake-fallback",
+            tool=ResearchTool.ACCOUNT_STATE,
+            phase=ResearchPhase.FALLBACK_COMPARISON,
+            fallback_family="STK",
+            arguments={},
+            purpose="Pretend to compare without market evidence.",
+        )
+
+
+def test_fallback_labels_cannot_disguise_identical_stock_evidence() -> None:
+    families = ("STK", "ETF", "FUT", "CRYPTO", "OTHER_AUTHORIZED")
+    provider = type(
+        "Provider",
+        (),
+        {
+            "turns": [
+                AutonomousTurn(
+                    mode=AutonomousTurnMode.RESEARCH,
+                    research_requests=[_feasibility_request()],
+                    confidence="0.7",
+                    reasoning_summary="Check option.",
+                ),
+                AutonomousTurn(
+                    mode=AutonomousTurnMode.RESEARCH,
+                    research_requests=[
+                        ResearchRequest(
+                            request_id=f"fake-{family}",
+                            tool=ResearchTool.QUOTE,
+                            phase=ResearchPhase.FALLBACK_COMPARISON,
+                            fallback_family=family,
+                            arguments={"symbol": "AAPL", "sec_type": "STK"},
+                            purpose="Mislabel the same stock quote.",
+                        )
+                        for family in families
+                    ],
+                    confidence="0.4",
+                    reasoning_summary="Pretend all families were compared.",
+                ),
+                AutonomousTurn(
+                    mode=AutonomousTurnMode.FINAL,
+                    decision="NO_TRADE",
+                    confidence="0.4",
+                    reasoning_summary="Invalidly conclude no trade.",
+                ),
+            ],
+            "next_turn": lambda self, request, bundle, history, toolbox_manifest: self.turns.pop(0),
+        },
+    )()
+    bundle = _bundle()
+    outcome = AutonomousResearchLoop(provider, _Toolbox(feasible=False)).run(
+        _request(bundle), bundle
+    )
+    assert outcome.accepted is False
+    assert outcome.reason_codes == ("OPTION_FALLBACK_COMPARISON_REQUIRED",)
+
+    with pytest.raises(ValueError, match="OPTION_FALLBACK_FAMILY_COVERAGE_REQUIRED"):
+        AutonomousTurn(
+            mode=AutonomousTurnMode.RESEARCH,
+            research_requests=[
+                ResearchRequest(
+                    request_id="only-stock",
+                    tool=ResearchTool.QUOTE,
+                    phase=ResearchPhase.FALLBACK_COMPARISON,
+                    fallback_family="STK",
+                    arguments={"symbol": "AAPL", "sec_type": "STK"},
+                    purpose="Insufficient single-family fallback.",
+                )
+            ],
+            confidence="0.5",
+            reasoning_summary="This incomplete fallback must fail.",
+        )
+
+
+class _WrongTerminalProvider:
+    def __init__(self) -> None:
+        self.turns = [
+            AutonomousTurn(
+                mode=AutonomousTurnMode.RESEARCH,
+                research_requests=[_feasibility_request()],
+                confidence="0.7",
+                reasoning_summary="Activate exact candidate.",
+            ),
+            AutonomousTurn(
+                mode=AutonomousTurnMode.FINAL,
+                decision="MONITOR_POSITION",
+                confidence="0.5",
+                reasoning_summary="Switch to an unrelated terminal action.",
+            ),
+        ]
+
+    def next_turn(self, request, bundle, history, toolbox_manifest):
+        return self.turns.pop(0)
+
+
+def test_fast_activation_rejects_any_terminal_action_except_exact_trade_or_rejection() -> None:
+    bundle = _bundle()
+    outcome = AutonomousResearchLoop(_WrongTerminalProvider(), _Toolbox()).run(
+        _request(bundle), bundle
+    )
+    assert outcome.accepted is False
+    assert outcome.reason_codes == ("FAST_ACTIVATION_TERMINAL_DECISION_REQUIRED",)
+
+
+class _LateFinalProvider(_ExactFinalProvider):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__(_proposal())
+        self.clock = clock
+
+    def next_turn(self, request, bundle, history, toolbox_manifest):
+        turn = super().next_turn(request, bundle, history, toolbox_manifest)
+        if turn.mode is AutonomousTurnMode.FINAL:
+            self.clock[0] += 46.0
+        return turn
+
+
+def test_fast_activation_rejects_late_terminal_even_if_candidate_matches(monkeypatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(
+        "ibkr_paper_30d.autonomous_research.time.monotonic", lambda: clock[0]
+    )
+    bundle = _bundle()
+    outcome = AutonomousResearchLoop(_LateFinalProvider(clock), _Toolbox()).run(
+        _request(bundle), bundle
+    )
+    assert outcome.accepted is False
+    assert outcome.reason_codes == ("FAST_ACTIVATION_DEADLINE_EXCEEDED",)
 
