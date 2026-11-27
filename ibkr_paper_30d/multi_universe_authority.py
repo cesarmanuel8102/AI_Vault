@@ -441,7 +441,7 @@ class MultiUniverseAuthorityStore:
             or economic_authorization.extended_allocation_usd
             != continuous.authorized_principal_usd
             or economic_authorization.issued_at_utc
-            < current_economic.expires_at_utc
+            < current_economic.issued_at_utc
             or economic_authorization.expires_at_utc
             <= current_economic.expires_at_utc
         ):

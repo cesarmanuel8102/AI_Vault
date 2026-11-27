@@ -430,7 +430,7 @@ def test_partial_overlap_economic_authority_renews_from_prior_expiry(
         ).fetchone()[0]
 
     assert renewed is not None
-    assert renewed.issued_at_utc == prior_expiry
+    assert renewed.issued_at_utc == horizon_start
     assert renewed.expires_at_utc == horizon_end
     assert renewed.regular_allocation_usd == Decimal("10000")
     assert renewed.extended_allocation_usd == Decimal("10000")

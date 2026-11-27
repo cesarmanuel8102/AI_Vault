@@ -62,7 +62,7 @@ def _renew_economic_authority_for_horizon(
     renewed = current.model_copy(
         update={
             "authorization_id": amendment_id,
-            "issued_at_utc": max(start, current.expires_at_utc),
+            "issued_at_utc": start,
             "expires_at_utc": end,
         }
     )
