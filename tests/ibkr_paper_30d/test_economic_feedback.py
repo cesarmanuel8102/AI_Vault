@@ -195,6 +195,7 @@ def test_negative_expectancy_quarantine_requires_five_authoritative_closed_trade
         {
             "capital_sleeve": "REGULAR_SLEEVE",
             "method_family": "REPEATED_BREAKOUT",
+            "method_identity": "REPEATED_BREAKOUT",
             "closed_trade_count": 5,
             "expectancy_usd": "-5.00",
             "evidence_source": "MODEL_FILL_IMPORTED",
@@ -244,7 +245,7 @@ def test_management_action_is_not_blocked_by_entry_family_quarantine():
                 "expectancy_usd": "-10",
             }
         ),
-        _process_observation(0),
+        _process_observation(6),
     )
     turn = AutonomousTurn(
         mode=AutonomousTurnMode.FINAL,
@@ -265,6 +266,59 @@ def test_management_action_is_not_blocked_by_entry_family_quarantine():
     )
 
     assert validate_economic_feedback_turn(turn, policy) is None
+
+
+def test_malformed_or_non_authoritative_projection_cannot_activate_quarantine():
+    malformed = _projection(
+        {
+            "capital_sleeve": "REGULAR_SLEEVE",
+            "method_family": "SHADOW_ALIAS",
+            "closed_trade_count": 99,
+            "net_pnl_usd": "-999",
+            "expectancy_usd": "-10",
+        }
+    )
+    malformed["status"] = "UNKNOWN"
+    malformed["actual"]["source_event_type"] = "shadow_candidate_outcome"
+
+    policy = build_economic_feedback_policy(malformed, _process_observation(0))
+
+    assert policy["status"] == "INACTIVE_EVIDENCE_UNAVAILABLE"
+    assert policy["quarantined_method_families"] == []
+
+
+def test_active_adaptation_policy_rejects_missing_accountability():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(6))
+    turn = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.4",
+        reasoning_summary="No accountability supplied.",
+    )
+
+    assert validate_economic_feedback_turn(turn, policy) == (
+        "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
+    )
+
+
+def test_trivial_version_alias_cannot_evade_quarantined_method_identity():
+    policy = build_economic_feedback_policy(
+        _projection(
+            {
+                "capital_sleeve": "REGULAR_SLEEVE",
+                "method_family": "REPEATED_BREAKOUT",
+                "closed_trade_count": 5,
+                "net_pnl_usd": "-25",
+                "expectancy_usd": "-5",
+            }
+        ),
+        _process_observation(0),
+    )
+
+    assert validate_economic_feedback_turn(
+        _trade_turn("repeated-breakout-v2", CapitalSleeve.REGULAR_SLEEVE),
+        policy,
+    ) == "ECONOMIC_FEEDBACK_METHOD_QUARANTINED:REGULAR_SLEEVE:REPEATED_BREAKOUT"
 
 
 def test_unavailable_or_malformed_learning_evidence_yields_inactive_policy():

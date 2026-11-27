@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Mapping
 
 
@@ -18,8 +19,11 @@ def build_economic_feedback_policy(
     projection = projection if isinstance(projection, Mapping) else {}
     projection_available = (
         projection.get("schema") == "CODEX_ECONOMIC_LEARNING_PROJECTION_V1"
-        and projection.get("status") != "UNAVAILABLE"
+        and projection.get("status") == "ADVISORY_OBSERVATION_ONLY"
         and isinstance(projection.get("actual"), Mapping)
+        and projection["actual"].get("source_event_type")
+        == "MODEL_FILL_IMPORTED"
+        and isinstance(projection["actual"].get("families"), list)
     )
     if not projection_available:
         return _policy(
@@ -71,6 +75,7 @@ def build_economic_feedback_policy(
             {
                 "capital_sleeve": sleeve,
                 "method_family": family,
+                "method_identity": _canonical_method_identity(family),
                 "closed_trade_count": count,
                 "expectancy_usd": str(raw.get("expectancy_usd")),
                 "evidence_source": "MODEL_FILL_IMPORTED",
@@ -101,9 +106,14 @@ def validate_economic_feedback_turn(
     mode = _enum_value(getattr(turn, "mode", None))
     if mode == "RESEARCH":
         return None
+    decision = _enum_value(getattr(turn, "decision", None))
+    if decision not in {"NO_TRADE", "PROPOSE_TRADE"}:
+        return None
 
     if bool(policy.get("adaptation_required")):
         accountability = getattr(turn, "economic_accountability", None)
+        if accountability is None:
+            return "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
         sleeves = getattr(accountability, "sleeves", ()) if accountability else ()
         missing: list[str] = []
         for sleeve in sleeves:
@@ -116,19 +126,23 @@ def validate_economic_feedback_turn(
         if missing:
             return "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:" + ",".join(missing)
 
-    if _enum_value(getattr(turn, "decision", None)) != "PROPOSE_TRADE":
+    if decision != "PROPOSE_TRADE":
         return None
     proposal = getattr(turn, "proposal", None)
     if proposal is None:
         return None
     proposal_sleeve = _enum_value(getattr(proposal, "capital_sleeve", None))
     proposal_family = str(getattr(proposal, "method_family", "") or "").strip().upper()
+    proposal_identity = _canonical_method_identity(proposal_family)
     for item in policy.get("quarantined_method_families") or ():
         if not isinstance(item, Mapping):
             continue
         sleeve = str(item.get("capital_sleeve") or "").strip().upper()
         family = str(item.get("method_family") or "").strip().upper()
-        if sleeve == proposal_sleeve and family == proposal_family:
+        identity = str(
+            item.get("method_identity") or _canonical_method_identity(family)
+        )
+        if sleeve == proposal_sleeve and identity == proposal_identity:
             return f"ECONOMIC_FEEDBACK_METHOD_QUARANTINED:{sleeve}:{family}"
     return None
 
@@ -164,3 +178,13 @@ def _policy(
 def _enum_value(value: Any) -> str:
     raw = getattr(value, "value", value)
     return str(raw or "").strip().upper()
+
+
+def _canonical_method_identity(value: str) -> str:
+    normalized = re.sub(r"[^A-Z0-9]+", "_", str(value).strip().upper()).strip("_")
+    alias_suffix = re.compile(
+        r"_(?:V|VER|VERSION|REV|REVISION|VARIANT)_?\d+$"
+    )
+    while alias_suffix.search(normalized):
+        normalized = alias_suffix.sub("", normalized).rstrip("_")
+    return normalized

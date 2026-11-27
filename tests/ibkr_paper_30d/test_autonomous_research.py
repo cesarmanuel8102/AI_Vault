@@ -284,6 +284,32 @@ def test_generic_research_loop_blocks_unadapted_final_turn_when_host_feedback_re
         "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:REGULAR_SLEEVE,CONTINUOUS_SLEEVE",
     )
 
+
+def test_generic_research_loop_cannot_bypass_required_adaptation_by_omitting_accountability():
+    value = bundle()
+    turn = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.5",
+        reasoning_summary="No accountability supplied.",
+    )
+    provider = SequenceProvider([turn])
+    provider.workspace_context = {
+        "economic_feedback_policy": {
+            "schema": "CODEX_ECONOMIC_FEEDBACK_POLICY_V1",
+            "status": "ACTIVE",
+            "adaptation_required": True,
+            "quarantined_method_families": [],
+        }
+    }
+
+    outcome = AutonomousResearchLoop(provider, FakeToolbox()).run(
+        request(value), value
+    )
+
+    assert outcome.accepted is False
+    assert outcome.reason_codes == ("ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED",)
+
 @pytest.mark.parametrize("embedded_success", [False, True])
 @pytest.mark.parametrize("broker_success", [False, True])
 def test_v4_feasibility_delivers_host_bindings_to_next_model_turn(embedded_success, broker_success):

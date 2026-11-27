@@ -23,8 +23,9 @@ Build a pure policy projection from evidence already present in the input:
   least five fully closed, authoritative model trades and negative after-cost
   expectancy.  Shadow outcomes, canary fills, open positions, unmatched fills,
   and advisory priors cannot trigger quarantine.
-- A quarantined family cannot be reused for a new proposal under a new label
-  with identical family identity.  The model remains free to create a
+- A quarantined family cannot be reused for a new proposal under the same
+  normalized identity; punctuation and trivial version/revision/variant suffixes
+  do not create a new identity.  The model remains free to create a
   materially different family, research another opportunity, manage or close
   existing exposure, or choose `NO_TRADE` with the required adaptation.
 
