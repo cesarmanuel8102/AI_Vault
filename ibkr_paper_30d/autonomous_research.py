@@ -343,6 +343,8 @@ OPTION_FALLBACK_RESEARCH_TOOLS = frozenset(
         ResearchTool.BROKER_FEASIBILITY,
     }
 )
+MAX_RESEARCH_REQUESTS_PER_TURN = 8
+DISCOVERY_TURN_TIMEOUT_SECONDS = 240
 
 
 @dataclass(frozen=True)
@@ -506,7 +508,12 @@ def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseC
 def reasoning_effort_for_phase(phase: ResearchPhase, configured: str) -> str:
     """Keep full discovery reasoning and shorten exact-candidate finalization."""
 
-    return "medium" if phase is ResearchPhase.FAST_ACTIVATION else configured.lower()
+    if phase is ResearchPhase.FAST_ACTIVATION:
+        return "medium"
+    value = configured.lower()
+    if phase is ResearchPhase.DISCOVERY and value in {"xhigh", "max", "ultra"}:
+        return "high"
+    return value
 
 
 def native_search_enabled_for_phase(phase: ResearchPhase) -> bool:
@@ -1703,10 +1710,10 @@ class CodexAutonomousCLIProvider:
             "toolbox": toolbox_manifest,
             "research_history": model_visible_history(history),
             "output_contract": {
-                "maximum_research_requests_per_turn": 16,
+                "maximum_research_requests_per_turn": MAX_RESEARCH_REQUESTS_PER_TURN,
                 "total_invocation_timeout_seconds": request.timeout_seconds,
                 "research_batch_instruction": (
-                    "Submit no more than 16 research requests in one turn. Prioritize "
+                    f"Submit no more than {MAX_RESEARCH_REQUESTS_PER_TURN} research requests in one turn. Prioritize "
                     "the independent requests with the highest expected information value, "
                     "batch them when possible, and defer lower-priority work to a later cycle "
                     "unless it is essential to the current decision."
@@ -1913,6 +1920,16 @@ class CodexAutonomousCLIProvider:
                     "information value justifies doing so. This is a search priority, not a fixed ticker list or an "
                     "activity obligation. Do not claim that the regular opportunity set lacks a superior candidate before completing "
                     "or explicitly accounting for this priority pass.\n"
+                    "For the broker-native high-cap priority proxy, use MARKET_SCANNER with scan_code MOST_ACTIVE, "
+                    "instrument STK, location_code STK.US.MAJOR, number_of_rows 50, market_cap_above 100000, and "
+                    "stock_type_filter CORP. Do not use LARGEST_MARKET_CAP or HIGH_MARKET_CAP because the current "
+                    "IBKR scanner exposes no such stock scan codes. Label the result honestly as a high-cap/liquidity "
+                    "proxy rather than an exact market-cap ranking. For ETFs use MOST_ACTIVE with stock_type_filter "
+                    "ETF and then validate executable spread and liquidity. When the regular session is open and this "
+                    "priority evidence is stale, the first research turn is time-critical: issue at most four requests, "
+                    "establish the regular priority set first, and defer broad crypto history or lower-value scans to a "
+                    "later cycle. After the priority result, deeply evaluate no more than three regular underlyings in "
+                    "that cycle.\n"
                     "For an eligible underlying, evaluate options first when current chain evidence permits an economic "
                     "comparison. Prefer a single option or defined-risk multi-leg structure only when exact identity, "
                     "liquidity, spread, fresh quotes, bounded maximum loss, exit path, buying power, costs, and broker "
@@ -2136,10 +2153,10 @@ class CodexAutonomousCLIProvider:
             "toolbox": toolbox_manifest,
             "research_history": model_visible_history(history),
             "output_contract": {
-                "maximum_research_requests_per_turn": 16,
+                "maximum_research_requests_per_turn": MAX_RESEARCH_REQUESTS_PER_TURN,
                 "total_invocation_timeout_seconds": request.timeout_seconds,
                 "research_batch_instruction": (
-                    "Submit no more than 16 research requests in one turn. Prioritize "
+                    f"Submit no more than {MAX_RESEARCH_REQUESTS_PER_TURN} research requests in one turn. Prioritize "
                     "the independent requests with the highest expected information value, "
                     "batch them when possible, and defer lower-priority work to a later cycle "
                     "unless it is essential to the current decision."
@@ -2586,8 +2603,8 @@ class AutonomousResearchLoop:
         provider: AutonomousModelProvider,
         toolbox: ResearchToolbox,
         *,
-        max_rounds: int = 24,
-        max_requests_per_round: int = 16,
+        max_rounds: int = 4,
+        max_requests_per_round: int = MAX_RESEARCH_REQUESTS_PER_TURN,
     ) -> None:
         if max_rounds <= 0 or max_requests_per_round <= 0:
             raise ValueError("research loop limits must be positive")
@@ -2677,10 +2694,15 @@ class AutonomousResearchLoop:
                 self.provider, "set_turn_timeout_budget", None
             )
             if callable(timeout_setter):
+                turn_budget = remaining_seconds
+                if phase_before_turn.phase is ResearchPhase.DISCOVERY:
+                    turn_budget = min(
+                        turn_budget, DISCOVERY_TURN_TIMEOUT_SECONDS
+                    )
                 timeout_setter(
                     max(
                         1,
-                        min(request.timeout_seconds, math.ceil(remaining_seconds)),
+                        min(request.timeout_seconds, math.ceil(turn_budget)),
                     )
                 )
             try:

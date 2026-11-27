@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+import sys
 
 import pytest
 
@@ -15,6 +16,58 @@ from ibkr_paper_30d.ibkr_research_tools import (
     resolve_position_execution_contract,
 )
 from ibkr_paper_30d.ibkr_readonly import expected_identity_hash
+
+
+def test_market_scanner_honors_priority_filters_and_model_argument_names(monkeypatch):
+    class FakeScannerSubscription:
+        def __init__(self, **kwargs):
+            for key, value in kwargs.items():
+                setattr(self, key, value)
+
+    fake_module = ModuleType("ib_insync")
+    fake_module.ScannerSubscription = FakeScannerSubscription
+    monkeypatch.setitem(sys.modules, "ib_insync", fake_module)
+
+    class FakeScannerIB:
+        def __init__(self):
+            self.subscription = None
+            self.disconnected = False
+
+        def reqScannerData(self, subscription):
+            self.subscription = subscription
+            return []
+
+        def disconnect(self):
+            self.disconnected = True
+
+    broker = FakeScannerIB()
+    subject = IBKRResearchToolbox(
+        expected_account_hash=expected_identity_hash("DU1234567")
+    )
+    subject._connect = lambda: broker
+
+    result = subject._market_scanner(
+        {
+            "instrument": "STK",
+            "location_code": "STK.US.MAJOR",
+            "scan_code": "MOST_ACTIVE",
+            "number_of_rows": 42,
+            "price_above": 10,
+            "volume_above": 500_000,
+            "market_cap_above": 100_000,
+            "average_option_volume_above": 1_000,
+            "stock_type_filter": "CORP",
+        }
+    )
+
+    assert result["success"] is True
+    assert broker.subscription.numberOfRows == 42
+    assert broker.subscription.abovePrice == 10
+    assert broker.subscription.aboveVolume == 500_000
+    assert broker.subscription.marketCapAbove == 100_000
+    assert broker.subscription.averageOptionVolumeAbove == 1_000
+    assert broker.subscription.stockTypeFilter == "CORP"
+    assert broker.disconnected is True
 
 
 def trade():

@@ -1920,14 +1920,29 @@ class IBKRResearchToolbox:
                 instrument=str(args.get("instrument", "STK")),
                 locationCode=str(args.get("location_code", "STK.US.MAJOR")),
                 scanCode=str(args.get("scan_code", "TOP_PERC_GAIN")),
-                numberOfRows=int(args.get("rows", 50)),
+                numberOfRows=int(
+                    args.get("number_of_rows", args.get("rows", 50))
+                ),
             )
-            if args.get("above_price") is not None:
-                subscription.abovePrice = float(args["above_price"])
-            if args.get("below_price") is not None:
-                subscription.belowPrice = float(args["below_price"])
-            if args.get("above_volume") is not None:
-                subscription.aboveVolume = int(args["above_volume"])
+            above_price = args.get("price_above", args.get("above_price"))
+            below_price = args.get("price_below", args.get("below_price"))
+            above_volume = args.get("volume_above", args.get("above_volume"))
+            if above_price is not None:
+                subscription.abovePrice = float(above_price)
+            if below_price is not None:
+                subscription.belowPrice = float(below_price)
+            if above_volume is not None:
+                subscription.aboveVolume = int(above_volume)
+            if args.get("market_cap_above") is not None:
+                subscription.marketCapAbove = float(args["market_cap_above"])
+            if args.get("market_cap_below") is not None:
+                subscription.marketCapBelow = float(args["market_cap_below"])
+            if args.get("average_option_volume_above") is not None:
+                subscription.averageOptionVolumeAbove = int(
+                    args["average_option_volume_above"]
+                )
+            if args.get("stock_type_filter") is not None:
+                subscription.stockTypeFilter = str(args["stock_type_filter"])
             rows = ib.reqScannerData(subscription)
             return {
                 "success": True,
@@ -1935,6 +1950,9 @@ class IBKRResearchToolbox:
                     "instrument": subscription.instrument,
                     "locationCode": subscription.locationCode,
                     "scanCode": subscription.scanCode,
+                    "numberOfRows": subscription.numberOfRows,
+                    "marketCapAbove": getattr(subscription, "marketCapAbove", None),
+                    "stockTypeFilter": getattr(subscription, "stockTypeFilter", None),
                 },
                 "results": [
                     {

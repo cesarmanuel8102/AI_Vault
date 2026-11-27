@@ -1767,6 +1767,23 @@ class AutonomousExperimentService:
                 next_scan = self.monotonic()
                 next_position = self.monotonic()
                 continue
+            except TimeoutError as exc:
+                _append_alert(
+                    self.db,
+                    "RECOVERABLE_RUNTIME_ERROR",
+                    {
+                        "error_type": type(exc).__name__,
+                        "message": str(exc)[:500],
+                    },
+                )
+                retry_delay = min(
+                    self.position_interval_seconds,
+                    self.scan_interval_seconds,
+                )
+                self.sleep(retry_delay)
+                next_scan = self.monotonic()
+                next_position = self.monotonic()
+                continue
             except Exception as exc:
                 _append_alert(
                     self.db,

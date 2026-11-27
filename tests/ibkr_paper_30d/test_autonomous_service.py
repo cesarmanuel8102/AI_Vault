@@ -1681,6 +1681,44 @@ def test_provider_failure_is_retried_without_terminating_service(tmp_path, monke
         assert "AUTONOMOUS_PAPER_EXPERIMENT_RUNNING" in state_event_types(db)
 
 
+def test_provider_timeout_is_retried_without_terminating_service(tmp_path, monkeypatch):
+    FakeLedger.positions = ()
+    monkeypatch.setattr(service_module, "AutonomousExperimentLedger", FakeLedger)
+    clock = Clock()
+    with Database.open(tmp_path / "provider-timeout-retry.sqlite3") as db:
+        service = make_service(db, clock, stop_after=2)
+        calls = []
+
+        def cycle(_trigger, *, allow_execution=None):
+            calls.append(allow_execution)
+            if len(calls) == 1:
+                raise TimeoutError("autonomous research invocation timed out")
+            service.stop()
+            return {
+                "status": "PASS",
+                "outcome": {"decision": "NO_TRADE"},
+                "request": {"decision_cycle_id": "cycle-timeout-recovered"},
+                "execution": None,
+            }
+
+        service._run_cycle = cycle
+
+        service.run_forever()
+
+        alerts = [
+            json.loads(str(row[0]))
+            for row in db.execute(
+                "SELECT payload_json FROM alerts "
+                "WHERE event_type='RECOVERABLE_RUNTIME_ERROR'"
+            ).fetchall()
+        ]
+
+        assert calls == [None, None]
+        assert clock.sleeps == [60.0]
+        assert alerts[-1]["error_type"] == "TimeoutError"
+        assert "AUTONOMOUS_PAPER_EXPERIMENT_RUNNING" in state_event_types(db)
+
+
 def test_transient_broker_state_failure_is_retried_without_terminating_service(
     tmp_path, monkeypatch
 ):
