@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator, model_serializer
 
@@ -1539,6 +1539,7 @@ class CodexAutonomousCLIProvider:
                     AutonomousResearchLoop._validate_economic_accountability_turn(
                         turn,
                         bundle=bundle,
+                        history=history,
                         feedback_policy=(
                             getattr(self, "workspace_context", None) or {}
                         ).get("economic_feedback_policy"),
@@ -2919,6 +2920,8 @@ class AutonomousResearchLoop:
                 (getattr(self.provider, "workspace_context", None) or {}).get(
                     "economic_feedback_policy"
                 ),
+                history=history,
+                bundle=bundle,
             )
             if accountability_error is not None:
                 return self._blocked(
@@ -3299,6 +3302,7 @@ class AutonomousResearchLoop:
         turn: AutonomousTurn,
         *,
         bundle: TraderInputBundle,
+        history: Sequence[Mapping[str, Any]] = (),
         feedback_policy: dict[str, Any] | None = None,
     ) -> str | None:
         if turn.mode is AutonomousTurnMode.RESEARCH:
@@ -3307,7 +3311,12 @@ class AutonomousResearchLoop:
             return None
         if bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
             return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
-        return validate_economic_feedback_turn(turn, feedback_policy)
+        return validate_economic_feedback_turn(
+            turn,
+            feedback_policy,
+            history=history,
+            bundle=bundle,
+        )
 
     @staticmethod
     def _validate_new_proposal_host_bindings(

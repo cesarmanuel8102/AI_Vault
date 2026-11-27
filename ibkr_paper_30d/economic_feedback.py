@@ -2,12 +2,25 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
+
+from .research_telemetry import build_telemetry_summary_from_history
 
 
 POLICY_SCHEMA = "CODEX_ECONOMIC_FEEDBACK_POLICY_V1"
 MINIMUM_CLOSED_TRADES_FOR_QUARANTINE = 5
 NO_CANDIDATE_CYCLES_FOR_ADAPTATION = 6
+_BUNDLE_EVIDENCE_REFS = frozenset(
+    {
+        "bundle:positions_snapshot",
+        "bundle:open_orders_snapshot",
+        "bundle:market_data_snapshot",
+        "bundle:experiment_subledger_snapshot",
+        "bundle:broker_account_snapshot",
+        "bundle:risk_snapshot",
+        "bundle:multi_sleeve_portfolio.execution_economics",
+    }
+)
 
 
 def build_economic_feedback_policy(
@@ -98,6 +111,9 @@ def build_economic_feedback_policy(
 def validate_economic_feedback_turn(
     turn: Any,
     policy: Mapping[str, Any] | None,
+    *,
+    history: Sequence[Mapping[str, Any]] = (),
+    bundle: Any | None = None,
 ) -> str | None:
     """Validate learning discipline without choosing or requiring a trade."""
 
@@ -125,6 +141,15 @@ def validate_economic_feedback_turn(
                 missing.append(_enum_value(getattr(sleeve, "capital_sleeve", None)))
         if missing:
             return "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:" + ",".join(missing)
+
+    if bool(policy.get("information_quality_required")):
+        quality_error = _validate_information_quality(
+            turn,
+            history=history,
+            bundle=bundle,
+        )
+        if quality_error is not None:
+            return quality_error
 
     if decision != "PROPOSE_TRADE":
         return None
@@ -168,6 +193,7 @@ def _policy(
         "consecutive_no_candidate_cycles": consecutive_no_candidate_cycles,
         "adaptation_required": adaptation_required,
         "adaptation_scope": "AVAILABLE_SLEEVES_ONLY",
+        "information_quality_required": status == "ACTIVE",
         "quarantined_method_families": list(quarantined),
         "quarantine_scope": "NEW_PROPOSALS_ONLY",
         "management_and_risk_reduction_exempt": True,
@@ -188,3 +214,134 @@ def _canonical_method_identity(value: str) -> str:
     while alias_suffix.search(normalized):
         normalized = alias_suffix.sub("", normalized).rstrip("_")
     return normalized
+
+
+def _validate_information_quality(
+    turn: Any,
+    *,
+    history: Sequence[Mapping[str, Any]],
+    bundle: Any | None,
+) -> str | None:
+    accountability = getattr(turn, "economic_accountability", None)
+    if accountability is None:
+        return "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
+    results = _research_result_index(history)
+    telemetry = build_telemetry_summary_from_history(list(history))
+    host_symbols = {
+        str(symbol).strip().upper()
+        for symbol in telemetry.get("symbols_examined", []) or []
+        if str(symbol).strip()
+    }
+    for sleeve in getattr(accountability, "sleeves", ()):
+        sleeve_name = _enum_value(getattr(sleeve, "capital_sleeve", None))
+        scope = str(getattr(sleeve, "decision_scope", "") or "")
+        cash = str(getattr(sleeve, "cash_baseline_assessment", "") or "")
+        if cash == "DOMINATES" and scope != "GLOBAL_OPPORTUNITY_SET":
+            return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
+
+        if scope == "INCOMPLETE_SEARCH" and not tuple(
+            getattr(sleeve, "information_gaps", ()) or ()
+        ):
+            return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
+
+        methods = tuple(getattr(sleeve, "method_family_assessments", ()) or ())
+        method_identities = {
+            _canonical_method_identity(
+                str(getattr(method, "method_family", "") or "")
+            )
+            for method in methods
+            if str(getattr(method, "method_family", "") or "").strip()
+        }
+        for method in methods:
+            for ref in getattr(method, "evidence_refs", ()) or ():
+                if not _successful_evidence_ref(str(ref), results, bundle):
+                    return (
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                        f"{sleeve_name}:{ref}"
+                    )
+        for candidate in (
+            getattr(sleeve, "strongest_alternatives_examined", ()) or ()
+        ):
+            for ref in getattr(candidate, "evidence_refs", ()) or ():
+                if not _successful_evidence_ref(str(ref), results, bundle):
+                    return (
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                        f"{sleeve_name}:{ref}"
+                    )
+
+        if scope == "GLOBAL_OPPORTUNITY_SET":
+            cost_aware_methods = {
+                _canonical_method_identity(
+                    str(getattr(method, "method_family", "") or "")
+                )
+                for method in methods
+                if str(getattr(method, "after_cost_evidence", "NONE")) != "NONE"
+            }
+            if len(method_identities) < 2 or len(cost_aware_methods) < 2:
+                return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
+            if sleeve_name == "REGULAR_SLEEVE" and len(host_symbols) < 50:
+                return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
+
+        for gap in getattr(sleeve, "information_gaps", ()) or ():
+            gap_id = str(getattr(gap, "gap_id", "") or "")
+            attempts = tuple(getattr(gap, "acquisition_attempt_refs", ()) or ())
+            if str(getattr(gap, "classification", "")) == "OBTAINABLE_NOW" and not attempts:
+                return (
+                    "INFORMATION_GAP_ACQUISITION_REQUIRED:"
+                    f"{sleeve_name}:{gap_id}"
+                )
+            failure_codes = {
+                str(code) for code in getattr(gap, "observed_failure_codes", ()) or ()
+            }
+            for ref in attempts:
+                payload = results.get(str(ref))
+                if payload is None:
+                    return (
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                        f"{sleeve_name}:{ref}"
+                    )
+                if payload.get("success") is not True:
+                    error = str(payload.get("error") or "")
+                    if not error or error not in failure_codes:
+                        return (
+                            "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                            f"{sleeve_name}:{ref}"
+                        )
+    return None
+
+
+def _research_result_index(
+    history: Sequence[Mapping[str, Any]],
+) -> dict[str, Mapping[str, Any]]:
+    results: dict[str, Mapping[str, Any]] = {}
+    for event in history:
+        if event.get("type") != "research_result":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        request_id = str(payload.get("request_id") or "").strip()
+        if request_id:
+            results[request_id] = payload
+    return results
+
+
+def _successful_evidence_ref(
+    ref: str,
+    results: Mapping[str, Mapping[str, Any]],
+    bundle: Any | None,
+) -> bool:
+    if ref in _BUNDLE_EVIDENCE_REFS:
+        return _bundle_evidence_ref_available(ref, bundle)
+    result = results.get(ref)
+    return result is not None and result.get("success") is True
+
+
+def _bundle_evidence_ref_available(ref: str, bundle: Any | None) -> bool:
+    if bundle is None or ref not in _BUNDLE_EVIDENCE_REFS:
+        return False
+    if ref == "bundle:multi_sleeve_portfolio.execution_economics":
+        portfolio = getattr(bundle, "multi_sleeve_portfolio", None)
+        return isinstance(portfolio, Mapping) and "execution_economics" in portfolio
+    attribute = ref.removeprefix("bundle:")
+    return hasattr(bundle, attribute)

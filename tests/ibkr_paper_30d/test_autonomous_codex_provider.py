@@ -1492,6 +1492,39 @@ def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
                     if assessment == "ADAPT"
                     else None
                 ),
+                    "decision_scope": "INCOMPLETE_SEARCH",
+                    "quality_verdict": "INSUFFICIENT",
+                    "cash_baseline_assessment": "UNRESOLVED",
+                    "instrument_families_examined": [],
+                    "symbols_examined": [],
+                    "method_family_assessments": [],
+                    "primary_sources_used": [],
+                    "executable_sources_used": [],
+                    "after_cost_evidence": "NONE",
+                    "sample_size_summary": "No global inference.",
+                    "quality_limitations": ["No executable candidate."],
+                    "information_gaps": [
+                        {
+                            "gap_id": f"fixture-{name.lower()}",
+                            "classification": "NOT_ECONOMIC_TO_ACQUIRE",
+                            "required_information": "Additional fixture evidence.",
+                            "instrument_scope": "Test fixture",
+                            "timeframe": "Current test turn",
+                            "history_depth": "Not applicable",
+                            "resolution": "Not applicable",
+                            "freshness_requirement": "Current test turn",
+                            "decision_impact": "No production decision impact.",
+                            "expected_source": "Test fixture",
+                            "acquisition_attempt_refs": [],
+                            "observed_failure_codes": [],
+                            "alternative_sources_attempted": [],
+                            "retry_trigger": "No retry required in fixture.",
+                            "unresolved_consequence": "No global inference.",
+                            "value_of_information_rationale": (
+                                "Additional fixture acquisition has no decision value."
+                            ),
+                        }
+                    ],
             }
 
         return {

@@ -20,7 +20,10 @@ from ibkr_paper_30d.economic_feedback import (
     validate_economic_feedback_turn,
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
-from ibkr_paper_30d.trader_invocation import TraderDecision
+from ibkr_paper_30d.trader_invocation import (
+    TraderDecision,
+    TraderInputBundle,
+)
 
 
 def _projection(*families: dict[str, object]) -> dict[str, object]:
@@ -83,6 +86,21 @@ def _accountability(
                 if assessment == "ADAPT"
                 else None
             ),
+            decision_scope="INCOMPLETE_SEARCH",
+            quality_verdict="INSUFFICIENT",
+            cash_baseline_assessment="UNRESOLVED",
+            sample_size_summary="No global inference.",
+            quality_limitations=["No current executable candidate."],
+            information_gaps=[
+                _gap(
+                    "NOT_ECONOMIC_TO_ACQUIRE",
+                    gap_id=f"legacy-{capital_sleeve.value.lower()}",
+                    rationale=(
+                        "This fixture represents a bounded legacy observation; "
+                        "additional acquisition has no test decision value."
+                    ),
+                )
+            ],
         )
 
     return EconomicDecisionAccountability(
@@ -270,6 +288,266 @@ def _trade_turn(family: str, sleeve: CapitalSleeve) -> AutonomousTurn:
         reasoning_summary="Host feedback considered.",
         economic_accountability=_accountability(),
     )
+
+
+def _bundle() -> TraderInputBundle:
+    return TraderInputBundle(
+        decision_cycle_id="cycle-information-quality",
+        utc_timestamp="2026-11-27T20:00:00Z",
+        market_session_state="REGULAR",
+        reconciliation_receipt={"status": "PASS"},
+        experiment_subledger_snapshot={"equity": "20000"},
+        broker_account_snapshot={"buying_power": "20000"},
+        positions_snapshot=[],
+        open_orders_snapshot=[],
+        risk_snapshot={"policy": "AGGRESSIVE_CAPITAL_BOUNDARY_V1"},
+        kill_switch_state="KILL_SWITCH_CLEAR",
+        market_data_snapshot={"gate_status": "PASS"},
+        candidate_screen_results=[],
+        relevant_previous_immutable_decisions=[],
+        process_policy_version="AUTONOMOUS_RESEARCH_V1",
+        execution_realism_version="PAPER_V1",
+        benchmark_state={},
+    )
+
+
+def _research_result(
+    request_id: str,
+    *,
+    success: bool = True,
+    error: str | None = None,
+    symbols: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "round": 1,
+        "type": "research_result",
+        "payload": {
+            "request_id": request_id,
+            "tool": "MARKET_SCANNER",
+            "success": success,
+            "data": {
+                "results": [
+                    {"contract": {"symbol": symbol, "secType": "STK"}}
+                    for symbol in (symbols or [])
+                ]
+            },
+            "error": error,
+        },
+    }
+
+
+def _quality_accountability(
+    *,
+    decision_scope: str = "METHOD_FAMILY_ONLY",
+    cash_assessment: str = "UNRESOLVED",
+    evidence_refs: tuple[str, ...] = ("screen-ok",),
+    method_count: int = 1,
+    gap: InformationGapAcquisition | None = None,
+    symbols: list[str] | None = None,
+) -> EconomicDecisionAccountability:
+    base = _accountability()
+    sleeves = []
+    for sleeve in base.sleeves:
+        payload = sleeve.model_dump(mode="python")
+        payload.update(
+            {
+                "decision_scope": decision_scope,
+                "quality_verdict": (
+                    "SUFFICIENT"
+                    if decision_scope == "GLOBAL_OPPORTUNITY_SET"
+                    else "LIMITED"
+                ),
+                "cash_baseline_assessment": cash_assessment,
+                "instrument_families_examined": ["ETF", "STK"],
+                "symbols_examined": list(symbols or ["SPY"]),
+                "method_family_assessments": [
+                    {
+                        "method_family": f"METHOD_{index + 1}",
+                        "conclusion": "Evaluated chronologically after modeled costs.",
+                        "evidence_refs": list(evidence_refs),
+                        "after_cost_evidence": "MODELED",
+                    }
+                    for index in range(method_count)
+                ],
+                "primary_sources_used": ["IBKR PAPER"],
+                "executable_sources_used": [],
+                "after_cost_evidence": "MODELED",
+                "sample_size_summary": "Chronological sample with explicit limitations.",
+                "quality_limitations": [],
+                "information_gaps": [] if gap is None else [gap],
+            }
+        )
+        sleeves.append(SleeveEconomicAccountability.model_validate(payload))
+    return EconomicDecisionAccountability(
+        sleeves=sleeves,
+        aggregate_assessment="Structured information-quality assessment.",
+    )
+
+
+def _no_trade(accountability: EconomicDecisionAccountability) -> AutonomousTurn:
+    return AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.5",
+        reasoning_summary="Evidence scope and limitations are explicit.",
+        economic_accountability=accountability,
+    )
+
+
+def test_quality_evidence_refs_require_successful_current_result_or_allowed_bundle_ref():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    valid = _no_trade(
+        _quality_accountability(
+            evidence_refs=("screen-ok", "bundle:market_data_snapshot")
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        valid,
+        policy,
+        history=[_research_result("screen-ok", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) is None
+
+    invalid = _no_trade(
+        _quality_accountability(evidence_refs=("bundle:untrusted_secret",))
+    )
+    assert validate_economic_feedback_turn(
+        invalid, policy, history=[], bundle=_bundle()
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle:untrusted_secret"
+    )
+
+
+def test_failed_acquisition_requires_exact_tool_failure_code():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(
+        update={"acquisition_attempt_refs": ["chain-failed"]}
+    )
+    turn = _no_trade(
+        _quality_accountability(
+            gap=gap,
+            evidence_refs=("bundle:market_data_snapshot",),
+        )
+    )
+    history = [
+        _research_result(
+            "chain-failed", success=False, error="BROKER_MARKET_DATA_NOT_SUBSCRIBED"
+        )
+    ]
+
+    assert validate_economic_feedback_turn(
+        turn, policy, history=history, bundle=_bundle()
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:chain-failed"
+    )
+
+    exact = gap.model_copy(
+        update={"observed_failure_codes": ["BROKER_MARKET_DATA_NOT_SUBSCRIBED"]}
+    )
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=exact,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=history,
+        bundle=_bundle(),
+    ) is None
+
+
+def test_obtainable_now_gap_requires_current_cycle_attempt():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="fresh-chain")
+
+    assert validate_economic_feedback_turn(
+        _no_trade(_quality_accountability(gap=gap)),
+        policy,
+        history=[_research_result("screen-ok", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) == "INFORMATION_GAP_ACQUISITION_REQUIRED:REGULAR_SLEEVE:fresh-chain"
+
+
+def test_cash_dominance_requires_global_scope():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    turn = _no_trade(
+        _quality_accountability(
+            decision_scope="METHOD_FAMILY_ONLY",
+            cash_assessment="DOMINATES",
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        turn,
+        policy,
+        history=[_research_result("screen-ok", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) == "INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:REGULAR_SLEEVE"
+
+
+def test_regular_global_scope_requires_host_observed_fifty_symbols_and_two_methods():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    symbols = [f"S{index:02d}" for index in range(49)]
+    turn = _no_trade(
+        _quality_accountability(
+            decision_scope="GLOBAL_OPPORTUNITY_SET",
+            cash_assessment="DOMINATES",
+            method_count=2,
+            symbols=symbols,
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        turn,
+        policy,
+        history=[_research_result("screen-ok", symbols=symbols)],
+        bundle=_bundle(),
+    ) == "INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:REGULAR_SLEEVE"
+
+    symbols.append("S49")
+    complete = _no_trade(
+        _quality_accountability(
+            decision_scope="GLOBAL_OPPORTUNITY_SET",
+            cash_assessment="DOMINATES",
+            method_count=2,
+            symbols=symbols,
+        )
+    )
+    assert validate_economic_feedback_turn(
+        complete,
+        policy,
+        history=[_research_result("screen-ok", symbols=symbols)],
+        bundle=_bundle(),
+    ) is None
+
+
+def test_continuous_global_scope_requires_two_cost_aware_method_families():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    accountability = _quality_accountability(
+        decision_scope="GLOBAL_OPPORTUNITY_SET",
+        method_count=2,
+        symbols=[f"S{index:02d}" for index in range(50)],
+    )
+    continuous = accountability.sleeves[1]
+    payload = continuous.model_dump(mode="python")
+    payload["method_family_assessments"] = payload["method_family_assessments"][:1]
+    incomplete_continuous = SleeveEconomicAccountability.model_validate(payload)
+    turn = _no_trade(
+        accountability.model_copy(
+            update={"sleeves": [accountability.sleeves[0], incomplete_continuous]}
+        )
+    )
+    symbols = [f"S{index:02d}" for index in range(50)]
+
+    assert validate_economic_feedback_turn(
+        turn,
+        policy,
+        history=[_research_result("screen-ok", symbols=symbols)],
+        bundle=_bundle(),
+    ) == "INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:CONTINUOUS_SLEEVE"
 
 
 def test_six_no_candidate_cycles_require_adaptation_only_for_available_sleeves():
