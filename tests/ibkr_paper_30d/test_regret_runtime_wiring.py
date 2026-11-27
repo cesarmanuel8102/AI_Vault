@@ -100,7 +100,7 @@ class QuoteToolbox:
         return ProposalValidation(passed=True, reason_codes=(), broker_evidence={})
 
 
-def bundle(cycle="cycle-wiring-1", equity="500.00"):
+def bundle(cycle="cycle-wiring-1", equity="500.00", benchmark_state=None):
     return TraderInputBundle(
         decision_cycle_id=cycle,
         utc_timestamp="2026-09-24T20:00:00Z",
@@ -117,7 +117,7 @@ def bundle(cycle="cycle-wiring-1", equity="500.00"):
         relevant_previous_immutable_decisions=[],
         process_policy_version="AUTONOMOUS_RESEARCH_V1",
         execution_realism_version="PAPER_V1",
-        benchmark_state={},
+        benchmark_state=benchmark_state or {},
     )
 
 
@@ -345,6 +345,59 @@ def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_pat
     assert advisory_report["economic_metric"] == (
         "MARK_TO_MARKET_EQUITY_CHANGE_NOT_REALIZED_PNL"
     )
+
+
+def test_runtime_injects_durable_information_obligation_into_host_policy(tmp_path):
+    provider = EconomicContextProvider()
+    observation = {
+        "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
+        "telemetry_source": "SYSTEM_GENERATED_DURABLE_EVENTS",
+        "consecutive_cycles_with_no_candidates": 1,
+        "information_quality_obligations": {
+            "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+            "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
+            "sleeves": {
+                "CONTINUOUS_SLEEVE": {
+                    "decision_scope": "INCOMPLETE_SEARCH",
+                    "unresolved_gaps": [
+                        {
+                            "gap_id": "crypto-depth",
+                            "classification": "TEMPORARILY_UNAVAILABLE",
+                            "required_information": "Executable depth and costs.",
+                            "expected_source": "IBKR PAPER",
+                            "retry_trigger": "Next continuous cycle.",
+                            "impact": "No global cash comparison.",
+                            "repeated_count": 2,
+                            "first_cycle_id": "cycle-a",
+                            "latest_cycle_id": "cycle-b",
+                        }
+                    ],
+                    "prior_method_identities": ["BREAKOUT"],
+                    "prior_sources": ["IBKR PAPER"],
+                }
+            },
+        },
+    }
+    value = bundle(
+        "cycle-information-obligation",
+        benchmark_state={"autonomous_process_observation": observation},
+    )
+
+    with Database.open(tmp_path / "autonomous.sqlite3") as db:
+        result = run_autonomous_cycle(
+            value,
+            database=db,
+            provider=provider,
+            toolbox=QuoteToolbox(),
+        )
+
+    assert result["outcome"]["accepted"] is True
+    prior = provider.received_context["economic_feedback_policy"][
+        "prior_information_obligations"
+    ]
+    assert prior["sleeves"]["CONTINUOUS_SLEEVE"]["unresolved_gaps"][0][
+        "gap_id"
+    ] == "crypto-depth"
 
 
 def test_analytical_projection_failure_is_advisory_and_does_not_change_decision(tmp_path, monkeypatch):

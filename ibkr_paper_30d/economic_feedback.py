@@ -43,6 +43,7 @@ def build_economic_feedback_policy(
             status="INACTIVE_EVIDENCE_UNAVAILABLE",
             adaptation_required=False,
             quarantined=(),
+            prior_information_obligations={},
         )
 
     process_observation = (
@@ -88,7 +89,7 @@ def build_economic_feedback_policy(
             {
                 "capital_sleeve": sleeve,
                 "method_family": family,
-                "method_identity": _canonical_method_identity(family),
+                "method_identity": canonical_method_identity(family),
                 "closed_trade_count": count,
                 "expectancy_usd": str(raw.get("expectancy_usd")),
                 "evidence_source": "MODEL_FILL_IMPORTED",
@@ -105,6 +106,9 @@ def build_economic_feedback_policy(
         ),
         quarantined=tuple(quarantined),
         consecutive_no_candidate_cycles=consecutive,
+        prior_information_obligations=_validated_information_obligations(
+            process_observation
+        ),
     )
 
 
@@ -147,6 +151,11 @@ def validate_economic_feedback_turn(
             turn,
             history=history,
             bundle=bundle,
+            prior_information_obligations=(
+                policy.get("prior_information_obligations")
+                if isinstance(policy.get("prior_information_obligations"), Mapping)
+                else {}
+            ),
         )
         if quality_error is not None:
             return quality_error
@@ -158,14 +167,14 @@ def validate_economic_feedback_turn(
         return None
     proposal_sleeve = _enum_value(getattr(proposal, "capital_sleeve", None))
     proposal_family = str(getattr(proposal, "method_family", "") or "").strip().upper()
-    proposal_identity = _canonical_method_identity(proposal_family)
+    proposal_identity = canonical_method_identity(proposal_family)
     for item in policy.get("quarantined_method_families") or ():
         if not isinstance(item, Mapping):
             continue
         sleeve = str(item.get("capital_sleeve") or "").strip().upper()
         family = str(item.get("method_family") or "").strip().upper()
         identity = str(
-            item.get("method_identity") or _canonical_method_identity(family)
+            item.get("method_identity") or canonical_method_identity(family)
         )
         if sleeve == proposal_sleeve and identity == proposal_identity:
             return f"ECONOMIC_FEEDBACK_METHOD_QUARANTINED:{sleeve}:{family}"
@@ -178,6 +187,7 @@ def _policy(
     adaptation_required: bool,
     quarantined: tuple[dict[str, Any], ...],
     consecutive_no_candidate_cycles: int = 0,
+    prior_information_obligations: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema": POLICY_SCHEMA,
@@ -194,6 +204,9 @@ def _policy(
         "adaptation_required": adaptation_required,
         "adaptation_scope": "AVAILABLE_SLEEVES_ONLY",
         "information_quality_required": status == "ACTIVE",
+        "prior_information_obligations": dict(
+            prior_information_obligations or {}
+        ),
         "quarantined_method_families": list(quarantined),
         "quarantine_scope": "NEW_PROPOSALS_ONLY",
         "management_and_risk_reduction_exempt": True,
@@ -206,7 +219,7 @@ def _enum_value(value: Any) -> str:
     return str(raw or "").strip().upper()
 
 
-def _canonical_method_identity(value: str) -> str:
+def canonical_method_identity(value: str) -> str:
     normalized = re.sub(r"[^A-Z0-9]+", "_", str(value).strip().upper()).strip("_")
     alias_suffix = re.compile(
         r"_(?:V|VER|VERSION|REV|REVISION|VARIANT)_?\d+$"
@@ -221,9 +234,12 @@ def _validate_information_quality(
     *,
     history: Sequence[Mapping[str, Any]],
     bundle: Any | None,
+    prior_information_obligations: Mapping[str, Any],
 ) -> str | None:
     accountability = getattr(turn, "economic_accountability", None)
     if accountability is None:
+        if not bool(getattr(bundle, "multi_sleeve_v4_active", False)):
+            return None
         return "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
     results = _research_result_index(history)
     telemetry = build_telemetry_summary_from_history(list(history))
@@ -246,7 +262,7 @@ def _validate_information_quality(
 
         methods = tuple(getattr(sleeve, "method_family_assessments", ()) or ())
         method_identities = {
-            _canonical_method_identity(
+            canonical_method_identity(
                 str(getattr(method, "method_family", "") or "")
             )
             for method in methods
@@ -271,7 +287,7 @@ def _validate_information_quality(
 
         if scope == "GLOBAL_OPPORTUNITY_SET":
             cost_aware_methods = {
-                _canonical_method_identity(
+                canonical_method_identity(
                     str(getattr(method, "method_family", "") or "")
                 )
                 for method in methods
@@ -307,6 +323,160 @@ def _validate_information_quality(
                             "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                             f"{sleeve_name}:{ref}"
                         )
+        followup_error = _validate_prior_information_followup(
+            sleeve,
+            sleeve_name=sleeve_name,
+            prior_information_obligations=prior_information_obligations,
+        )
+        if followup_error is not None:
+            return followup_error
+    return None
+
+
+def _validated_information_obligations(
+    process_observation: Mapping[str, Any],
+) -> dict[str, Any]:
+    raw = process_observation.get("information_quality_obligations")
+    if not isinstance(raw, Mapping):
+        return {}
+    if (
+        raw.get("schema") != "INFORMATION_QUALITY_OBLIGATIONS_V1"
+        or raw.get("source") != "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES"
+        or not isinstance(raw.get("sleeves"), Mapping)
+    ):
+        return {}
+    sleeves: dict[str, dict[str, Any]] = {}
+    for sleeve_name, value in raw["sleeves"].items():
+        name = str(sleeve_name).strip().upper()
+        if name not in {"REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"}:
+            continue
+        if not isinstance(value, Mapping) or not isinstance(
+            value.get("unresolved_gaps"), list
+        ):
+            continue
+        gaps = []
+        for gap in value["unresolved_gaps"]:
+            if not isinstance(gap, Mapping):
+                continue
+            gap_id = str(gap.get("gap_id") or "").strip()
+            if not gap_id:
+                continue
+            gaps.append(
+                {
+                    key: gap.get(key)
+                    for key in (
+                        "gap_id",
+                        "classification",
+                        "required_information",
+                        "expected_source",
+                        "retry_trigger",
+                        "impact",
+                        "repeated_count",
+                        "first_cycle_id",
+                        "latest_cycle_id",
+                    )
+                }
+            )
+        if not gaps:
+            continue
+        sleeves[name] = {
+            "decision_scope": str(value.get("decision_scope") or ""),
+            "unresolved_gaps": gaps,
+            "prior_method_identities": [
+                str(item)
+                for item in value.get("prior_method_identities", [])
+                if str(item).strip()
+            ],
+            "prior_sources": [
+                str(item)
+                for item in value.get("prior_sources", [])
+                if str(item).strip()
+            ],
+        }
+    if not sleeves:
+        return {}
+    return {
+        "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+        "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
+        "sleeves": sleeves,
+    }
+
+
+def _validate_prior_information_followup(
+    sleeve: Any,
+    *,
+    sleeve_name: str,
+    prior_information_obligations: Mapping[str, Any],
+) -> str | None:
+    if str(getattr(sleeve, "availability", "")) != "AVAILABLE":
+        return None
+    prior_sleeves = prior_information_obligations.get("sleeves")
+    if not isinstance(prior_sleeves, Mapping):
+        return None
+    prior = prior_sleeves.get(sleeve_name)
+    if not isinstance(prior, Mapping):
+        return None
+    current_gaps = {
+        str(getattr(gap, "gap_id", "") or ""): gap
+        for gap in getattr(sleeve, "information_gaps", ()) or ()
+        if str(getattr(gap, "gap_id", "") or "")
+    }
+    current_methods = {
+        canonical_method_identity(
+            str(getattr(method, "method_family", "") or "")
+        )
+        for method in getattr(sleeve, "method_family_assessments", ()) or ()
+        if canonical_method_identity(
+            str(getattr(method, "method_family", "") or "")
+        )
+    }
+    prior_methods = {
+        canonical_method_identity(str(item))
+        for item in prior.get("prior_method_identities", []) or []
+        if canonical_method_identity(str(item))
+    }
+    current_sources = {
+        str(source).strip()
+        for field in ("primary_sources_used", "executable_sources_used")
+        for source in getattr(sleeve, field, ()) or ()
+        if str(source).strip()
+    }
+    prior_sources = {
+        str(source).strip()
+        for source in prior.get("prior_sources", []) or []
+        if str(source).strip()
+    }
+    for raw_gap in prior.get("unresolved_gaps", []) or []:
+        if not isinstance(raw_gap, Mapping):
+            continue
+        gap_id = str(raw_gap.get("gap_id") or "")
+        current = current_gaps.get(gap_id)
+        if current is None:
+            if str(getattr(sleeve, "decision_scope", "")) not in {
+                "INCOMPLETE_SEARCH",
+                "SESSION_UNAVAILABLE",
+            }:
+                continue
+            return f"INFORMATION_GAP_FOLLOWUP_REQUIRED:{sleeve_name}:{gap_id}"
+        if tuple(getattr(current, "acquisition_attempt_refs", ()) or ()):
+            continue
+        current_classification = str(getattr(current, "classification", ""))
+        prior_classification = str(raw_gap.get("classification") or "")
+        if current_classification in {
+            "OWNER_OR_PROVIDER_REQUIRED",
+            "NOT_ECONOMIC_TO_ACQUIRE",
+        }:
+            continue
+        if (
+            current_classification == "TEMPORARILY_UNAVAILABLE"
+            and prior_classification == "OBTAINABLE_NOW"
+        ):
+            continue
+        if current_methods - prior_methods:
+            continue
+        if current_sources - prior_sources:
+            continue
+        return f"INFORMATION_GAP_FOLLOWUP_REQUIRED:{sleeve_name}:{gap_id}"
     return None
 
 

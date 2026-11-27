@@ -39,6 +39,7 @@ from .product_capability import ProductFamilyCertificationStore
 from .runtime_integrity import RuntimeMarketDataGate
 from .sleeve_ledger import SleeveLedgerError, SleeveLedgerStore, authoritative_sleeve_equity
 from .execution_economics import execution_break_even_economics
+from .economic_feedback import canonical_method_identity
 from .measurement_segment import measurement_segment_report
 from .sleeve_reconciliation import SleeveReconciler
 from .successor_clock import clock_for_epoch
@@ -1363,6 +1364,12 @@ class AutonomousStateBuilder:
             "feasibility_checks": 0,
             "blocked_requests": 0,
         }
+        quality_latest_seen: set[str] = set()
+        quality_active_gap_ids: dict[str, set[str]] = {}
+        quality_gaps: dict[tuple[str, str], dict[str, Any]] = {}
+        quality_method_identities: dict[str, set[str]] = {}
+        quality_sources: dict[str, set[str]] = {}
+        quality_scopes: dict[str, str] = {}
 
         cycles_observed = 0
         for cycle_id, invocation_id, final_json, final_sha256 in rows:
@@ -1372,6 +1379,102 @@ class AutonomousStateBuilder:
             cycles_observed += 1
             if final.get("accepted") is True:
                 accepted_results += 1
+                accountability = final.get("economic_accountability")
+                raw_sleeves = (
+                    accountability.get("sleeves")
+                    if isinstance(accountability, Mapping)
+                    else None
+                )
+                if isinstance(raw_sleeves, list):
+                    for raw_sleeve in raw_sleeves:
+                        if not isinstance(raw_sleeve, Mapping):
+                            continue
+                        sleeve = str(
+                            raw_sleeve.get("capital_sleeve") or ""
+                        ).strip().upper()
+                        if sleeve not in {
+                            "REGULAR_SLEEVE",
+                            "CONTINUOUS_SLEEVE",
+                        }:
+                            continue
+                        raw_gaps = raw_sleeve.get("information_gaps")
+                        gaps = raw_gaps if isinstance(raw_gaps, list) else []
+                        if sleeve not in quality_latest_seen:
+                            quality_latest_seen.add(sleeve)
+                            active_ids = {
+                                str(gap.get("gap_id") or "").strip()
+                                for gap in gaps
+                                if isinstance(gap, Mapping)
+                                and str(gap.get("gap_id") or "").strip()
+                            }
+                            quality_active_gap_ids[sleeve] = active_ids
+                            quality_scopes[sleeve] = str(
+                                raw_sleeve.get("decision_scope") or ""
+                            )
+                            quality_method_identities[sleeve] = {
+                                canonical_method_identity(
+                                    str(method.get("method_family") or "")
+                                )
+                                for method in (
+                                    raw_sleeve.get("method_family_assessments")
+                                    if isinstance(
+                                        raw_sleeve.get("method_family_assessments"),
+                                        list,
+                                    )
+                                    else []
+                                )
+                                if isinstance(method, Mapping)
+                                and canonical_method_identity(
+                                    str(method.get("method_family") or "")
+                                )
+                            }
+                            quality_sources[sleeve] = {
+                                str(source).strip()
+                                for field in (
+                                    "primary_sources_used",
+                                    "executable_sources_used",
+                                )
+                                for source in (
+                                    raw_sleeve.get(field)
+                                    if isinstance(raw_sleeve.get(field), list)
+                                    else []
+                                )
+                                if str(source).strip()
+                            }
+                        active_ids = quality_active_gap_ids.get(sleeve, set())
+                        for gap in gaps:
+                            if not isinstance(gap, Mapping):
+                                continue
+                            gap_id = str(gap.get("gap_id") or "").strip()
+                            if not gap_id or gap_id not in active_ids:
+                                continue
+                            key = (sleeve, gap_id)
+                            existing = quality_gaps.get(key)
+                            if existing is None:
+                                quality_gaps[key] = {
+                                    "gap_id": gap_id,
+                                    "classification": str(
+                                        gap.get("classification") or ""
+                                    ),
+                                    "required_information": str(
+                                        gap.get("required_information") or ""
+                                    ),
+                                    "expected_source": str(
+                                        gap.get("expected_source") or ""
+                                    ),
+                                    "retry_trigger": str(
+                                        gap.get("retry_trigger") or ""
+                                    ),
+                                    "impact": str(
+                                        gap.get("unresolved_consequence") or ""
+                                    ),
+                                    "repeated_count": 1,
+                                    "first_cycle_id": str(cycle_id),
+                                    "latest_cycle_id": str(cycle_id),
+                                }
+                            else:
+                                existing["repeated_count"] += 1
+                                existing["first_cycle_id"] = str(cycle_id)
             else:
                 rejected_results += 1
             decision = str(final.get("decision") or "UNKNOWN")
@@ -1508,6 +1611,24 @@ class AutonomousStateBuilder:
                         )
                     }
 
+        information_quality_sleeves: dict[str, dict[str, Any]] = {}
+        for sleeve in sorted(quality_latest_seen):
+            unresolved = [
+                quality_gaps[(sleeve, gap_id)]
+                for gap_id in sorted(quality_active_gap_ids.get(sleeve, set()))
+                if (sleeve, gap_id) in quality_gaps
+            ]
+            if not unresolved:
+                continue
+            information_quality_sleeves[sleeve] = {
+                "decision_scope": quality_scopes.get(sleeve, ""),
+                "unresolved_gaps": unresolved,
+                "prior_method_identities": sorted(
+                    quality_method_identities.get(sleeve, set())
+                ),
+                "prior_sources": sorted(quality_sources.get(sleeve, set())),
+            }
+
         return {
             "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
             "telemetry_source": "SYSTEM_GENERATED_DURABLE_EVENTS",
@@ -1534,6 +1655,11 @@ class AutonomousStateBuilder:
             "largest_position_market_value": str(largest_position_value),
             "largest_position_share_of_equity": str(largest_share),
             "latest_kill_switch_event": latest_kill_switch_event,
+            "information_quality_obligations": {
+                "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+                "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
+                "sleeves": information_quality_sleeves,
+            },
         }
 
     def _clock(self, now: datetime) -> dict[str, Any]:

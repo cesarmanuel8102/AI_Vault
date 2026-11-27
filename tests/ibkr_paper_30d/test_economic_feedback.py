@@ -344,6 +344,8 @@ def _quality_accountability(
     method_count: int = 1,
     gap: InformationGapAcquisition | None = None,
     symbols: list[str] | None = None,
+    method_names: tuple[str, ...] | None = None,
+    primary_sources: tuple[str, ...] = ("IBKR PAPER",),
 ) -> EconomicDecisionAccountability:
     base = _accountability()
     sleeves = []
@@ -362,14 +364,17 @@ def _quality_accountability(
                 "symbols_examined": list(symbols or ["SPY"]),
                 "method_family_assessments": [
                     {
-                        "method_family": f"METHOD_{index + 1}",
+                        "method_family": method_name,
                         "conclusion": "Evaluated chronologically after modeled costs.",
                         "evidence_refs": list(evidence_refs),
                         "after_cost_evidence": "MODELED",
                     }
-                    for index in range(method_count)
+                    for method_name in (
+                        method_names
+                        or tuple(f"METHOD_{index + 1}" for index in range(method_count))
+                    )
                 ],
-                "primary_sources_used": ["IBKR PAPER"],
+                "primary_sources_used": list(primary_sources),
                 "executable_sources_used": [],
                 "after_cost_evidence": "MODELED",
                 "sample_size_summary": "Chronological sample with explicit limitations.",
@@ -392,6 +397,146 @@ def _no_trade(accountability: EconomicDecisionAccountability) -> AutonomousTurn:
         reasoning_summary="Evidence scope and limitations are explicit.",
         economic_accountability=accountability,
     )
+
+
+def _process_observation_with_prior_gap() -> dict[str, object]:
+    observation = _process_observation(0)
+    observation["information_quality_obligations"] = {
+        "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+        "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
+        "sleeves": {
+            "REGULAR_SLEEVE": {
+                "decision_scope": "INCOMPLETE_SEARCH",
+                "unresolved_gaps": [
+                    {
+                        "gap_id": "fresh-chain",
+                        "classification": "TEMPORARILY_UNAVAILABLE",
+                        "required_information": "Fresh executable option chain.",
+                        "expected_source": "IBKR PAPER",
+                        "retry_trigger": "Next authenticated regular session.",
+                        "impact": "Global cash comparison remains unsupported.",
+                        "repeated_count": 2,
+                        "first_cycle_id": "cycle-1",
+                        "latest_cycle_id": "cycle-2",
+                    }
+                ],
+                "prior_method_identities": ["BREAKOUT"],
+                "prior_sources": ["IBKR PAPER"],
+            }
+        },
+    }
+    return observation
+
+
+def test_relabeling_same_method_does_not_satisfy_prior_information_gap():
+    policy = build_economic_feedback_policy(
+        _projection(), _process_observation_with_prior_gap()
+    )
+    gap = _gap("TEMPORARILY_UNAVAILABLE", gap_id="fresh-chain")
+    turn = _no_trade(
+        _quality_accountability(
+            gap=gap,
+            evidence_refs=("bundle:market_data_snapshot",),
+            method_names=("BREAKOUT_V2",),
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        turn, policy, bundle=_bundle()
+    ) == "INFORMATION_GAP_FOLLOWUP_REQUIRED:REGULAR_SLEEVE:fresh-chain"
+
+
+@pytest.mark.parametrize(
+    ("gap", "method_names", "primary_sources", "history"),
+    [
+        (
+            _gap("TEMPORARILY_UNAVAILABLE", gap_id="fresh-chain").model_copy(
+                update={"acquisition_attempt_refs": ["chain-retry"]}
+            ),
+            ("BREAKOUT_V2",),
+            ("IBKR PAPER",),
+            [_research_result("chain-retry", symbols=["SPY"])],
+        ),
+        (
+            _gap("OWNER_OR_PROVIDER_REQUIRED", gap_id="fresh-chain"),
+            ("BREAKOUT_V2",),
+            ("IBKR PAPER",),
+            [],
+        ),
+        (
+            _gap(
+                "NOT_ECONOMIC_TO_ACQUIRE",
+                gap_id="fresh-chain",
+                rationale="Signal decay exceeds the maximum value of the delayed chain.",
+            ),
+            ("BREAKOUT_V2",),
+            ("IBKR PAPER",),
+            [],
+        ),
+        (
+            _gap("TEMPORARILY_UNAVAILABLE", gap_id="fresh-chain"),
+            ("MEAN_REVERSION",),
+            ("IBKR PAPER",),
+            [],
+        ),
+        (
+            _gap("TEMPORARILY_UNAVAILABLE", gap_id="fresh-chain"),
+            ("BREAKOUT_V2",),
+            ("ALTERNATIVE_PRIMARY_SOURCE",),
+            [],
+        ),
+    ],
+)
+def test_prior_gap_accepts_material_acquisition_transition_method_or_source_change(
+    gap, method_names, primary_sources, history
+):
+    policy = build_economic_feedback_policy(
+        _projection(), _process_observation_with_prior_gap()
+    )
+    turn = _no_trade(
+        _quality_accountability(
+            gap=gap,
+            evidence_refs=("bundle:market_data_snapshot",),
+            method_names=method_names,
+            primary_sources=primary_sources,
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        turn, policy, history=history, bundle=_bundle()
+    ) is None
+
+
+def test_closed_regular_prior_gap_does_not_block_continuous_assessment():
+    policy = build_economic_feedback_policy(
+        _projection(), _process_observation_with_prior_gap()
+    )
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot",),
+        method_names=("MEAN_REVERSION",),
+    )
+    regular_payload = accountability.sleeves[0].model_dump(mode="python")
+    regular_payload.update(
+        {
+            "availability": "CLOSED",
+            "decision_scope": "SESSION_UNAVAILABLE",
+            "quality_verdict": "INSUFFICIENT",
+            "cash_baseline_assessment": "UNRESOLVED",
+            "information_gaps": [
+                _gap("TEMPORARILY_UNAVAILABLE", gap_id="regular-session")
+            ],
+        }
+    )
+    regular = SleeveEconomicAccountability.model_validate(regular_payload)
+    turn = _no_trade(
+        accountability.model_copy(
+            update={"sleeves": [regular, accountability.sleeves[1]]}
+        )
+    )
+
+    assert validate_economic_feedback_turn(
+        turn, policy, bundle=_bundle()
+    ) is None
 
 
 def test_quality_evidence_refs_require_successful_current_result_or_allowed_bundle_ref():
