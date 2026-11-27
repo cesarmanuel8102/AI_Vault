@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+def hive_research_prior() -> dict[str, Any]:
+    """Return a bounded snapshot of QC HIVE evidence, including failures.
+
+    The runtime deliberately does not read the external HIVE tree.  Source
+    paths and hashes make the snapshot auditable while keeping production
+    deterministic and portable.
+    """
+
+    return {
+        "prior_id": "QUANTCONNECT_HIVE_EVIDENCE_V1",
+        "authority": "ADVISORY_NON_BINDING",
+        "evidence_scope": "HISTORICAL_BACKTEST_AND_PAPER_OBSERVATION",
+        "current_executable_evidence": False,
+        "grants_broker_authority": False,
+        "requires_strategy": False,
+        "requires_instrument": False,
+        "requires_trade": False,
+        "decision_use": (
+            "MODEL_MAY_WEIGH_CHALLENGE_IGNORE_COMBINE_OR_SUPERSEDE_WITH_CURRENT_EVIDENCE"
+        ),
+        "catalog_as_of": "2026-11-27",
+        "entries": [
+            {
+                "method_family": "BPE_EARNINGS_BULL_PUT",
+                "status": "PROMISING",
+                "evidence": (
+                    "The cost-aware HIVE validation recorded 14 earnings bull-put trades "
+                    "and positive telemetry, but the sample is small and event/contract "
+                    "availability produced many legitimate no-trades."
+                ),
+                "limitations": [
+                    "SMALL_SAMPLE",
+                    "EVENT_TIME_AND_OPTION_CHAIN_DEPENDENT",
+                    "NOT_A_CURRENT_SIGNAL",
+                ],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "phase381c2_hive_on_aggregator_is_oos_stress_current_validation_2026-06-29.json"
+                ),
+                "source_sha256": "cc702d94ff21e48801075733c0ed05e2c842b130f1e2a8044299e49302293f50",
+            },
+            {
+                "method_family": "ETF_4H_15M_STRUCTURE",
+                "status": "INCONCLUSIVE",
+                "evidence": (
+                    "The ETF sleeve contributed trades in aggregate HIVE tests, but isolated "
+                    "live-paper activity and causal attribution were insufficient to establish "
+                    "a standalone edge."
+                ),
+                "limitations": ["AGGREGATE_ATTRIBUTION", "LIMITED_LIVE_ACTIVITY"],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "trading_hive_canonical_registry_2026-07-07.json"
+                ),
+                "source_sha256": "8aca69f40a4e18e0afdd285158b7b6c8d3befe225afcd2e4c1b804de388004b7",
+            },
+            {
+                "method_family": "P62_FUTURES_ORB",
+                "status": "REJECTED",
+                "evidence": (
+                    "A live loss was reproduced in QC and no P62 quality gate was promoted; "
+                    "the deployment was retained only for trace evidence."
+                ),
+                "limitations": ["REPRODUCED_LIVE_LOSS", "NO_QUALITY_GATE"],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "trading_hive_canonical_registry_2026-07-07.json"
+                ),
+                "source_sha256": "8aca69f40a4e18e0afdd285158b7b6c8d3befe225afcd2e4c1b804de388004b7",
+            },
+            {
+                "method_family": "LIQUID_LARGE_STRUCTURAL",
+                "status": "REJECTED",
+                "evidence": (
+                    "The attractive aggregate result did not persist in the isolated OOS slice: "
+                    "return 0.089% with Sharpe -1.899 and only five liquid-large trades."
+                ),
+                "limitations": ["OOS_DEGRADATION", "LOW_TRADE_COUNT"],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "phase393_liquid_large_structural_hive_integration_qc_2026-07-08.json"
+                ),
+                "source_sha256": "c418a899b49c4d5abea43ed7de9ae9c14ac025ee5a637bcd68d2b251826dbdaa",
+            },
+            {
+                "method_family": "PEAD_POSITIVE_GAP_LONG_H5",
+                "status": "PROMISING",
+                "evidence": (
+                    "PEAD improved aggregate historical results and produced a small candidate "
+                    "sample; it remains event-dependent and requires prospective confirmation."
+                ),
+                "limitations": ["SMALL_SAMPLE", "PROSPECTIVE_CONFIRMATION_REQUIRED"],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "phase397b_equity_pead_hive_ablation_qc_2026-07-09.json"
+                ),
+                "source_sha256": "b859e324eb5c3fb58b601c38d0a30c2851947e4c1a06a05726a34722db542642",
+            },
+            {
+                "method_family": "HIVE_AGGREGATE_LIVE_PAPER",
+                "status": "LIVE_PAPER_NEGATIVE",
+                "evidence": (
+                    "The latest paper monitor was running and active but showed negative net "
+                    "performance; historical component backtests must not override this result."
+                ),
+                "net_pnl_usd": -905.506983,
+                "account_net_profit_usd": -506.93,
+                "limitations": ["PAPER_NOT_LIVE_CAPITAL", "COMPONENT_ATTRIBUTION_INCOMPLETE"],
+                "source_path": (
+                    "tmp_agent/strategies/mean_reversion_eq/"
+                    "qc_hive_live_paper_status_latest.json"
+                ),
+                "source_sha256": "ba62c06edab893483cd8b8eba50abe4538d0f8f23ab43449025474c2b4a95a88",
+            },
+        ],
+        "execution_rule": (
+            "Never treat this catalog as a live signal. Revalidate current regime, quote, "
+            "liquidity, costs, exact contract, and IBKR feasibility before proposing an order."
+        ),
+    }
+
