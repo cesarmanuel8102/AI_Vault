@@ -2,12 +2,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+from pydantic import ValidationError
+
 from ibkr_paper_30d.autonomous_research import (
     AutonomousPositionAction,
     AutonomousTradeProposal,
     AutonomousTurn,
     AutonomousTurnMode,
     EconomicDecisionAccountability,
+    InformationGapAcquisition,
+    MethodFamilyResearchAssessment,
     SleeveEconomicAccountability,
 )
 from ibkr_paper_30d.economic_feedback import (
@@ -118,6 +123,142 @@ def _proposal(family: str, sleeve: CapitalSleeve) -> AutonomousTradeProposal:
         confidence="0.55",
         capital_sleeve=sleeve,
     )
+
+
+def _gap(
+    classification: str,
+    *,
+    gap_id: str = "fresh-option-chain",
+    rationale: str | None = None,
+) -> InformationGapAcquisition:
+    return InformationGapAcquisition(
+        gap_id=gap_id,
+        classification=classification,
+        required_information="Current option chain with executable bid and ask.",
+        instrument_scope="SPY listed equity options",
+        timeframe="Current regular session",
+        history_depth="Current chain plus 60 trading days",
+        resolution="Per contract quote and daily history",
+        freshness_requirement="No older than 30 seconds",
+        decision_impact="Determines whether an option structure beats stock and cash after costs.",
+        expected_source="Authenticated IBKR PAPER research tool",
+        acquisition_attempt_refs=[],
+        observed_failure_codes=[],
+        alternative_sources_attempted=[],
+        retry_trigger="At the next authenticated regular session cycle.",
+        unresolved_consequence="Cannot establish global cash dominance for the regular sleeve.",
+        value_of_information_rationale=rationale,
+    )
+
+
+@pytest.mark.parametrize(
+    "classification",
+    [
+        "OBTAINABLE_NOW",
+        "TEMPORARILY_UNAVAILABLE",
+        "OWNER_OR_PROVIDER_REQUIRED",
+        "NOT_ECONOMIC_TO_ACQUIRE",
+    ],
+)
+def test_information_gap_contract_accepts_each_exact_classification(classification):
+    rationale = (
+        "The expected signal decay and data cost exceed the maximum decision value."
+        if classification == "NOT_ECONOMIC_TO_ACQUIRE"
+        else None
+    )
+
+    gap = _gap(classification, rationale=rationale)
+
+    assert gap.classification == classification
+    assert gap.required_information.startswith("Current option chain")
+
+
+def test_not_economic_gap_requires_value_of_information_rationale():
+    with pytest.raises(ValidationError, match="value_of_information_rationale"):
+        _gap("NOT_ECONOMIC_TO_ACQUIRE")
+
+
+def test_session_unavailable_requires_exact_deferred_information_gap():
+    now = datetime(2026, 11, 27, 22, 0, tzinfo=timezone.utc)
+    payload = {
+        "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE,
+        "availability": "CLOSED",
+        "strongest_alternatives_examined": [],
+        "no_identifiable_candidate": True,
+        "incomplete_evidence": ["Regular session is closed."],
+        "evidence_as_of_utc": now,
+        "staleness_condition": "Regular session opens.",
+        "next_recheck_trigger": "Next authenticated regular session.",
+        "methodology_assessment": "INSUFFICIENT_EVIDENCE",
+        "decision_scope": "SESSION_UNAVAILABLE",
+        "quality_verdict": "INSUFFICIENT",
+        "cash_baseline_assessment": "UNRESOLVED",
+    }
+
+    with pytest.raises(ValidationError, match="SESSION_UNAVAILABLE"):
+        SleeveEconomicAccountability.model_validate(payload)
+
+    valid = SleeveEconomicAccountability.model_validate(
+        {**payload, "information_gaps": [_gap("TEMPORARILY_UNAVAILABLE")]}
+    )
+    assert valid.information_gaps[0].retry_trigger.startswith("At the next")
+
+
+def test_information_quality_schema_is_identical_for_both_sleeves():
+    now = datetime(2026, 11, 27, 22, 0, tzinfo=timezone.utc)
+
+    def sleeve(capital_sleeve: CapitalSleeve) -> SleeveEconomicAccountability:
+        return SleeveEconomicAccountability(
+            capital_sleeve=capital_sleeve,
+            availability="AVAILABLE",
+            strongest_alternatives_examined=[],
+            no_identifiable_candidate=True,
+            incomplete_evidence=["A second method family remains untested."],
+            evidence_as_of_utc=now,
+            staleness_condition="New evidence is acquired.",
+            next_recheck_trigger="Next autonomous cycle.",
+            methodology_assessment="ADAPT",
+            methodology_change="Test a materially different method family.",
+            decision_scope="INCOMPLETE_SEARCH",
+            quality_verdict="INSUFFICIENT",
+            cash_baseline_assessment="UNRESOLVED",
+            instrument_families_examined=["ETF"],
+            symbols_examined=["SPY"],
+            method_family_assessments=[
+                MethodFamilyResearchAssessment(
+                    method_family="MEAN_REVERSION",
+                    conclusion="No current candidate survived the initial screen.",
+                    evidence_refs=["screen-1"],
+                    after_cost_evidence="MODELED",
+                )
+            ],
+            primary_sources_used=["IBKR PAPER"],
+            executable_sources_used=[],
+            after_cost_evidence="MODELED",
+            sample_size_summary="One current screen; no global inference.",
+            quality_limitations=["No executable candidate quote."],
+            information_gaps=[_gap("OBTAINABLE_NOW")],
+        )
+
+    accountability = EconomicDecisionAccountability(
+        sleeves=[
+            sleeve(CapitalSleeve.REGULAR_SLEEVE),
+            sleeve(CapitalSleeve.CONTINUOUS_SLEEVE),
+        ],
+        aggregate_assessment="Both sleeves use one information-quality schema.",
+    )
+
+    assert {
+        tuple(item.model_dump(mode="json").keys()) for item in accountability.sleeves
+    } == {tuple(accountability.sleeves[0].model_dump(mode="json").keys())}
+
+
+def test_information_quality_preserves_timezone_requirement():
+    regular = _accountability().sleeves[0].model_dump(mode="python")
+    regular["evidence_as_of_utc"] = datetime(2026, 11, 27, 22, 0)
+
+    with pytest.raises(ValidationError, match="timezone-aware"):
+        SleeveEconomicAccountability.model_validate(regular)
 
 
 def _trade_turn(family: str, sleeve: CapitalSleeve) -> AutonomousTurn:

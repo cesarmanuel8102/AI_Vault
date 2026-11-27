@@ -189,6 +189,22 @@ def test_prompt_requests_stable_model_authored_method_family_without_prescribing
     assert payload["mandate"]["predefined_strategy_family"] is False
 
 
+def test_prompt_requires_acquisition_or_exact_actionable_information_gap():
+    value = bundle()
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    contract = payload["output_contract"]["economic_accountability"]
+
+    assert "OBTAINABLE_NOW" in contract
+    assert "OWNER_OR_PROVIDER_REQUIRED" in contract
+    assert "exact field or dataset" in contract
+    assert "METHOD_FAMILY_ONLY" in contract
+    assert "GLOBAL_OPPORTUNITY_SET" in contract
+    assert "SESSION_UNAVAILABLE" in contract
+    assert "does not require a trade" in contract
+    assert payload["mandate"]["predefined_strategy_family"] is False
+
+
 def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():
     value = bundle()
     payload = CodexAutonomousCLIProvider._prompt_payload(

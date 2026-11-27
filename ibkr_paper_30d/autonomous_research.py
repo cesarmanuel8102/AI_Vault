@@ -813,6 +813,61 @@ class EconomicCandidateAssessment(BaseModel, frozen=True):
         return value.strip()
 
 
+class MethodFamilyResearchAssessment(BaseModel, frozen=True):
+    """Evidence-backed conclusion for one model-selected method family."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    method_family: str = Field(min_length=1, max_length=96)
+    conclusion: str = Field(min_length=1)
+    evidence_refs: list[str] = Field(default_factory=list)
+    after_cost_evidence: Literal["NONE", "MODELED", "EXECUTABLE"] = "NONE"
+
+    @field_validator("method_family")
+    @classmethod
+    def normalize_method_family(cls, value: str) -> str:
+        return value.strip()
+
+
+class InformationGapAcquisition(BaseModel, frozen=True):
+    """One exact decision-relevant information need and its acquisition state."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gap_id: str = Field(min_length=1, max_length=128)
+    classification: Literal[
+        "OBTAINABLE_NOW",
+        "TEMPORARILY_UNAVAILABLE",
+        "OWNER_OR_PROVIDER_REQUIRED",
+        "NOT_ECONOMIC_TO_ACQUIRE",
+    ]
+    required_information: str = Field(min_length=1)
+    instrument_scope: str = Field(min_length=1)
+    timeframe: str = Field(min_length=1)
+    history_depth: str = Field(min_length=1)
+    resolution: str = Field(min_length=1)
+    freshness_requirement: str = Field(min_length=1)
+    decision_impact: str = Field(min_length=1)
+    expected_source: str = Field(min_length=1)
+    acquisition_attempt_refs: list[str] = Field(default_factory=list)
+    observed_failure_codes: list[str] = Field(default_factory=list)
+    alternative_sources_attempted: list[str] = Field(default_factory=list)
+    retry_trigger: str = Field(min_length=1)
+    unresolved_consequence: str = Field(min_length=1)
+    value_of_information_rationale: str | None = None
+
+    @model_validator(mode="after")
+    def validate_value_of_information(self) -> "InformationGapAcquisition":
+        if (
+            self.classification == "NOT_ECONOMIC_TO_ACQUIRE"
+            and not str(self.value_of_information_rationale or "").strip()
+        ):
+            raise ValueError(
+                "NOT_ECONOMIC_TO_ACQUIRE requires value_of_information_rationale"
+            )
+        return self
+
+
 class SleeveEconomicAccountability(BaseModel, frozen=True):
     """Model-authored economic evidence for one independently funded sleeve."""
 
@@ -833,6 +888,29 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
         "PRODUCTIVE", "ADAPT", "INSUFFICIENT_EVIDENCE"
     ]
     methodology_change: str | None = None
+    decision_scope: Literal[
+        "GLOBAL_OPPORTUNITY_SET",
+        "METHOD_FAMILY_ONLY",
+        "INCOMPLETE_SEARCH",
+        "SESSION_UNAVAILABLE",
+    ] = "INCOMPLETE_SEARCH"
+    quality_verdict: Literal["SUFFICIENT", "LIMITED", "INSUFFICIENT"] = (
+        "INSUFFICIENT"
+    )
+    cash_baseline_assessment: Literal[
+        "DOMINATES", "NOT_DOMINANT", "UNRESOLVED", "NOT_APPLICABLE"
+    ] = "UNRESOLVED"
+    instrument_families_examined: list[str] = Field(default_factory=list)
+    symbols_examined: list[str] = Field(default_factory=list)
+    method_family_assessments: list[MethodFamilyResearchAssessment] = Field(
+        default_factory=list
+    )
+    primary_sources_used: list[str] = Field(default_factory=list)
+    executable_sources_used: list[str] = Field(default_factory=list)
+    after_cost_evidence: Literal["NONE", "MODELED", "EXECUTABLE"] = "NONE"
+    sample_size_summary: str = "UNDECLARED_LEGACY"
+    quality_limitations: list[str] = Field(default_factory=list)
+    information_gaps: list[InformationGapAcquisition] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_accountability(self) -> "SleeveEconomicAccountability":
@@ -856,6 +934,15 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
             )
         if self.methodology_assessment == "ADAPT" and not self.methodology_change:
             raise ValueError("ADAPT requires methodology_change")
+        if self.decision_scope == "SESSION_UNAVAILABLE":
+            if self.availability == "AVAILABLE":
+                raise ValueError(
+                    "SESSION_UNAVAILABLE cannot accompany AVAILABLE sleeve"
+                )
+            if not self.information_gaps:
+                raise ValueError(
+                    "SESSION_UNAVAILABLE requires an exact deferred information gap"
+                )
         return self
 
 
@@ -2244,7 +2331,20 @@ class CodexAutonomousCLIProvider:
                     "and identifiable alternatives a stable method_family name selected by you. "
                     "Reuse that name for materially equivalent methods; do not rename a method "
                     "merely to evade its measured history. This classification is descriptive and "
-                    "does not prescribe a strategy."
+                    "does not prescribe a strategy. For each sleeve also declare decision_scope as "
+                    "GLOBAL_OPPORTUNITY_SET, METHOD_FAMILY_ONLY, INCOMPLETE_SEARCH, or "
+                    "SESSION_UNAVAILABLE and provide the structured information-quality fields. "
+                    "A method-family rejection is not a global cash comparison. Set "
+                    "cash_baseline_assessment to DOMINATES only with GLOBAL_OPPORTUNITY_SET scope. "
+                    "Do not merely say information is missing: acquire every OBTAINABLE_NOW item "
+                    "or record an exact information gap containing the exact field or dataset, "
+                    "instrument scope, timeframe, history depth, resolution, freshness, decision "
+                    "impact, expected source, attempts and failure codes, alternatives, retry "
+                    "trigger, and unresolved consequence. Use OWNER_OR_PROVIDER_REQUIRED only for "
+                    "a precise capability, entitlement, dataset, or credential the host cannot "
+                    "supply. When the regular session is closed, use SESSION_UNAVAILABLE with the "
+                    "exact evidence to collect and retry trigger while assessing the continuous "
+                    "sleeve independently. This discipline does not require a trade."
                 ),
                 "economic_feedback_policy": (
                     "workspace_context.economic_feedback_policy is host-enforced process discipline. "
