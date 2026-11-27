@@ -287,12 +287,12 @@ def test_strict_schema_encodes_dynamic_research_arguments_as_json_string() -> No
     assert "JSON object" in arguments["description"]
 
 
-def test_strict_schema_limits_each_research_batch_to_sixteen_requests() -> None:
+def test_strict_schema_limits_each_research_batch_to_eight_requests() -> None:
     schema = CodexAutonomousCLIProvider.strict_output_schema()
 
     research_requests = schema["properties"]["research_requests"]
 
-    assert research_requests["maxItems"] == 16
+    assert research_requests["maxItems"] == 8
 
 
 def test_strict_schema_and_prompt_expose_neutral_continuity_authority() -> None:
@@ -869,7 +869,7 @@ def test_autonomous_codex_decodes_strict_research_arguments() -> None:
     }
 
 
-def test_autonomous_codex_invocation_enables_live_search_and_max_reasoning():
+def test_autonomous_codex_invocation_enables_live_search_and_high_reasoning():
     value = bundle()
     captured = {}
 
@@ -910,7 +910,7 @@ def test_autonomous_codex_invocation_enables_live_search_and_max_reasoning():
     assert "--search" in command
     assert command.index("--search") < command.index("exec")
     assert command[command.index("--model") + 1] == "gpt-5.6-sol"
-    assert 'model_reasoning_effort="max"' in command
+    assert 'model_reasoning_effort="high"' in command
     assert turn.decision.value == "NO_TRADE"
     prompt_payload = json.loads(captured["input"])
     assert prompt_payload["mandate"]["objective"].startswith("Maximize terminal experimental PAPER equity")
@@ -1415,7 +1415,7 @@ def test_oversized_research_batch_is_returned_to_codex_for_prioritized_repair():
     def runner(command, **kwargs):
         prompts.append(json.loads(kwargs["input"]))
         output_path = command[command.index("--output-last-message") + 1]
-        request_count = 17 if len(prompts) == 1 else 16
+        request_count = 9 if len(prompts) == 1 else 8
         Path(output_path).write_text(
             json.dumps(
                 {
@@ -1454,12 +1454,12 @@ def test_oversized_research_batch_is_returned_to_codex_for_prioritized_repair():
         request(value), value, [], [{"tool": "MARKET_SCANNER"}]
     )
 
-    assert len(turn.research_requests) == 16
+    assert len(turn.research_requests) == 8
     assert len(prompts) == 2
-    assert prompts[0]["output_contract"]["maximum_research_requests_per_turn"] == 16
+    assert prompts[0]["output_contract"]["maximum_research_requests_per_turn"] == 8
     repair = prompts[1]["semantic_repair"]
     assert any(
-        "at most 16 items" in error["message"]
+        "at most 8 items" in error["message"]
         for error in repair["validation_errors"]
     )
     assert provider.last_failure_code is None

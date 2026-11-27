@@ -170,7 +170,7 @@ def test_phase_and_latency_target_are_derived_from_exact_option_request() -> Non
     assert phase.trigger_request_id == "activate-exact-aapl-option"
 
 
-def test_option_bag_gets_sixty_second_target_and_discovery_keeps_max_reasoning() -> None:
+def test_option_bag_gets_sixty_second_target_and_discovery_caps_reasoning_high() -> None:
     candidate = AutonomousTradeProposal.model_validate(
         {
             **_proposal(symbol="SPY").model_dump(mode="json"),
@@ -187,7 +187,7 @@ def test_option_bag_gets_sixty_second_target_and_discovery_keeps_max_reasoning()
     history = [{"type": "model_turn", "payload": {"research_requests": [request.model_dump(mode="json")]}}]
 
     assert decision_phase_from_history(history).latency_target_seconds == 60
-    assert reasoning_effort_for_phase(ResearchPhase.DISCOVERY, "max") == "max"
+    assert reasoning_effort_for_phase(ResearchPhase.DISCOVERY, "max") == "high"
     assert reasoning_effort_for_phase(ResearchPhase.FAST_ACTIVATION, "max") == "medium"
     assert native_search_enabled_for_phase(ResearchPhase.DISCOVERY) is True
     assert native_search_enabled_for_phase(ResearchPhase.FAST_ACTIVATION) is False

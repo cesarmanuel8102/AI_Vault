@@ -2495,6 +2495,7 @@ def run_day1_launch(config: Day1LaunchConfig, dependencies: LaunchDependencies) 
                         "AUTONOMOUS_SERVICE_CONSTRUCTION_BLOCK",
                         details={"service_reason_codes": reason_codes},
                     ) from exc
+                _bind_writer_runtime_safety_checks(writer, service)
                 if multi_universe_stores is not None:
                     from .production_continuity_runtime import (
                         inject_multi_universe_runtime_authority,
@@ -2806,6 +2807,19 @@ def _default_continuity_uncertainty(db: Database) -> tuple[str, ...]:
         if status == "UNCERTAIN":
             reasons.append("CONTINUITY_ORDER_STATE_UNCERTAIN")
     return tuple(dict.fromkeys(reasons))
+
+
+def _bind_writer_runtime_safety_checks(writer: Any, service: Any) -> None:
+    engine = getattr(writer, "model_execution_engine", None)
+    bind = getattr(engine, "bind_runtime_safety_checks", None)
+    fresh = getattr(service, "_fresh_execution_safety", None)
+    operator = getattr(service, "_fresh_operator_controls", None)
+    if not callable(bind) or not callable(fresh) or not callable(operator):
+        raise LaunchError("WRITER_RUNTIME_SAFETY_BINDING_UNAVAILABLE")
+    bind(
+        fresh_safety_check=fresh,
+        operator_control_check=operator,
+    )
 
 
 def _default_dependencies() -> LaunchDependencies:

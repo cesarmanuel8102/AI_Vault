@@ -3317,6 +3317,23 @@ def test_day1_launch_passes_after_v3_migrated_to_v4(tmp_path: Path) -> None:
         run_day1_launch(ctx.config, ctx.dependencies)
 
 
+def test_day1_launch_binds_writer_safety_checks_to_constructed_service() -> None:
+    from ibkr_paper_30d.day1_launch import _bind_writer_runtime_safety_checks
+
+    service = Mock()
+    service._fresh_execution_safety.return_value = ("FRESH_BLOCK",)
+    service._fresh_operator_controls.return_value = ("OPERATOR_BLOCK",)
+    writer = Mock()
+    writer.model_execution_engine = Mock()
+
+    _bind_writer_runtime_safety_checks(writer, service)
+
+    writer.model_execution_engine.bind_runtime_safety_checks.assert_called_once()
+    kwargs = writer.model_execution_engine.bind_runtime_safety_checks.call_args.kwargs
+    assert kwargs["fresh_safety_check"]("NEW_TRADE") == ("FRESH_BLOCK",)
+    assert kwargs["operator_control_check"]() == ("OPERATOR_BLOCK",)
+
+
 def test_day1_launch_blocks_on_corrupt_v4_migration(tmp_path: Path) -> None:
     """A partially-migrated v4 table must block launch safely."""
     from ibkr_paper_30d.continuity_schema import (

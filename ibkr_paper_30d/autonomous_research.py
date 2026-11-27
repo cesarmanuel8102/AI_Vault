@@ -904,7 +904,7 @@ class AutonomousTurn(BaseModel, frozen=True):
 
     mode: AutonomousTurnMode
     research_requests: list[ResearchRequest] = Field(
-        default_factory=list, max_length=16
+        default_factory=list, max_length=MAX_RESEARCH_REQUESTS_PER_TURN
     )
     decision: TraderDecision | None = None
     proposal: AutonomousTradeProposal | None = None

@@ -748,6 +748,38 @@ def test_v4_writer_factory_wires_path_scoped_sleeve_authority(
     )
 
 
+def test_lazy_production_model_engine_uses_bound_runtime_safety_checks(
+    tmp_path,
+) -> None:
+    from ibkr_paper_30d.continuity_schema import install_continuity_schema_v4
+    from ibkr_paper_30d.persistence import Database
+    from ibkr_paper_30d.production_continuity_runtime import (
+        _LazyProductionModelEngine,
+    )
+    from ibkr_paper_30d.successor_schema import install_successor_schema_v2
+
+    db_path = tmp_path / "runtime.sqlite3"
+    with Database.open(db_path) as db:
+        install_successor_schema_v2(db)
+        install_continuity_schema_v4(db)
+    engine = _LazyProductionModelEngine(db_path=db_path, toolbox=object())
+    mechanics = engine._load().mechanics
+    assert mechanics._fresh_safety_reasons("NEW_TRADE") == (
+        "FRESH_SAFETY_CHECK_REQUIRED",
+    )
+    assert mechanics._operator_control_reasons() == (
+        "FRESH_OPERATOR_CONTROL_CHECK_REQUIRED",
+    )
+
+    engine.bind_runtime_safety_checks(
+        fresh_safety_check=lambda scope: (f"FRESH:{scope}",),
+        operator_control_check=lambda: ("OPERATOR_BLOCK",),
+    )
+
+    assert mechanics._fresh_safety_reasons("NEW_TRADE") == ("FRESH:NEW_TRADE",)
+    assert mechanics._operator_control_reasons() == ("OPERATOR_BLOCK",)
+
+
 def test_path_scoped_sleeve_reservation_reuses_transaction_database(
     tmp_path, monkeypatch
 ) -> None:

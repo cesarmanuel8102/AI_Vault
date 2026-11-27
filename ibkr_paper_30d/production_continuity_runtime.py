@@ -1897,8 +1897,22 @@ class _LazyProductionModelEngine:
         self.db_path = Path(db_path)
         self.toolbox = toolbox
         self.final_write_authority_required = bool(final_write_authority_required)
+        self.fresh_safety_check: Callable[[str], tuple[str, ...]] | None = None
+        self.operator_control_check: Callable[[], tuple[str, ...]] | None = None
         self.db = None
         self.engine = None
+
+    def bind_runtime_safety_checks(
+        self,
+        *,
+        fresh_safety_check: Callable[[str], tuple[str, ...]],
+        operator_control_check: Callable[[], tuple[str, ...]],
+    ) -> None:
+        self.fresh_safety_check = fresh_safety_check
+        self.operator_control_check = operator_control_check
+        if self.engine is not None:
+            self.engine.mechanics.fresh_safety_check = fresh_safety_check
+            self.engine.mechanics.operator_control_check = operator_control_check
 
     def _load(self) -> Any:
         if self.engine is None:
@@ -1913,8 +1927,8 @@ class _LazyProductionModelEngine:
                 self.toolbox,
                 armed=True,
                 database=self.db,
-                fresh_safety_check=lambda scope: (),
-                operator_control_check=lambda: (),
+                fresh_safety_check=self.fresh_safety_check,
+                operator_control_check=self.operator_control_check,
                 continuity_binding_service=ContinuityBindingService(self.db, store),
                 final_write_authority_required=(self.final_write_authority_required),
             )

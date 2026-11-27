@@ -125,3 +125,5 @@ state/ibkr_paper_30d/reports/autonomy_epoch_manifest.json
 
 .worktrees/
 
+audit_reports/secrets_report.csv
+audit_reports/secrets_report.json
