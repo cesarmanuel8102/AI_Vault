@@ -396,6 +396,71 @@ class MultiUniverseAuthorityStore:
         )
         return self._receipt(regular, continuous, economic_authorization, False)
 
+    def renew_economic_horizon_in_transaction(
+        self,
+        *,
+        amendment_id: str,
+        economic_authorization: OwnerEconomicRiskAuthorization,
+    ) -> AuthorityBindingReceipt:
+        """Extend time authority without changing capital, policy, or lineage."""
+
+        if not self.db.connection.in_transaction:
+            raise MultiUniverseAuthorityError("ATOMIC_AUTHORITY_AMENDMENT_REQUIRED")
+        amendment_id = str(amendment_id).strip()
+        if not amendment_id:
+            raise MultiUniverseAuthorityError("AUTHORITY_AMENDMENT_ID_REQUIRED")
+        current, current_economic = self._current()
+        if current_economic is None or set(current) != {
+            CapitalSleeve.REGULAR_SLEEVE,
+            CapitalSleeve.CONTINUOUS_SLEEVE,
+        }:
+            raise MultiUniverseAuthorityError("AUTHORITY_AMENDMENT_BASE_REQUIRED")
+        regular = current[CapitalSleeve.REGULAR_SLEEVE]
+        continuous = current[CapitalSleeve.CONTINUOUS_SLEEVE]
+        if current_economic == economic_authorization:
+            return self._receipt(regular, continuous, economic_authorization, True)
+        preserved_fields = (
+            "owner_id",
+            "policy_version",
+            "regular_allocation_usd",
+            "extended_allocation_usd",
+            "maximum_liability_ratio",
+            "daily_loss_limit_usd",
+            "drawdown_limit_usd",
+            "successor_definition_sha256",
+        )
+        if (
+            economic_authorization.authorization_id != amendment_id
+            or any(
+                getattr(economic_authorization, field)
+                != getattr(current_economic, field)
+                for field in preserved_fields
+            )
+            or economic_authorization.regular_allocation_usd
+            != regular.authorized_principal_usd
+            or economic_authorization.extended_allocation_usd
+            != continuous.authorized_principal_usd
+            or economic_authorization.issued_at_utc
+            < current_economic.expires_at_utc
+            or economic_authorization.expires_at_utc
+            <= current_economic.expires_at_utc
+        ):
+            raise MultiUniverseAuthorityError("ECONOMIC_AUTHORITY_RENEWAL_INVALID")
+        self._insert(
+            table="owner_economic_risk_authorization_events",
+            authority_column="authorization_id",
+            authority_value=economic_authorization.authorization_id,
+            event_type=self.ECONOMIC_AMENDMENT_EVENT,
+            schema=self.ECONOMIC_SCHEMA,
+            payload={
+                "amendment_id": amendment_id,
+                "prior_authorization_sha256": current_economic.sha256,
+                "authorization": economic_authorization.model_dump(mode="json"),
+                "authorization_sha256": economic_authorization.sha256,
+            },
+        )
+        return self._receipt(regular, continuous, economic_authorization, False)
+
     @staticmethod
     def _receipt(
         regular: SleeveAuthorityDefinition,

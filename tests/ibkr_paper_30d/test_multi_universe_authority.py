@@ -308,3 +308,70 @@ def test_capital_authority_amendment_rejects_broken_lineage(tmp_path) -> None:
                 sleeve_authorities=(changed, continuous),
                 economic_authorization=economic,
             )
+
+
+def test_economic_horizon_renewal_preserves_capital_and_lineage(tmp_path) -> None:
+    regular, continuous, economic = _authorities()
+    target = _target(regular, continuous, economic)
+    renewed = economic.model_copy(
+        update={
+            "authorization_id": "owner-horizon-renewal-20261127",
+            "issued_at_utc": economic.expires_at_utc + timedelta(seconds=5),
+            "expires_at_utc": economic.expires_at_utc + timedelta(days=30),
+        }
+    )
+    with _open(tmp_path / "renew.sqlite3") as db:
+        store = MultiUniverseAuthorityStore(db)
+        store.bind(
+            target=target,
+            sleeve_authorities=(regular, continuous),
+            economic_authorization=economic,
+        )
+        with db.transaction():
+            first = store.renew_economic_horizon_in_transaction(
+                amendment_id="owner-horizon-renewal-20261127",
+                economic_authorization=renewed,
+            )
+        with db.transaction():
+            retry = store.renew_economic_horizon_in_transaction(
+                amendment_id="owner-horizon-renewal-20261127",
+                economic_authorization=renewed,
+            )
+
+        assert first.idempotent is False
+        assert retry.idempotent is True
+        assert store.sleeve_authority(CapitalSleeve.REGULAR_SLEEVE) == regular
+        assert store.sleeve_authority(CapitalSleeve.CONTINUOUS_SLEEVE) == continuous
+        assert store.economic_authorization() == renewed
+        roots = store.authority_lineage_roots()
+        assert roots[CapitalSleeve.REGULAR_SLEEVE.value] == regular.sha256
+        assert roots[CapitalSleeve.CONTINUOUS_SLEEVE.value] == continuous.sha256
+        assert roots["ECONOMIC"] == economic.sha256
+
+
+def test_economic_horizon_renewal_rejects_changed_risk_policy(tmp_path) -> None:
+    regular, continuous, economic = _authorities()
+    target = _target(regular, continuous, economic)
+    changed = economic.model_copy(
+        update={
+            "authorization_id": "invalid-renewal",
+            "maximum_liability_ratio": Decimal("0.50"),
+            "issued_at_utc": economic.expires_at_utc + timedelta(seconds=5),
+            "expires_at_utc": economic.expires_at_utc + timedelta(days=30),
+        }
+    )
+    with _open(tmp_path / "invalid-renew.sqlite3") as db:
+        store = MultiUniverseAuthorityStore(db)
+        store.bind(
+            target=target,
+            sleeve_authorities=(regular, continuous),
+            economic_authorization=economic,
+        )
+        with db.transaction(), pytest.raises(
+            MultiUniverseAuthorityError,
+            match="ECONOMIC_AUTHORITY_RENEWAL_INVALID",
+        ):
+            store.renew_economic_horizon_in_transaction(
+                amendment_id="invalid-renewal",
+                economic_authorization=changed,
+            )

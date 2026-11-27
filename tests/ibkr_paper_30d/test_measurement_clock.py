@@ -14,6 +14,7 @@ from ibkr_paper_30d.measurement_clock import (
     continue_measurement_horizon,
     MeasurementClockError,
     MeasurementClockStore,
+    _renew_economic_authority_for_horizon,
 )
 from ibkr_paper_30d.persistence import Database
 from ibkr_paper_30d.successor_clock import BrokerTimeObservation
@@ -302,6 +303,12 @@ def test_operational_continuation_uses_exact_head_and_authenticated_paper_time(
         "ibkr_paper_30d.measurement_clock._current_windows_sid",
         lambda: "S-1-5-21-owner",
     )
+    renewed: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "ibkr_paper_30d.measurement_clock._renew_economic_authority_for_horizon",
+        lambda db, payload: renewed.append(payload) or "f" * 64,
+        raising=False,
+    )
 
     receipt = continue_measurement_horizon(
         repo_root=repo_root,
@@ -320,6 +327,115 @@ def test_operational_continuation_uses_exact_head_and_authenticated_paper_time(
     assert receipt["start_utc"] == "2026-11-27T12:30:10Z"
     assert receipt["end_utc"] == "2026-12-27T12:30:10Z"
     assert receipt["economic_state_policy"] == "CARRY_FORWARD_WITHOUT_RESET"
+    assert receipt["economic_authorization_sha256"] == "f" * 64
+    assert len(renewed) == 1
+    assert all(
+        renewed[0][key] == receipt[key]
+        for key in (
+            "schema",
+            "experiment_id",
+            "epoch_id",
+            "start_utc",
+            "end_utc",
+            "approved_git_head",
+            "continuation_reason",
+        )
+    )
+
+
+def test_partial_overlap_economic_authority_renews_from_prior_expiry(
+    tmp_path,
+) -> None:
+    from ibkr_paper_30d.continuity_schema import install_continuity_schema_v3
+    from ibkr_paper_30d.multi_universe_authority import MultiUniverseAuthorityStore
+    from ibkr_paper_30d.multi_universe_models import (
+        CapitalSleeve,
+        OwnerEconomicRiskAuthorization,
+        SleeveAuthorityDefinition,
+        TransitionTarget,
+    )
+    from ibkr_paper_30d.multi_universe_schema import install_multi_universe_schema_v4
+    from ibkr_paper_30d.successor_schema import install_successor_schema_v2
+
+    horizon_start = START + timedelta(days=30)
+    prior_expiry = horizon_start + timedelta(days=1)
+    horizon_end = horizon_start + timedelta(days=30)
+    regular = SleeveAuthorityDefinition(
+        sleeve=CapitalSleeve.REGULAR_SLEEVE,
+        authorized_principal_usd=Decimal("10000"),
+        opening_equity_usd=Decimal("9993.98"),
+        opening_pnl_usd=Decimal("-6.02"),
+        source_state_sha256="1" * 64,
+    )
+    continuous = SleeveAuthorityDefinition(
+        sleeve=CapitalSleeve.CONTINUOUS_SLEEVE,
+        authorized_principal_usd=Decimal("10000"),
+        opening_equity_usd=Decimal("10000"),
+        opening_pnl_usd=Decimal("0"),
+        source_state_sha256="2" * 64,
+    )
+    economic = OwnerEconomicRiskAuthorization(
+        authorization_id="owner-capital-10k",
+        owner_id="S-1-5-21-owner",
+        policy_version="AGGRESSIVE_CAPITAL_BOUNDARY_V1",
+        regular_allocation_usd=Decimal("10000"),
+        extended_allocation_usd=Decimal("10000"),
+        maximum_liability_ratio=Decimal("1.00"),
+        daily_loss_limit_usd="DISABLED",
+        drawdown_limit_usd="DISABLED",
+        successor_definition_sha256="3" * 64,
+        issued_at_utc=START,
+        expires_at_utc=prior_expiry,
+    )
+    target = TransitionTarget(
+        transition_id="transition",
+        predecessor_epoch_id="AUTONOMY_EPOCH_1",
+        successor_epoch_id="AUTONOMY_EPOCH_2",
+        successor_definition_sha256="3" * 64,
+        owner_authorization_sha256="4" * 64,
+        approved_git_head="5" * 40,
+        account_identity_sha256="6" * 64,
+        clock_authority_sha256="7" * 64,
+        regular_sleeve_authority_sha256=regular.sha256,
+        continuous_sleeve_authority_sha256=continuous.sha256,
+        economic_risk_authorization_sha256=economic.sha256,
+        certified_family_set_sha256="8" * 64,
+        canary_authorization_sha256="9" * 64,
+        writer_binding_sha256="a" * 64,
+    )
+    payload = {
+        "schema": "EXPERIMENT_MEASUREMENT_CLOCK_STARTED_V2",
+        "experiment_id": "ibkr-paper-30d",
+        "epoch_id": "AUTONOMY_EPOCH_2",
+        "start_utc": horizon_start.isoformat().replace("+00:00", "Z"),
+        "end_utc": horizon_end.isoformat().replace("+00:00", "Z"),
+        "approved_git_head": "b" * 40,
+        "continuation_reason": "OWNER_CONTINUATION",
+    }
+    with Database.open(tmp_path / "renew-overlap.sqlite3") as db:
+        install_successor_schema_v2(db)
+        install_continuity_schema_v3(db)
+        install_multi_universe_schema_v4(db)
+        store = MultiUniverseAuthorityStore(db)
+        store.bind(
+            target=target,
+            sleeve_authorities=(regular, continuous),
+            economic_authorization=economic,
+        )
+        first = _renew_economic_authority_for_horizon(db, payload)
+        retry = _renew_economic_authority_for_horizon(db, payload)
+        renewed = store.economic_authorization()
+        count = db.execute(
+            "SELECT COUNT(*) FROM owner_economic_risk_authorization_events"
+        ).fetchone()[0]
+
+    assert renewed is not None
+    assert renewed.issued_at_utc == prior_expiry
+    assert renewed.expires_at_utc == horizon_end
+    assert renewed.regular_allocation_usd == Decimal("10000")
+    assert renewed.extended_allocation_usd == Decimal("10000")
+    assert first == retry == renewed.sha256
+    assert count == 2
 
 
 def test_operational_continuation_rejects_wrong_deployed_head(

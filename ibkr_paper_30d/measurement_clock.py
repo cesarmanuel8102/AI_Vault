@@ -34,6 +34,51 @@ class MeasurementClockError(RuntimeError):
     pass
 
 
+def _renew_economic_authority_for_horizon(
+    db: Database, payload: dict[str, Any]
+) -> str:
+    """Bind the unchanged economic policy to the appended measurement horizon."""
+
+    from .multi_universe_authority import (
+        MultiUniverseAuthorityError,
+        MultiUniverseAuthorityStore,
+    )
+
+    store = MultiUniverseAuthorityStore(db)
+    current = store.economic_authorization()
+    if current is None:
+        raise MeasurementClockError("MEASUREMENT_CLOCK_ECONOMIC_AUTHORITY_MISSING")
+    start = _parse(payload.get("start_utc"))
+    end = _parse(payload.get("end_utc"))
+    amendment_id = "measurement-horizon-" + sha256_json(payload)[:24]
+    if (
+        current.authorization_id == amendment_id
+        and current.expires_at_utc == end
+        and start <= current.issued_at_utc < end
+    ):
+        return current.sha256
+    if current.issued_at_utc <= start and current.expires_at_utc >= end:
+        return current.sha256
+    renewed = current.model_copy(
+        update={
+            "authorization_id": amendment_id,
+            "issued_at_utc": max(start, current.expires_at_utc),
+            "expires_at_utc": end,
+        }
+    )
+    try:
+        with db.transaction():
+            receipt = store.renew_economic_horizon_in_transaction(
+                amendment_id=amendment_id,
+                economic_authorization=renewed,
+            )
+    except MultiUniverseAuthorityError as exc:
+        raise MeasurementClockError(
+            "MEASUREMENT_CLOCK_ECONOMIC_AUTHORITY_RENEWAL_FAILED"
+        ) from exc
+    return receipt.economic_risk_authorization_sha256
+
+
 def _git_head(repo_root: Path) -> str:
     try:
         completed = subprocess.run(
@@ -354,10 +399,14 @@ def continue_measurement_horizon(
         payload = store._payload()
         if payload is None or payload.get("schema") != CONTINUATION_SCHEMA:
             raise MeasurementClockError("MEASUREMENT_CLOCK_CONTINUATION_NOT_PERSISTED")
+        economic_authorization_sha256 = _renew_economic_authority_for_horizon(
+            db, payload
+        )
         return {
             "status": "MEASUREMENT_HORIZON_CONTINUED",
             **payload,
             "measurement_payload_sha256": sha256_json(payload),
+            "economic_authorization_sha256": economic_authorization_sha256,
             "effective_start_utc": _format(effective.start_utc),
             "effective_end_utc": _format(effective.end_utc),
         }
