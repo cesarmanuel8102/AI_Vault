@@ -25,6 +25,8 @@ from .advisory_skill_priors import (
 )
 from .canonical import canonical_bytes, sha256_json
 from .canary_candidate import CanaryCandidateProposal, CanaryDiscoveryOutcome
+from .global_opportunity_policy import global_opportunity_policy
+from .hive_research_prior import hive_research_prior
 from .continuity_models import (
     CodexOrderContinuityPlan,
     ContinuityReview,
@@ -1603,6 +1605,25 @@ class CodexAutonomousCLIProvider:
                     "to build, what hypotheses to test, what information to retain, and how to learn from previous "
                     "observations and outcomes. There is no prescribed trading strategy, predefined universe, required "
                     "setup type, required research sequence, or required asset class.\n"
+                    "Use GLOBAL_OPPORTUNITY_SELECTION_V1 as the repeatable comparison frame for the whole opportunity "
+                    "set. You author its weights and may refine it. Persist and demonstrate its chronological, cost-aware "
+                    "validity once when doing so has positive expected information value; reuse it when applicable, or "
+                    "explain why it is not applicable to the current decision. This method organizes your judgment; the "
+                    "host does not select a candidate, strategy, signal, or trade.\n"
+                    "Begin each fresh regular-market discovery program with a sourced, current priority pass over at "
+                    "least 50 distinct instruments comprising the largest public companies by market capitalization and "
+                    "major liquid ETFs ranked separately by AUM, volume, and executable spread. You choose the mix, may "
+                    "reuse a persisted composition while it remains fresh, and may expand beyond it whenever expected "
+                    "information value justifies doing so. This is a search priority, not a fixed ticker list or a trade "
+                    "quota. Do not claim that the regular opportunity set lacks a superior candidate before completing "
+                    "or explicitly accounting for this priority pass.\n"
+                    "For an eligible underlying, evaluate options first when current chain evidence permits an economic "
+                    "comparison. Prefer a single option or defined-risk multi-leg structure only when exact identity, "
+                    "liquidity, spread, fresh quotes, bounded maximum loss, exit path, buying power, costs, and broker "
+                    "what-if are acceptable and its uncertainty-adjusted after-cost expectancy is superior or "
+                    "complementary to the direct instrument. Option infeasibility alone is not sufficient justification "
+                    "for NO_TRADE: immediately compare authorized stocks, ETFs, futures, crypto, or other instruments. "
+                    "This preference does not require an option trade or any trade.\n"
                     f"Treat doubling each ${per_sleeve_allocation:,.0f} sleeve to "
                     f"${per_sleeve_target:,.0f} and aggregate ${aggregate_allocation:,.0f} "
                     f"to ${aggregate_target:,.0f} as an aspirational "
@@ -1787,7 +1808,9 @@ class CodexAutonomousCLIProvider:
                     ),
                 },
                 "trading_skill_kits_2026_11_23": trading_skill_kits_prior(),
+                "quantconnect_hive": hive_research_prior(),
             },
+            "global_opportunity_policy": global_opportunity_policy(),
             "request": request.model_dump(mode="json"),
             "bundle": bundle.model_dump(mode="json"),
             "toolbox": toolbox_manifest,

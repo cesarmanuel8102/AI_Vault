@@ -2,6 +2,44 @@ from __future__ import annotations
 
 from ibkr_paper_30d.global_opportunity_policy import global_opportunity_policy
 from ibkr_paper_30d.hive_research_prior import hive_research_prior
+from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
+from ibkr_paper_30d.trader_invocation import InvocationRequest, TraderInputBundle
+
+
+def _prompt() -> dict:
+    bundle = TraderInputBundle(
+        decision_cycle_id="cycle-global-policy",
+        utc_timestamp="2026-11-27T14:35:00Z",
+        market_session_state="REGULAR",
+        reconciliation_receipt={"status": "PASS"},
+        experiment_subledger_snapshot={"equity": "20000.00"},
+        broker_account_snapshot={"buying_power": "20000.00"},
+        positions_snapshot=[],
+        open_orders_snapshot=[],
+        risk_snapshot={"policy": "AGGRESSIVE_CAPITAL_BOUNDARY_V1"},
+        kill_switch_state="KILL_SWITCH_CLEAR",
+        market_data_snapshot={"gate_status": "PASS"},
+        candidate_screen_results=[],
+        relevant_previous_immutable_decisions=[],
+        process_policy_version="AUTONOMOUS_RESEARCH_V1",
+        execution_realism_version="PAPER_V1",
+        benchmark_state={},
+    )
+    request = InvocationRequest(
+        decision_cycle_id=bundle.decision_cycle_id,
+        invocation_id="inv-global-policy",
+        utc_timestamp="2026-11-27T14:35:01Z",
+        requested_model="gpt-5.6-sol",
+        actual_model="gpt-5.6-sol",
+        model_configuration={"mode": "autonomous_research"},
+        reasoning_effort="max",
+        input_bundle_sha256=bundle.sha256,
+        risk_policy_version="AGGRESSIVE_CAPITAL_BOUNDARY_V1",
+        experiment_id="paper-successor",
+        invocation_trigger="SCHEDULED_SCAN",
+        timeout_seconds=600,
+    )
+    return CodexAutonomousCLIProvider._prompt_payload(request, bundle, [], [])
 
 
 def test_priority_universe_is_dynamic_broad_and_expansible() -> None:
@@ -70,4 +108,39 @@ def test_hive_prior_is_self_contained_advisory_and_keeps_negative_evidence() -> 
     assert any(item["method_family"] == "P62_FUTURES_ORB" and item["status"] == "REJECTED" for item in prior["entries"])
     live = next(item for item in prior["entries"] if item["status"] == "LIVE_PAPER_NEGATIVE")
     assert live["net_pnl_usd"] < 0
+
+
+def test_prompt_exposes_policy_and_hive_without_granting_authority() -> None:
+    payload = _prompt()
+
+    assert payload["global_opportunity_policy"] == global_opportunity_policy()
+    assert payload["research_priors"]["quantconnect_hive"] == hive_research_prior()
+    assert payload["global_opportunity_policy"]["creates_broker_authority"] is False
+    assert payload["research_priors"]["quantconnect_hive"]["grants_broker_authority"] is False
+
+
+def test_prompt_makes_priority_search_and_option_fallback_explicit() -> None:
+    payload = _prompt()
+    instruction = payload["mandate"]["instruction"].lower()
+
+    assert "at least 50 distinct instruments" in instruction
+    assert "largest public companies" in instruction
+    assert "major liquid etfs" in instruction
+    assert "evaluate options first" in instruction
+    assert "option infeasibility alone" in instruction
+    assert "does not require an option trade" in instruction
+    assert payload["mandate"]["predefined_symbol_universe"] is False
+    assert payload["mandate"]["predefined_strategy_family"] is False
+
+
+def test_prompt_requires_global_comparison_method_without_host_selected_weights() -> None:
+    payload = _prompt()
+    instruction = payload["mandate"]["instruction"].lower()
+    method = payload["global_opportunity_policy"]["selection_method"]
+
+    assert "global_opportunity_selection_v1" in instruction
+    assert "reuse it when applicable" in instruction
+    assert "explain why it is not applicable" in instruction
+    assert method["weights"] == "MODEL_AUTHORED"
+    assert method["host_selects_candidate"] is False
 
