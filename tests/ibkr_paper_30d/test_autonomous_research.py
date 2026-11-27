@@ -189,6 +189,32 @@ def test_prompt_requests_stable_model_authored_method_family_without_prescribing
     assert payload["mandate"]["predefined_strategy_family"] is False
 
 
+def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():
+    value = bundle()
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value),
+        value,
+        [],
+        [],
+        workspace_context={
+            "economic_feedback_policy": {
+                "schema": "CODEX_ECONOMIC_FEEDBACK_POLICY_V1",
+                "status": "ACTIVE",
+                "authority": "HOST_ENFORCED_PROCESS_ONLY",
+                "adaptation_required": True,
+                "quarantined_method_families": [],
+                "does_not_require_trade": True,
+            }
+        },
+    )
+
+    instruction = payload["output_contract"]["economic_feedback_policy"]
+    assert "host-enforced process discipline" in instruction
+    assert "does not require a trade" in instruction
+    assert "new proposals only" in instruction
+    assert payload["mandate"]["predefined_strategy_family"] is False
+
+
 def test_multi_sleeve_final_turn_requires_economic_accountability():
     value = _v4_bundle(
         legacy_equity="500", regular_equity="500", extended_equity="500"
@@ -215,6 +241,47 @@ def test_multi_sleeve_final_turn_requires_economic_accountability():
             complete, bundle=value
         )
         is None
+    )
+
+
+def test_generic_research_loop_blocks_unadapted_final_turn_when_host_feedback_requires_change():
+    value = bundle()
+    turn = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.5",
+        reasoning_summary="Repeated the prior method without changing it.",
+        economic_accountability=_economic_accountability().model_copy(
+            update={
+                "sleeves": [
+                    sleeve.model_copy(
+                        update={
+                            "methodology_assessment": "PRODUCTIVE",
+                            "methodology_change": None,
+                        }
+                    )
+                    for sleeve in _economic_accountability().sleeves
+                ]
+            }
+        ),
+    )
+    provider = SequenceProvider([turn])
+    provider.workspace_context = {
+        "economic_feedback_policy": {
+            "schema": "CODEX_ECONOMIC_FEEDBACK_POLICY_V1",
+            "status": "ACTIVE",
+            "adaptation_required": True,
+            "quarantined_method_families": [],
+        }
+    }
+
+    outcome = AutonomousResearchLoop(provider, FakeToolbox()).run(
+        request(value), value
+    )
+
+    assert outcome.accepted is False
+    assert outcome.reason_codes == (
+        "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:REGULAR_SLEEVE,CONTINUOUS_SLEEVE",
     )
 
 @pytest.mark.parametrize("embedded_success", [False, True])

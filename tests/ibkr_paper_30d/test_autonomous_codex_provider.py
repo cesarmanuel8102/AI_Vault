@@ -16,6 +16,7 @@ from ibkr_paper_30d.autonomous_research import (
     _resolve_codex_executable,
 )
 from ibkr_paper_30d.autonomous_runtime import build_request
+from ibkr_paper_30d.economic_feedback import build_economic_feedback_policy
 from ibkr_paper_30d.trader_invocation import InvocationRequest, TraderInputBundle
 from ibkr_paper_30d import autonomous_research
 
@@ -1396,6 +1397,107 @@ def test_semantically_invalid_turn_is_returned_to_codex_for_bounded_repair():
     assert any(
         "FINAL mode requires decision" in error["message"]
         for error in repair["validation_errors"]
+    )
+    assert provider.last_failure_code is None
+
+
+def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
+    value = bundle()
+    prompts = []
+
+    def accountability(assessment: str) -> dict[str, object]:
+        def sleeve(name: str) -> dict[str, object]:
+            return {
+                "capital_sleeve": name,
+                "availability": "AVAILABLE",
+                "strongest_alternatives_examined": [],
+                "no_identifiable_candidate": True,
+                "incomplete_evidence": ["No executable candidate."],
+                "evidence_as_of_utc": "2026-11-27T20:00:00Z",
+                "evidence_expires_at_utc": None,
+                "staleness_condition": "New evidence arrives.",
+                "next_recheck_trigger": "Next autonomous cycle.",
+                "methodology_assessment": assessment,
+                "methodology_change": (
+                    "Use a materially different search method."
+                    if assessment == "ADAPT"
+                    else None
+                ),
+            }
+
+        return {
+            "sleeves": [
+                sleeve("REGULAR_SLEEVE"),
+                sleeve("CONTINUOUS_SLEEVE"),
+            ],
+            "aggregate_assessment": "Host feedback evaluated.",
+        }
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        output_path = command[command.index("--output-last-message") + 1]
+        assessment = "PRODUCTIVE" if len(prompts) == 1 else "ADAPT"
+        Path(output_path).write_text(
+            json.dumps(
+                {
+                    "mode": "FINAL",
+                    "research_requests": [],
+                    "decision": "NO_TRADE",
+                    "proposal": None,
+                    "position_action": None,
+                    "open_order_action": None,
+                    "confidence": "0.60",
+                    "reasoning_summary": "No current positive-expectancy candidate.",
+                    "reason_codes": ["NO_EDGE_FOUND"],
+                    "economic_accountability": accountability(assessment),
+                    "continuity_plan": None,
+                    "continuity_reviews": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = "\n".join(
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(
+        runner=runner,
+        owner_model_attestation_exception_sha256="e" * 64,
+    )
+    provider.workspace_context = {
+        "economic_feedback_policy": build_economic_feedback_policy(
+            {
+                "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+                "status": "ADVISORY_OBSERVATION_ONLY",
+                "actual": {
+                    "source_event_type": "MODEL_FILL_IMPORTED",
+                    "families": [],
+                    "closed_trade_count": 0,
+                },
+                "shadow": {},
+                "exclusions": {},
+            },
+            {
+                "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
+                "telemetry_source": "SYSTEM_GENERATED_DURABLE_EVENTS",
+                "consecutive_cycles_with_no_candidates": 6,
+            },
+        )
+    }
+
+    turn = provider.next_turn(
+        request(value), value, [], [{"tool": "MARKET_SCANNER"}]
+    )
+
+    assert turn.economic_accountability.sleeves[0].methodology_assessment == "ADAPT"
+    assert len(prompts) == 2
+    repair = prompts[1]["semantic_repair"]
+    assert repair["validation_errors"][0]["message"].startswith(
+        "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:"
     )
     assert provider.last_failure_code is None
 

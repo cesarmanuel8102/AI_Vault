@@ -31,6 +31,7 @@ from .decision_diagnostics import (
     persist_risk_diagnostics,
 )
 from .experiment_ledger import AutonomousExperimentLedger
+from .economic_feedback import build_economic_feedback_policy
 from .ibkr_research_tools import IBKRResearchToolbox
 from .interference_observability import build_interference_observation
 from .persistence import Database
@@ -330,6 +331,12 @@ def run_autonomous_cycle(
             context["economic_learning_report"] = build_economic_learning_report(
                 learning_projection
             )
+            context["economic_feedback_policy"] = build_economic_feedback_policy(
+                learning_projection,
+                (bundle.benchmark_state or {}).get(
+                    "autonomous_process_observation"
+                ),
+            )
         except EconomicLearningIntegrityError:
             raise
         except Exception as exc:
@@ -339,6 +346,14 @@ def run_autonomous_cycle(
                 "reason_code": "ANALYTICAL_PROJECTION_FAILED",
                 "error_class": type(exc).__name__,
             }
+            context["economic_feedback_policy"] = (
+                build_economic_feedback_policy(
+                    context["economic_learning"],
+                    (bundle.benchmark_state or {}).get(
+                        "autonomous_process_observation"
+                    ),
+                )
+            )
         try:
             advisory_comparison = build_advisory_prior_comparison(database)
             context["advisory_prior_comparison"] = advisory_comparison

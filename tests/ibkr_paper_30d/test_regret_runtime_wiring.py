@@ -328,6 +328,12 @@ def test_runtime_injects_economic_learning_as_advisory_workspace_context(tmp_pat
     learning = provider.received_context["economic_learning"]
     assert learning["status"] == "ADVISORY_OBSERVATION_ONLY"
     assert learning["actual"]["source_event_type"] == "MODEL_FILL_IMPORTED"
+    feedback = provider.received_context["economic_feedback_policy"]
+    assert feedback["schema"] == "CODEX_ECONOMIC_FEEDBACK_POLICY_V1"
+    assert feedback["status"] == "ACTIVE"
+    assert feedback["authority"] == "HOST_ENFORCED_PROCESS_ONLY"
+    assert feedback["adaptation_required"] is False
+    assert feedback["quarantined_method_families"] == []
     report = provider.received_context["economic_learning_report"]
     assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
     assert report["shadow"]["included_in_actual_pnl"] is False
@@ -361,6 +367,9 @@ def test_analytical_projection_failure_is_advisory_and_does_not_change_decision(
     assert result["outcome"]["accepted"] is True
     assert result["outcome"]["decision"] == "NO_TRADE"
     assert provider.received_context["economic_learning"]["status"] == "UNAVAILABLE"
+    assert provider.received_context["economic_feedback_policy"]["status"] == (
+        "INACTIVE_EVIDENCE_UNAVAILABLE"
+    )
 
 
 def test_integrity_projection_failure_stops_before_provider_invocation(tmp_path, monkeypatch):

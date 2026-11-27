@@ -35,6 +35,7 @@ from .continuity_models import (
     TimeInForce,
 )
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
+from .economic_feedback import validate_economic_feedback_turn
 from .repositories import utc_now
 from .source_provenance import (
     model_visible_history,
@@ -1417,7 +1418,11 @@ class CodexAutonomousCLIProvider:
                     continue
                 accountability_error = (
                     AutonomousResearchLoop._validate_economic_accountability_turn(
-                        turn, bundle=bundle
+                        turn,
+                        bundle=bundle,
+                        feedback_policy=(
+                            getattr(self, "workspace_context", None) or {}
+                        ).get("economic_feedback_policy"),
                     )
                 )
                 if (
@@ -2199,6 +2204,16 @@ class CodexAutonomousCLIProvider:
                     "merely to evade its measured history. This classification is descriptive and "
                     "does not prescribe a strategy."
                 ),
+                "economic_feedback_policy": (
+                    "workspace_context.economic_feedback_policy is host-enforced process discipline. "
+                    "When ACTIVE and adaptation_required is true, every AVAILABLE sleeve must set "
+                    "methodology_assessment to ADAPT and describe a concrete methodology_change. "
+                    "A listed quarantined method family cannot be reused for a new proposal in the "
+                    "same sleeve; choose a materially different method, continue research, or return "
+                    "a justified NO_TRADE. Quarantine applies to new proposals only and never blocks "
+                    "management, exits, or risk reduction. This discipline does not require a trade "
+                    "and does not select a strategy, symbol, instrument, timeframe, or size."
+                ),
                 "advisory_prior_attribution": (
                     "Optional JSON object string on FINAL turns and null on RESEARCH turns. When an advisory prior "
                     "materially affected your investigation or conclusion, encode considered, applied, or rejected "
@@ -2752,6 +2767,16 @@ class AutonomousResearchLoop:
                     "type": "source_provenance",
                     "payload": {"native_tools": native_tool_provenance(native_events)},
                 })
+            accountability_error = validate_economic_feedback_turn(
+                turn,
+                (getattr(self.provider, "workspace_context", None) or {}).get(
+                    "economic_feedback_policy"
+                ),
+            )
+            if accountability_error is not None:
+                return self._blocked(
+                    history, telemetry, round_index, accountability_error
+                )
             if turn.mode == AutonomousTurnMode.RESEARCH:
                 if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                     return self._blocked(
@@ -3127,16 +3152,15 @@ class AutonomousResearchLoop:
         turn: AutonomousTurn,
         *,
         bundle: TraderInputBundle,
+        feedback_policy: dict[str, Any] | None = None,
     ) -> str | None:
         if turn.mode is AutonomousTurnMode.RESEARCH:
             if turn.economic_accountability is not None:
                 return "ECONOMIC_ACCOUNTABILITY_FORBIDDEN_DURING_RESEARCH"
             return None
-        if not bundle.multi_sleeve_v4_active:
-            return None
-        if turn.economic_accountability is None:
+        if bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
             return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
-        return None
+        return validate_economic_feedback_turn(turn, feedback_policy)
 
     @staticmethod
     def _validate_new_proposal_host_bindings(
