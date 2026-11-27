@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from ibkr_paper_30d.autonomous_research import (
+    AutonomousPositionAction,
+    AutonomousTradeProposal,
+    AutonomousTurn,
+    AutonomousTurnMode,
+    EconomicDecisionAccountability,
+    SleeveEconomicAccountability,
+)
+from ibkr_paper_30d.economic_feedback import (
+    build_economic_feedback_policy,
+    validate_economic_feedback_turn,
+)
+from ibkr_paper_30d.multi_universe_models import CapitalSleeve
+from ibkr_paper_30d.trader_invocation import TraderDecision
+
+
+def _projection(*families: dict[str, object]) -> dict[str, object]:
+    return {
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "status": "ADVISORY_OBSERVATION_ONLY",
+        "actual": {
+            "source_event_type": "MODEL_FILL_IMPORTED",
+            "families": list(families),
+            "closed_trade_count": sum(
+                int(item.get("closed_trade_count") or 0) for item in families
+            ),
+        },
+        "shadow": {
+            "candidate_count": 20,
+            "scored_count": 20,
+            "families": [
+                {
+                    "capital_sleeve": "REGULAR_SLEEVE",
+                    "method_family": "SHADOW_LOSER",
+                    "scored_count": 20,
+                    "average_raw_return_pct": "-20",
+                }
+            ],
+        },
+        "exclusions": {},
+    }
+
+
+def _process_observation(consecutive: int) -> dict[str, object]:
+    return {
+        "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
+        "telemetry_source": "SYSTEM_GENERATED_DURABLE_EVENTS",
+        "consecutive_cycles_with_no_candidates": consecutive,
+    }
+
+
+def _accountability(
+    *, regular_assessment: str = "PRODUCTIVE", continuous_assessment: str = "PRODUCTIVE"
+) -> EconomicDecisionAccountability:
+    now = datetime(2026, 11, 27, 20, 0, tzinfo=timezone.utc)
+
+    def sleeve(
+        capital_sleeve: CapitalSleeve,
+        assessment: str,
+        availability: str = "AVAILABLE",
+    ) -> SleeveEconomicAccountability:
+        return SleeveEconomicAccountability(
+            capital_sleeve=capital_sleeve,
+            availability=availability,
+            strongest_alternatives_examined=[],
+            no_identifiable_candidate=True,
+            incomplete_evidence=["No current executable candidate."],
+            evidence_as_of_utc=now,
+            staleness_condition="New executable evidence arrives.",
+            next_recheck_trigger="Next autonomous cycle.",
+            methodology_assessment=assessment,
+            methodology_change=(
+                "Replace the repeated screen with a materially different search method."
+                if assessment == "ADAPT"
+                else None
+            ),
+        )
+
+    return EconomicDecisionAccountability(
+        sleeves=[
+            sleeve(CapitalSleeve.REGULAR_SLEEVE, regular_assessment),
+            sleeve(CapitalSleeve.CONTINUOUS_SLEEVE, continuous_assessment),
+        ],
+        aggregate_assessment="Independent sleeve assessment.",
+    )
+
+
+def _proposal(family: str, sleeve: CapitalSleeve) -> AutonomousTradeProposal:
+    return AutonomousTradeProposal(
+        thesis="Testable entry hypothesis.",
+        method_family=family,
+        symbol="SPY",
+        sec_type="STK",
+        direction="LONG",
+        action="BUY",
+        quantity="1",
+        order_type="LMT",
+        limit_price="500",
+        capital_required="500",
+        maximum_loss="500",
+        loss_is_bounded=True,
+        probability_profit="0.55",
+        probability_loss="0.45",
+        expected_gain="10",
+        expected_loss="8",
+        expected_value="1.90",
+        expected_holding_period="one session",
+        entry_condition="Fresh quote remains valid.",
+        invalidation_condition="Thesis invalidates.",
+        exit_plan="Exit on invalidation or target.",
+        alternatives_considered=["Cash"],
+        evidence_used=["Fresh quote"],
+        disconfirming_evidence=["Costs"],
+        confidence="0.55",
+        capital_sleeve=sleeve,
+    )
+
+
+def _trade_turn(family: str, sleeve: CapitalSleeve) -> AutonomousTurn:
+    return AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.PROPOSE_TRADE,
+        proposal=_proposal(family, sleeve),
+        confidence="0.55",
+        reasoning_summary="Host feedback considered.",
+        economic_accountability=_accountability(),
+    )
+
+
+def test_six_no_candidate_cycles_require_adaptation_only_for_available_sleeves():
+    policy = build_economic_feedback_policy(
+        _projection(), _process_observation(6)
+    )
+    unchanged = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.4",
+        reasoning_summary="No candidate.",
+        economic_accountability=_accountability(),
+    )
+
+    assert policy["adaptation_required"] is True
+    assert validate_economic_feedback_turn(unchanged, policy) == (
+        "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:REGULAR_SLEEVE,CONTINUOUS_SLEEVE"
+    )
+
+    adapted = unchanged.model_copy(
+        update={
+            "economic_accountability": _accountability(
+                regular_assessment="ADAPT", continuous_assessment="ADAPT"
+            )
+        }
+    )
+    assert validate_economic_feedback_turn(adapted, policy) is None
+
+
+def test_closed_sleeve_is_exempt_from_adaptation_obligation():
+    policy = build_economic_feedback_policy(
+        _projection(), _process_observation(6)
+    )
+    accountability = _accountability(continuous_assessment="ADAPT")
+    regular = accountability.sleeves[0].model_copy(
+        update={"availability": "CLOSED"}
+    )
+    turn = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.4",
+        reasoning_summary="Regular market closed; continuous method changed.",
+        economic_accountability=accountability.model_copy(
+            update={"sleeves": [regular, accountability.sleeves[1]]}
+        ),
+    )
+
+    assert validate_economic_feedback_turn(turn, policy) is None
+
+
+def test_negative_expectancy_quarantine_requires_five_authoritative_closed_trades():
+    losing = {
+        "capital_sleeve": "REGULAR_SLEEVE",
+        "method_family": "REPEATED_BREAKOUT",
+        "closed_trade_count": 5,
+        "net_pnl_usd": "-25.00",
+        "expectancy_usd": "-5.00",
+    }
+    policy = build_economic_feedback_policy(
+        _projection(losing), _process_observation(0)
+    )
+
+    assert policy["quarantined_method_families"] == [
+        {
+            "capital_sleeve": "REGULAR_SLEEVE",
+            "method_family": "REPEATED_BREAKOUT",
+            "closed_trade_count": 5,
+            "expectancy_usd": "-5.00",
+            "evidence_source": "MODEL_FILL_IMPORTED",
+        }
+    ]
+    assert validate_economic_feedback_turn(
+        _trade_turn("REPEATED_BREAKOUT", CapitalSleeve.REGULAR_SLEEVE), policy
+    ) == "ECONOMIC_FEEDBACK_METHOD_QUARANTINED:REGULAR_SLEEVE:REPEATED_BREAKOUT"
+    assert validate_economic_feedback_turn(
+        _trade_turn("REPEATED_BREAKOUT", CapitalSleeve.CONTINUOUS_SLEEVE), policy
+    ) is None
+
+
+def test_small_sample_nonnegative_and_shadow_results_never_quarantine():
+    families = (
+        {
+            "capital_sleeve": "REGULAR_SLEEVE",
+            "method_family": "FOUR_LOSSES",
+            "closed_trade_count": 4,
+            "net_pnl_usd": "-40",
+            "expectancy_usd": "-10",
+        },
+        {
+            "capital_sleeve": "CONTINUOUS_SLEEVE",
+            "method_family": "ZERO_EXPECTANCY",
+            "closed_trade_count": 8,
+            "net_pnl_usd": "0",
+            "expectancy_usd": "0",
+        },
+    )
+    policy = build_economic_feedback_policy(
+        _projection(*families), _process_observation(5)
+    )
+
+    assert policy["adaptation_required"] is False
+    assert policy["quarantined_method_families"] == []
+
+
+def test_management_action_is_not_blocked_by_entry_family_quarantine():
+    policy = build_economic_feedback_policy(
+        _projection(
+            {
+                "capital_sleeve": "REGULAR_SLEEVE",
+                "method_family": "LOSING_ENTRY",
+                "closed_trade_count": 8,
+                "net_pnl_usd": "-80",
+                "expectancy_usd": "-10",
+            }
+        ),
+        _process_observation(0),
+    )
+    turn = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.CLOSE_POSITION,
+        position_action=AutonomousPositionAction(
+            symbol="SPY",
+            sec_type="STK",
+            contract_id=1,
+            action="SELL",
+            quantity="1",
+            order_type="MKT",
+            reason="Reduce existing risk.",
+            capital_sleeve=CapitalSleeve.REGULAR_SLEEVE,
+        ),
+        confidence="0.8",
+        reasoning_summary="Close existing risk.",
+        economic_accountability=_accountability(),
+    )
+
+    assert validate_economic_feedback_turn(turn, policy) is None
+
+
+def test_unavailable_or_malformed_learning_evidence_yields_inactive_policy():
+    policy = build_economic_feedback_policy(
+        {"schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1", "status": "UNAVAILABLE"},
+        {"schema": "UNKNOWN", "consecutive_cycles_with_no_candidates": 999},
+    )
+
+    assert policy["status"] == "INACTIVE_EVIDENCE_UNAVAILABLE"
+    assert policy["adaptation_required"] is False
+    assert policy["quarantined_method_families"] == []
+    assert validate_economic_feedback_turn(
+        _trade_turn("ANY_METHOD", CapitalSleeve.REGULAR_SLEEVE), policy
+    ) is None
