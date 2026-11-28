@@ -1719,3 +1719,134 @@ def test_semantic_repair_attempts_are_bounded_and_leave_diagnostic():
     assert prompts[-1]["semantic_repair"]["attempt"] == 2
     assert provider.last_failure_code == "OUTPUT_INVALID"
     assert "FINAL mode requires decision" in provider.last_failure_detail
+
+
+def test_exhausted_accountability_repairs_leave_latest_diagnostic(monkeypatch):
+    value = bundle()
+    prompts = []
+    errors = iter(["ACCOUNTABILITY_FIRST", "ACCOUNTABILITY_SECOND", "ACCOUNTABILITY_FINAL"])
+
+    monkeypatch.setattr(
+        autonomous_research.AutonomousResearchLoop,
+        "_validate_economic_accountability_turn",
+        staticmethod(lambda *args, **kwargs: next(errors)),
+    )
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        output_path = command[command.index("--output-last-message") + 1]
+        Path(output_path).write_text(
+            json.dumps(
+                {
+                    "mode": "FINAL",
+                    "research_requests": [],
+                    "decision": "NO_TRADE",
+                    "proposal": None,
+                    "position_action": None,
+                    "open_order_action": None,
+                    "confidence": "0.75",
+                    "reasoning_summary": "No sufficiently supported opportunity.",
+                    "reason_codes": ["NO_EDGE_FOUND"],
+                    "economic_accountability": None,
+                    "continuity_plan": None,
+                    "continuity_reviews": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = "\n".join(
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(
+        runner=runner,
+        owner_model_attestation_exception_sha256="e" * 64,
+    )
+
+    with pytest.raises(RuntimeError, match="ACCOUNTABILITY_FINAL"):
+        provider.next_turn(request(value), value, [], [{"tool": "MARKET_SCANNER"}])
+
+    assert len(prompts) == 3
+    assert provider.last_failure_code == "ECONOMIC_ACCOUNTABILITY_INVALID"
+    assert provider.last_failure_detail == "ACCOUNTABILITY_FINAL"
+
+
+def test_no_trade_unsupported_cost_claim_is_normalized_without_provider_retry(
+    monkeypatch,
+):
+    value = bundle()
+    prompts = []
+
+    def validate(turn, **kwargs):
+        if "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE" in turn.reason_codes:
+            return None
+        return "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:bundle:market_data_snapshot"
+
+    monkeypatch.setattr(
+        autonomous_research.AutonomousResearchLoop,
+        "_validate_economic_accountability_turn",
+        staticmethod(validate),
+    )
+    monkeypatch.setattr(
+        autonomous_research,
+        "downgrade_unsupported_no_trade_after_cost_claims",
+        lambda turn, **kwargs: turn.model_copy(
+            update={
+                "reason_codes": [
+                    *turn.reason_codes,
+                    "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE",
+                ]
+            }
+        ),
+        raising=False,
+    )
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        output_path = command[command.index("--output-last-message") + 1]
+        Path(output_path).write_text(
+            json.dumps(
+                {
+                    "mode": "FINAL",
+                    "research_requests": [],
+                    "decision": "NO_TRADE",
+                    "proposal": None,
+                    "position_action": None,
+                    "open_order_action": None,
+                    "confidence": "0.75",
+                    "reasoning_summary": "No sufficiently supported opportunity.",
+                    "reason_codes": ["NO_EDGE_FOUND"],
+                    "economic_accountability": None,
+                    "continuity_plan": None,
+                    "continuity_reviews": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = "\n".join(
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(
+        runner=runner,
+        owner_model_attestation_exception_sha256="e" * 64,
+    )
+
+    turn = provider.next_turn(
+        request(value), value, [], [{"tool": "MARKET_SCANNER"}]
+    )
+
+    assert len(prompts) == 1
+    assert turn.reason_codes[-1] == (
+        "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE"
+    )
+    assert provider.last_failure_code is None
+    assert provider.last_failure_detail is None

@@ -35,7 +35,10 @@ from .continuity_models import (
     TimeInForce,
 )
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
-from .economic_feedback import validate_economic_feedback_turn
+from .economic_feedback import (
+    downgrade_unsupported_no_trade_after_cost_claims,
+    validate_economic_feedback_turn,
+)
 from .repositories import utc_now
 from .source_provenance import (
     model_visible_history,
@@ -1573,12 +1576,31 @@ class CodexAutonomousCLIProvider:
                         ).get("economic_feedback_policy"),
                     )
                 )
+                if accountability_error is not None:
+                    normalized_turn = downgrade_unsupported_no_trade_after_cost_claims(
+                        turn,
+                        history=history,
+                        bundle=bundle,
+                    )
+                    if normalized_turn is not turn:
+                        turn = normalized_turn
+                        accountability_error = (
+                            AutonomousResearchLoop._validate_economic_accountability_turn(
+                                turn,
+                                bundle=bundle,
+                                history=history,
+                                feedback_policy=(
+                                    getattr(self, "workspace_context", None) or {}
+                                ).get("economic_feedback_policy"),
+                            )
+                        )
+                if accountability_error is not None:
+                    self.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
+                    self.last_failure_detail = accountability_error
                 if (
                     accountability_error is not None
                     and semantic_attempt < maximum_repairs
                 ):
-                    self.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
-                    self.last_failure_detail = accountability_error
                     repair_context = {
                         "attempt": semantic_attempt + 1,
                         "maximum_attempts": maximum_repairs,

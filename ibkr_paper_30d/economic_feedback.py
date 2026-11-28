@@ -114,6 +114,83 @@ def build_economic_feedback_policy(
     )
 
 
+def downgrade_unsupported_no_trade_after_cost_claims(
+    turn: Any,
+    *,
+    history: Sequence[Mapping[str, Any]] = (),
+    bundle: Any | None = None,
+) -> Any:
+    """Conservatively remove unsupported cost claims from a NO_TRADE turn."""
+
+    decision = getattr(getattr(turn, "decision", None), "value", None)
+    if decision != "NO_TRADE":
+        return turn
+    accountability = getattr(turn, "economic_accountability", None)
+    if accountability is None:
+        return turn
+    results, ambiguous = _research_result_index(history)
+    changed = False
+    normalized_sleeves: list[Any] = []
+    for sleeve in getattr(accountability, "sleeves", ()) or ():
+        sleeve_changed = False
+        normalized_methods: list[Any] = []
+        for method in getattr(sleeve, "method_family_assessments", ()) or ():
+            level = str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
+            refs = tuple(str(ref) for ref in getattr(method, "evidence_refs", ()) or ())
+            all_refs_valid = bool(refs) and all(
+                ref not in ambiguous
+                and _successful_evidence_ref(ref, results, bundle)
+                for ref in refs
+            )
+            supported = any(
+                _method_evidence_ref_supports_level(method, ref, results)
+                for ref in refs
+            )
+            if level != "NONE" and all_refs_valid and not supported:
+                method = method.model_copy(update={"after_cost_evidence": "NONE"})
+                sleeve_changed = True
+            normalized_methods.append(method)
+        if sleeve_changed:
+            levels = {
+                str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
+                for method in normalized_methods
+            }
+            aggregate_level = (
+                "EXECUTABLE"
+                if "EXECUTABLE" in levels
+                else "MODELED" if "MODELED" in levels else "NONE"
+            )
+            limitations = list(getattr(sleeve, "quality_limitations", ()) or ())
+            limitation = (
+                "Host downgraded an unsupported after-cost evidence claim to NONE; "
+                "no evidence was invented and the NO_TRADE action was unchanged."
+            )
+            if limitation not in limitations:
+                limitations.append(limitation)
+            sleeve = sleeve.model_copy(
+                update={
+                    "method_family_assessments": normalized_methods,
+                    "after_cost_evidence": aggregate_level,
+                    "quality_limitations": limitations,
+                }
+            )
+            changed = True
+        normalized_sleeves.append(sleeve)
+    if not changed:
+        return turn
+    accountability = accountability.model_copy(update={"sleeves": normalized_sleeves})
+    reason_codes = list(getattr(turn, "reason_codes", ()) or ())
+    reason = "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE"
+    if reason not in reason_codes:
+        reason_codes.append(reason)
+    return turn.model_copy(
+        update={
+            "economic_accountability": accountability,
+            "reason_codes": reason_codes,
+        }
+    )
+
+
 def validate_economic_feedback_turn(
     turn: Any,
     policy: Mapping[str, Any] | None,

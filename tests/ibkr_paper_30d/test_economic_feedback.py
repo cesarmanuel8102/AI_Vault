@@ -18,6 +18,7 @@ from ibkr_paper_30d.autonomous_research import (
 )
 from ibkr_paper_30d.economic_feedback import (
     build_economic_feedback_policy,
+    downgrade_unsupported_no_trade_after_cost_claims,
     validate_economic_feedback_turn,
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
@@ -1063,6 +1064,37 @@ def test_executable_method_allows_supplementary_bundle_context_with_quote():
         build_economic_feedback_policy(_projection(), _process_observation(0)),
         history=[_research_result("quote-ok", symbols=["SPY"], tool="QUOTE")],
         bundle=_bundle(),
+    ) is None
+
+
+def test_no_trade_downgrades_unsupported_after_cost_claim_without_inventing_evidence():
+    turn = _no_trade(
+        _quality_accountability(
+            evidence_refs=("bundle:market_data_snapshot",),
+            method_after_cost_evidence="EXECUTABLE",
+        )
+    )
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+
+    assert validate_economic_feedback_turn(turn, policy, bundle=_bundle()) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle:market_data_snapshot"
+    )
+
+    normalized = downgrade_unsupported_no_trade_after_cost_claims(
+        turn, history=[], bundle=_bundle()
+    )
+
+    assert normalized.reason_codes[-1] == (
+        "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE"
+    )
+    assert all(
+        method.after_cost_evidence == "NONE"
+        for sleeve in normalized.economic_accountability.sleeves
+        for method in sleeve.method_family_assessments
+    )
+    assert validate_economic_feedback_turn(
+        normalized, policy, bundle=_bundle()
     ) is None
 
 
