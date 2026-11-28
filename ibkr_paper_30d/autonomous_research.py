@@ -1597,6 +1597,15 @@ class CodexAutonomousCLIProvider:
                 if accountability_error is not None:
                     self.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
                     self.last_failure_detail = accountability_error
+                    if accountability_error.startswith(
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                    ):
+                        # Evidence provenance is a host safety boundary, not a
+                        # prose-formatting problem.  Return the model turn to
+                        # the outer research loop so it can persist an exact
+                        # host BLOCK instead of spending the remaining cycle
+                        # budget asking the provider to rewrite the same claim.
+                        return turn
                 if (
                     accountability_error is not None
                     and semantic_attempt < maximum_repairs

@@ -1850,3 +1850,74 @@ def test_no_trade_unsupported_cost_claim_is_normalized_without_provider_retry(
     )
     assert provider.last_failure_code is None
     assert provider.last_failure_detail is None
+
+
+def test_invalid_evidence_ref_returns_turn_for_host_block_without_provider_retry(
+    monkeypatch,
+):
+    value = bundle()
+    prompts = []
+
+    monkeypatch.setattr(
+        autonomous_research.AutonomousResearchLoop,
+        "_validate_economic_accountability_turn",
+        staticmethod(
+            lambda turn, **kwargs: (
+                "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+                "bundle:market_data_snapshot"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        autonomous_research,
+        "downgrade_unsupported_no_trade_after_cost_claims",
+        lambda turn, **kwargs: turn,
+        raising=False,
+    )
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        output_path = command[command.index("--output-last-message") + 1]
+        Path(output_path).write_text(
+            json.dumps(
+                {
+                    "mode": "FINAL",
+                    "research_requests": [],
+                    "decision": "NO_TRADE",
+                    "proposal": None,
+                    "position_action": None,
+                    "open_order_action": None,
+                    "confidence": "0.75",
+                    "reasoning_summary": "No sufficiently supported opportunity.",
+                    "reason_codes": ["NO_EDGE_FOUND"],
+                    "economic_accountability": None,
+                    "continuity_plan": None,
+                    "continuity_reviews": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = "\n".join(
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.completed"}),
+            ]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    provider = CodexAutonomousCLIProvider(
+        runner=runner,
+        owner_model_attestation_exception_sha256="e" * 64,
+    )
+
+    turn = provider.next_turn(
+        request(value), value, [], [{"tool": "MARKET_SCANNER"}]
+    )
+
+    assert turn.decision.value == "NO_TRADE"
+    assert len(prompts) == 1
+    assert provider.last_failure_code == "ECONOMIC_ACCOUNTABILITY_INVALID"
+    assert provider.last_failure_detail == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle:market_data_snapshot"
+    )
