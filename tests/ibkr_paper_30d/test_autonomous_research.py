@@ -243,6 +243,8 @@ def test_prompt_publishes_exact_host_evidence_reference_syntax():
         "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE"
         in contract
     )
+    assert "MODELED requires a successful HISTORICAL_BARS" in contract
+    assert "bundle:market_data_snapshot is context only" in contract
 
 
 def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():
