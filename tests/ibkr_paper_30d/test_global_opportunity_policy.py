@@ -117,11 +117,17 @@ def test_hive_prior_is_self_contained_advisory_and_keeps_negative_evidence() -> 
 
 
 def test_hive_prior_hashes_match_available_canonical_sources() -> None:
-    source_root = Path("C:/AI_VAULT")
-    if not source_root.is_dir():
-        return
+    external_source_root = Path("C:/AI_VAULT")
+    repository_root = Path(__file__).resolve().parents[2]
     for item in hive_research_prior()["entries"]:
-        source = source_root / item["source_path"]
+        source_scope = item.get("source_scope", "EXTERNAL_AI_VAULT")
+        if source_scope == "EXTERNAL_AI_VAULT":
+            if not external_source_root.is_dir():
+                continue
+            source = external_source_root / item["source_path"]
+        else:
+            assert source_scope == "REPOSITORY_SNAPSHOT"
+            source = repository_root / item["source_path"]
         assert source.is_file(), source
         assert hashlib.sha256(source.read_bytes()).hexdigest() == item["source_sha256"]
 

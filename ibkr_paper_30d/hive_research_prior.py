@@ -120,20 +120,26 @@ def hive_research_prior() -> dict[str, Any]:
                 "method_family": "HIVE_AGGREGATE_LIVE_PAPER",
                 "status": "LIVE_PAPER_NEGATIVE",
                 "evidence": (
-                    "The latest paper monitor was running and active but showed negative net "
-                    "performance; historical component backtests must not override this result."
+                    "The captured paper monitor was running with no current holdings or open "
+                    "orders and showed negative net performance; historical component backtests "
+                    "must not override this result."
                 ),
-                "net_pnl_usd": -905.506983,
-                "account_net_profit_usd": -506.93,
-                "limitations": ["PAPER_NOT_LIVE_CAPITAL", "COMPONENT_ATTRIBUTION_INCOMPLETE"],
-                "evidence_period": "Latest paper snapshot at catalog build",
+                "net_pnl_usd": -736.621133,
+                "account_net_profit_usd": -335.35,
+                "limitations": [
+                    "PAPER_NOT_LIVE_CAPITAL",
+                    "COMPONENT_ATTRIBUTION_INCOMPLETE",
+                    "NO_CURRENT_ACTIVITY",
+                ],
+                "evidence_period": "Paper snapshot at 2026-11-27T20:30:12Z",
                 "regime_scope": "LIVE_PAPER_AGGREGATE",
                 "cost_assumptions": "Reported paper net performance and recorded fees",
+                "source_scope": "REPOSITORY_SNAPSHOT",
                 "source_path": (
-                    "tmp_agent/strategies/mean_reversion_eq/"
-                    "qc_hive_live_paper_status_latest.json"
+                    "docs/evidence/"
+                    "qc_hive_live_paper_snapshot_2026-11-27T203012Z.json"
                 ),
-                "source_sha256": "ba62c06edab893483cd8b8eba50abe4538d0f8f23ab43449025474c2b4a95a88",
+                "source_sha256": "e5e13e514bc26576f8cbde8cf337d39a146230cab81665cd49d0be1f173cb32c",
             },
         ],
         "execution_rule": (

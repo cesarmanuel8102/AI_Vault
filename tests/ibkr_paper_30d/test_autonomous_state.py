@@ -1631,6 +1631,8 @@ def _persist_completed_cycle(
     scanner_queries=0,
     option_chains=0,
     feasibility_checks=0,
+    economic_accountability=None,
+    final_hash_override=None,
 ):
     cycle_id = f"cycle-observation-{index}"
     invocation_id = f"invocation-observation-{index}"
@@ -1647,6 +1649,7 @@ def _persist_completed_cycle(
         "accepted": accepted,
         "decision": decision,
         "reason_codes": [],
+        "economic_accountability": economic_accountability,
     }
     telemetry = {
         "schema": "CODEX_RESEARCH_TELEMETRY_V1",
@@ -1708,7 +1711,11 @@ def _persist_completed_cycle(
                 round_index,
                 event_type,
                 canonical_bytes(payload).decode("utf-8"),
-                sha256_json(payload),
+                (
+                    final_hash_override
+                    if event_type == "final_outcome" and final_hash_override is not None
+                    else sha256_json(payload)
+                ),
                 f"2026-10-09T14:{index:02d}:02Z",
             ),
         )
@@ -1766,6 +1773,310 @@ def test_state_builder_projects_factual_process_observation_without_guidance(tmp
     serialized = json.dumps(observation, sort_keys=True)
     assert "must" not in serialized.lower()
     assert "recommend" not in serialized.lower()
+
+
+def _quality_accountability_payload(
+    *,
+    regular_gap: str | None = None,
+    continuous_gap: str | None = None,
+    regular_method: str = "BREAKOUT_V1",
+) -> dict[str, object]:
+    def sleeve(name: str, gap_id: str | None, method: str) -> dict[str, object]:
+        gaps = []
+        if gap_id is not None:
+            gaps.append(
+                {
+                    "gap_id": gap_id,
+                    "classification": "TEMPORARILY_UNAVAILABLE",
+                    "required_information": f"Current executable evidence for {gap_id}.",
+                    "instrument_scope": "Authenticated sleeve universe",
+                    "timeframe": "Current cycle",
+                    "history_depth": "Sixty trading days",
+                    "resolution": "Decision resolution",
+                    "freshness_requirement": "Current session",
+                    "decision_impact": "Can change the entry decision.",
+                    "expected_source": "IBKR PAPER",
+                    "acquisition_attempt_refs": [],
+                    "observed_failure_codes": [],
+                    "alternative_sources_attempted": [],
+                    "retry_trigger": "Next authenticated market-data cycle.",
+                    "unresolved_consequence": "Global cash comparison remains unsupported.",
+                    "value_of_information_rationale": None,
+                }
+            )
+        return {
+            "capital_sleeve": name,
+            "availability": "AVAILABLE",
+            "strongest_alternatives_examined": [],
+            "no_identifiable_candidate": True,
+            "incomplete_evidence": [],
+            "evidence_as_of_utc": "2026-11-27T20:00:00Z",
+            "evidence_expires_at_utc": None,
+            "staleness_condition": "New evidence arrives.",
+            "next_recheck_trigger": "Next autonomous cycle.",
+            "methodology_assessment": "ADAPT",
+            "methodology_change": "Acquire the unresolved evidence.",
+            "decision_scope": "INCOMPLETE_SEARCH" if gaps else "METHOD_FAMILY_ONLY",
+            "quality_verdict": "INSUFFICIENT" if gaps else "LIMITED",
+            "cash_baseline_assessment": "UNRESOLVED",
+            "instrument_families_examined": [],
+            "symbols_examined": [],
+            "method_family_assessments": [
+                {
+                    "method_family": method,
+                    "conclusion": "No current candidate.",
+                    "evidence_refs": [],
+                    "after_cost_evidence": "MODELED",
+                }
+            ],
+            "primary_sources_used": ["IBKR PAPER"],
+            "executable_sources_used": [],
+            "after_cost_evidence": "MODELED",
+            "sample_size_summary": "Bounded sample.",
+            "quality_limitations": [],
+            "information_gaps": gaps,
+        }
+
+    return {
+        "sleeves": [
+            sleeve("REGULAR_SLEEVE", regular_gap, regular_method),
+            sleeve("CONTINUOUS_SLEEVE", continuous_gap, "MEAN_REVERSION"),
+        ],
+        "aggregate_assessment": "Independent sleeve assessment.",
+    }
+
+
+def test_process_observation_projects_repeated_information_gaps_by_sleeve(tmp_path):
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="regular-chain",
+                regular_method="BREAKOUT_V1",
+            ),
+        )
+        _persist_completed_cycle(
+            db,
+            index=2,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="regular-chain",
+                continuous_gap="crypto-depth",
+                regular_method="BREAKOUT_V2",
+            ),
+        )
+
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    projection = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]
+    assert projection["schema"] == "INFORMATION_QUALITY_OBLIGATIONS_V1"
+    regular = projection["sleeves"]["REGULAR_SLEEVE"]
+    continuous = projection["sleeves"]["CONTINUOUS_SLEEVE"]
+    assert regular["unresolved_gaps"][0]["gap_id"] == "regular-chain"
+    assert regular["unresolved_gaps"][0]["repeated_count"] == 2
+    assert regular["unresolved_gaps"][0]["first_cycle_id"] == "cycle-observation-1"
+    assert regular["unresolved_gaps"][0]["latest_cycle_id"] == "cycle-observation-2"
+    assert regular["prior_method_identities"] == ["BREAKOUT"]
+    assert continuous["unresolved_gaps"][0]["gap_id"] == "crypto-depth"
+    assert continuous["unresolved_gaps"][0]["repeated_count"] == 1
+
+
+def test_process_observation_does_not_invent_obligations_from_invalid_events(tmp_path):
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=False,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="rejected-gap"
+            ),
+        )
+        _persist_completed_cycle(
+            db,
+            index=2,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=None,
+        )
+        _persist_completed_cycle(
+            db,
+            index=3,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="hash-mismatch-gap"
+            ),
+            final_hash_override="0" * 64,
+        )
+
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    projection = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]
+    assert projection["sleeves"] == {}
+
+
+def test_hash_valid_malformed_accountability_cannot_create_obligation(tmp_path):
+    malformed = {
+        "sleeves": [
+            {
+                "capital_sleeve": "REGULAR_SLEEVE",
+                "information_gaps": [
+                    {
+                        "gap_id": "fabricated-gap",
+                        "classification": "TEMPORARILY_UNAVAILABLE",
+                    }
+                ],
+            }
+        ]
+    }
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=malformed,
+        )
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    projection = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]
+    assert projection["sleeves"] == {}
+
+
+def test_management_cycle_does_not_clear_prior_information_obligation(tmp_path):
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="durable-chain"
+            ),
+        )
+        _persist_completed_cycle(
+            db,
+            index=2,
+            trigger="POSITION_EVENT",
+            decision="MONITOR_POSITION",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(),
+        )
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    regular = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]["sleeves"]["REGULAR_SLEEVE"]
+    assert [item["gap_id"] for item in regular["unresolved_gaps"]] == [
+        "durable-chain"
+    ]
+
+
+def test_information_obligation_survives_beyond_process_window(tmp_path):
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="old-but-open"
+            ),
+        )
+        for index in range(2, 23):
+            _persist_completed_cycle(
+                db,
+                index=index,
+                trigger="POSITION_EVENT",
+                decision="MONITOR_POSITION",
+                accepted=True,
+                symbols=[],
+                tools=[],
+                economic_accountability=None,
+            )
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    regular = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]["sleeves"]["REGULAR_SLEEVE"]
+    assert regular["unresolved_gaps"][0]["gap_id"] == "old-but-open"
+
+
+def test_evidence_backed_resolution_clears_durable_obligation(tmp_path):
+    resolved = _quality_accountability_payload(regular_gap=None)
+    resolved["sleeves"][0]["resolved_information_gaps"] = [
+        {
+            "gap_id": "resolved-chain",
+            "resolution_summary": "Fresh executable chain acquired.",
+            "resolution_evidence_refs": ["chain-ok"],
+        }
+    ]
+    with Database.open(tmp_path / "state.sqlite3") as db:
+        _persist_completed_cycle(
+            db,
+            index=1,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=_quality_accountability_payload(
+                regular_gap="resolved-chain"
+            ),
+        )
+        _persist_completed_cycle(
+            db,
+            index=2,
+            trigger="SCHEDULED_SCAN",
+            decision="NO_TRADE",
+            accepted=True,
+            symbols=[],
+            tools=[],
+            economic_accountability=resolved,
+        )
+        value = builder(db, FakeToolbox()).build(trigger="SCHEDULED_SCAN")
+
+    projection = value.benchmark_state["autonomous_process_observation"][
+        "information_quality_obligations"
+    ]
+    assert "REGULAR_SLEEVE" not in projection["sleeves"]
 
 
 def test_instrument_coverage_observes_available_but_unexamined_option_family():

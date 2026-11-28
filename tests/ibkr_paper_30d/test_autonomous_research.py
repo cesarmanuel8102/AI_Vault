@@ -18,6 +18,7 @@ from ibkr_paper_30d.autonomous_research import (
     AutonomousTurnMode,
     EconomicCandidateAssessment,
     EconomicDecisionAccountability,
+    MethodFamilyResearchAssessment,
     ProposalValidation,
     ResearchRequest,
     ResearchResult,
@@ -98,7 +99,7 @@ def _economic_accountability() -> EconomicDecisionAccountability:
                         net_expected_value=None,
                         estimate_basis="Current position evidence does not support a precise EV.",
                         reason="Existing position remains above invalidation.",
-                        evidence_refs=["QUOTE:SLB"],
+                        evidence_refs=["bundle:market_data_snapshot"],
                     )
                 ],
                 no_identifiable_candidate=False,
@@ -109,6 +110,17 @@ def _economic_accountability() -> EconomicDecisionAccountability:
                 next_recheck_trigger="Next material price or news change.",
                 methodology_assessment="PRODUCTIVE",
                 methodology_change=None,
+                decision_scope="METHOD_FAMILY_ONLY",
+                quality_verdict="LIMITED",
+                method_family_assessments=[
+                    MethodFamilyResearchAssessment(
+                        method_family="POSITION_MONITORING",
+                        conclusion="Current bundle evidence supports the bounded conclusion.",
+                        evidence_refs=["bundle:market_data_snapshot"],
+                        after_cost_evidence="NONE",
+                    )
+                ],
+                after_cost_evidence="NONE",
             ),
             SleeveEconomicAccountability(
                 capital_sleeve=CapitalSleeve.CONTINUOUS_SLEEVE,
@@ -124,6 +136,17 @@ def _economic_accountability() -> EconomicDecisionAccountability:
                 next_recheck_trigger="At evidence expiry or an earlier regime change.",
                 methodology_assessment="ADAPT",
                 methodology_change="Broaden the next screen beyond the prior three symbols.",
+                decision_scope="METHOD_FAMILY_ONLY",
+                quality_verdict="LIMITED",
+                method_family_assessments=[
+                    MethodFamilyResearchAssessment(
+                        method_family="CONTINUOUS_DISCOVERY",
+                        conclusion="Current bundle evidence supports only a bounded conclusion.",
+                        evidence_refs=["bundle:market_data_snapshot"],
+                        after_cost_evidence="NONE",
+                    )
+                ],
+                after_cost_evidence="NONE",
             ),
         ],
         aggregate_assessment="Preserve the regular position while adapting continuous discovery.",
@@ -189,6 +212,22 @@ def test_prompt_requests_stable_model_authored_method_family_without_prescribing
     assert payload["mandate"]["predefined_strategy_family"] is False
 
 
+def test_prompt_requires_acquisition_or_exact_actionable_information_gap():
+    value = bundle()
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    contract = payload["output_contract"]["economic_accountability"]
+
+    assert "OBTAINABLE_NOW" in contract
+    assert "OWNER_OR_PROVIDER_REQUIRED" in contract
+    assert "exact field or dataset" in contract
+    assert "METHOD_FAMILY_ONLY" in contract
+    assert "GLOBAL_OPPORTUNITY_SET" in contract
+    assert "SESSION_UNAVAILABLE" in contract
+    assert "does not require a trade" in contract
+    assert payload["mandate"]["predefined_strategy_family"] is False
+
+
 def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():
     value = bundle()
     payload = CodexAutonomousCLIProvider._prompt_payload(
@@ -242,6 +281,27 @@ def test_multi_sleeve_final_turn_requires_economic_accountability():
         )
         is None
     )
+
+
+def test_v4_information_gate_blocks_in_loop_without_invoking_broker_tools():
+    value = _v4_bundle(
+        legacy_equity="500", regular_equity="500", extended_equity="500"
+    )
+    final = AutonomousTurn(
+        mode=AutonomousTurnMode.FINAL,
+        decision=TraderDecision.NO_TRADE,
+        confidence="0.4",
+        reasoning_summary="Unsupported no-trade conclusion.",
+    )
+    toolbox = FakeToolbox()
+
+    outcome = AutonomousResearchLoop(SequenceProvider([final]), toolbox).run(
+        request(value), value
+    )
+
+    assert outcome.accepted is False
+    assert outcome.reason_codes == ("ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED",)
+    assert toolbox.requests == []
 
 
 def test_generic_research_loop_blocks_unadapted_final_turn_when_host_feedback_requires_change():
@@ -335,7 +395,7 @@ def test_v4_feasibility_delivers_host_bindings_to_next_model_turn(embedded_succe
         AutonomousTurn(mode="RESEARCH", confidence="0.5", reasoning_summary="evaluate", research_requests=[
             ResearchRequest(request_id="what-if", tool="BROKER_FEASIBILITY", arguments={"proposal": candidate.model_dump(mode="json")}, purpose="validate")
         ]),
-        AutonomousTurn(mode="FINAL", decision="NO_TRADE", confidence="0.5", reasoning_summary="retain cash"),
+            AutonomousTurn(mode="FINAL", decision="NO_TRADE", confidence="0.5", reasoning_summary="retain cash", economic_accountability=_economic_accountability()),
     ])
     outcome = AutonomousResearchLoop(provider, BindingToolbox()).run(request(value), value)
     assert outcome.accepted is True
@@ -1106,6 +1166,7 @@ def test_v4_provider_may_select_either_eligible_sleeve(sleeve) -> None:
         proposal=selected,
         confidence="0.7",
         reasoning_summary="The model selected the best currently eligible sleeve.",
+        economic_accountability=_economic_accountability(),
     )
 
     outcome = AutonomousResearchLoop(SequenceProvider([final]), FakeToolbox()).run(
@@ -1150,6 +1211,7 @@ def test_v4_proposal_uses_selected_sleeve_equity_not_smaller_legacy_equity():
         proposal=_extended_proposal("400.00"),
         confidence="0.7",
         reasoning_summary="Use the selected extended sleeve only.",
+        economic_accountability=_economic_accountability(),
     )
 
     outcome = AutonomousResearchLoop(SequenceProvider([final]), FakeToolbox()).run(
@@ -1171,6 +1233,7 @@ def test_v4_proposal_blocks_against_selected_sleeve_not_larger_legacy_equity():
         proposal=_extended_proposal("400.00"),
         confidence="0.7",
         reasoning_summary="Do not borrow authority from the legacy ledger.",
+        economic_accountability=_economic_accountability(),
     )
 
     outcome = AutonomousResearchLoop(SequenceProvider([final]), FakeToolbox()).run(
@@ -1261,7 +1324,8 @@ def test_open_certified_continuous_family_reaches_research_loop_after_regular_cl
             "authenticated_sessions": {family: {"authenticated": True, "tradable_now": True,
                 "eligible_sleeves": ["CONTINUOUS_SLEEVE"]}}}})
     final = AutonomousTurn(mode=AutonomousTurnMode.FINAL, decision=TraderDecision.NO_TRADE,
-        confidence="0.8", reasoning_summary="No attractive opportunity.", reason_codes=["NO_EDGE"])
+        confidence="0.8", reasoning_summary="No attractive opportunity.", reason_codes=["NO_EDGE"],
+        economic_accountability=_economic_accountability())
     provider = SequenceProvider([final])
     outcome = AutonomousResearchLoop(provider, FakeToolbox()).run(request(value), value)
     assert outcome.accepted is True

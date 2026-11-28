@@ -42,6 +42,17 @@ from ibkr_paper_30d.day1_launch import (
 )
 
 
+class RuntimeSafetyServiceDouble:
+    """Minimal runtime-safety surface required by the real Day1 launcher."""
+
+    def _fresh_execution_safety(self, intent_class: str) -> tuple[str, ...]:
+        del intent_class
+        return ()
+
+    def _fresh_operator_controls(self) -> tuple[str, ...]:
+        return ()
+
+
 def _multi_universe_launch_evidence(**updates):
     from ibkr_paper_30d.day1_launch import MultiUniverseLaunchEvidence
 
@@ -2078,6 +2089,10 @@ def test_continuity_recovery_gates_precede_writer_watchdog_and_codex(
     trace = []
 
     class Writer:
+        model_execution_engine = SimpleNamespace(
+            bind_runtime_safety_checks=lambda **_kwargs: None
+        )
+
         def start(self):
             trace.append("writer_start")
 
@@ -2099,7 +2114,7 @@ def test_continuity_recovery_gates_precede_writer_watchdog_and_codex(
 
     watchdog = Watchdog()
 
-    class Service:
+    class Service(RuntimeSafetyServiceDouble):
         def run_forever(self):
             watchdog.start()
             trace.append("codex")
@@ -2218,7 +2233,7 @@ def test_launch_passes_only_writer_command_interface_to_model_service(
     ctx.dependencies.broker_write_coordinator_factory = Mock(return_value=coordinator)
     ctx.dependencies.model_executor_factory = Mock(return_value=model_executor)
 
-    class Service:
+    class Service(RuntimeSafetyServiceDouble):
         def run_forever(self):
             return None
 
@@ -2258,7 +2273,7 @@ def test_launch_shares_external_critical_alert_reporter_with_runtime_components(
     captured = {}
     ctx.dependencies.critical_alert_reporter_factory = Mock(return_value=reporter)
 
-    class Service:
+    class Service(RuntimeSafetyServiceDouble):
         def run_forever(self):
             return None
 
@@ -3194,7 +3209,7 @@ def test_launch_uses_authority_bound_model_turn_timeout(tmp_path: Path) -> None:
     ctx.config = replace(ctx.config, model_turn_timeout_seconds=321)
     captured = {}
 
-    class Service:
+    class Service(RuntimeSafetyServiceDouble):
         def run_forever(self):
             return None
 

@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from typing import Any, Callable, Mapping
 
-from .autonomous_research import ResearchRequest, ResearchTool
+from .autonomous_research import (
+    EconomicDecisionAccountability,
+    ResearchRequest,
+    ResearchTool,
+)
 from .canonical import sha256_json
 from .continuity_store import ContinuityStore
 from .contract_ownership import ContractOwnershipStore
@@ -39,6 +43,7 @@ from .product_capability import ProductFamilyCertificationStore
 from .runtime_integrity import RuntimeMarketDataGate
 from .sleeve_ledger import SleeveLedgerError, SleeveLedgerStore, authoritative_sleeve_equity
 from .execution_economics import execution_break_even_economics
+from .economic_feedback import canonical_method_identity
 from .measurement_segment import measurement_segment_report
 from .sleeve_reconciliation import SleeveReconciler
 from .successor_clock import clock_for_epoch
@@ -1363,7 +1368,6 @@ class AutonomousStateBuilder:
             "feasibility_checks": 0,
             "blocked_requests": 0,
         }
-
         cycles_observed = 0
         for cycle_id, invocation_id, final_json, final_sha256 in rows:
             final = self._json_mapping(final_json)
@@ -1508,6 +1512,10 @@ class AutonomousStateBuilder:
                         )
                     }
 
+        information_quality_sleeves = (
+            self._durable_information_quality_obligations()
+        )
+
         return {
             "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
             "telemetry_source": "SYSTEM_GENERATED_DURABLE_EVENTS",
@@ -1534,7 +1542,112 @@ class AutonomousStateBuilder:
             "largest_position_market_value": str(largest_position_value),
             "largest_position_share_of_equity": str(largest_share),
             "latest_kill_switch_event": latest_kill_switch_event,
+            "information_quality_obligations": {
+                "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+                "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
+                "sleeves": information_quality_sleeves,
+            },
         }
+
+    def _durable_information_quality_obligations(
+        self,
+    ) -> dict[str, dict[str, Any]]:
+        """Replay accepted quality decisions so gaps outlive telemetry windows."""
+
+        rows = self.db.execute(
+            "SELECT decision_cycle_id,payload_json,payload_sha256 "
+            "FROM autonomous_research_events WHERE event_type='final_outcome' "
+            "ORDER BY sequence ASC"
+        ).fetchall()
+        states: dict[str, dict[str, Any]] = {}
+        for cycle_id, payload_json, payload_sha256 in rows:
+            final = self._json_mapping(payload_json)
+            if (
+                final is None
+                or sha256_json(final) != str(payload_sha256)
+                or final.get("accepted") is not True
+                or str(final.get("decision") or "")
+                not in {"NO_TRADE", "PROPOSE_TRADE"}
+            ):
+                continue
+            try:
+                accountability = EconomicDecisionAccountability.model_validate(
+                    final.get("economic_accountability")
+                )
+            except (TypeError, ValueError):
+                continue
+            for sleeve_record in accountability.sleeves:
+                sleeve = sleeve_record.capital_sleeve.value
+                state = states.setdefault(
+                    sleeve,
+                    {
+                        "decision_scope": "",
+                        "gaps": {},
+                        "prior_method_identities": set(),
+                        "prior_sources": set(),
+                    },
+                )
+                state["decision_scope"] = sleeve_record.decision_scope
+                state["prior_method_identities"] = {
+                    canonical_method_identity(item.method_family)
+                    for item in sleeve_record.method_family_assessments
+                    if canonical_method_identity(item.method_family)
+                }
+                state["prior_sources"] = {
+                    str(source).strip()
+                    for source in (
+                        *sleeve_record.primary_sources_used,
+                        *sleeve_record.executable_sources_used,
+                    )
+                    if str(source).strip()
+                }
+                gaps: dict[str, dict[str, Any]] = state["gaps"]
+                for resolution in sleeve_record.resolved_information_gaps:
+                    gaps.pop(resolution.gap_id, None)
+                for gap in sleeve_record.information_gaps:
+                    existing = gaps.get(gap.gap_id)
+                    if existing is None:
+                        gaps[gap.gap_id] = {
+                            "gap_id": gap.gap_id,
+                            "classification": gap.classification,
+                            "required_information": gap.required_information,
+                            "expected_source": gap.expected_source,
+                            "retry_trigger": gap.retry_trigger,
+                            "impact": gap.unresolved_consequence,
+                            "repeated_count": 1,
+                            "first_cycle_id": str(cycle_id),
+                            "latest_cycle_id": str(cycle_id),
+                        }
+                    else:
+                        existing.update(
+                            {
+                                "classification": gap.classification,
+                                "required_information": gap.required_information,
+                                "expected_source": gap.expected_source,
+                                "retry_trigger": gap.retry_trigger,
+                                "impact": gap.unresolved_consequence,
+                                "repeated_count": int(
+                                    existing.get("repeated_count") or 0
+                                )
+                                + 1,
+                                "latest_cycle_id": str(cycle_id),
+                            }
+                        )
+
+        projected: dict[str, dict[str, Any]] = {}
+        for sleeve, state in sorted(states.items()):
+            gaps = state["gaps"]
+            if not gaps:
+                continue
+            projected[sleeve] = {
+                "decision_scope": state["decision_scope"],
+                "unresolved_gaps": [gaps[key] for key in sorted(gaps)],
+                "prior_method_identities": sorted(
+                    state["prior_method_identities"]
+                ),
+                "prior_sources": sorted(state["prior_sources"]),
+            }
+        return projected
 
     def _clock(self, now: datetime) -> dict[str, Any]:
         snapshot = self.experiment_clock.snapshot(now)
