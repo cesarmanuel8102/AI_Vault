@@ -19,6 +19,8 @@ _BUNDLE_EVIDENCE_REFS = frozenset(
         "bundle:broker_account_snapshot",
         "bundle:risk_snapshot",
         "bundle:multi_sleeve_portfolio.execution_economics",
+        "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE",
+        "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE",
     }
 )
 
@@ -614,6 +616,20 @@ def _bundle_evidence_ref_available(ref: str, bundle: Any | None) -> bool:
             isinstance(portfolio, Mapping)
             and isinstance(portfolio.get("execution_economics"), Mapping)
             and bool(portfolio.get("execution_economics"))
+        )
+    entry_prefix = "bundle:multi_sleeve_portfolio.entry_eligibility."
+    if ref.startswith(entry_prefix):
+        portfolio = getattr(bundle, "multi_sleeve_portfolio", None)
+        sleeve_name = ref.removeprefix(entry_prefix)
+        entry = (
+            portfolio.get("entry_eligibility")
+            if isinstance(portfolio, Mapping)
+            else None
+        )
+        return (
+            isinstance(entry, Mapping)
+            and isinstance(entry.get(sleeve_name), Mapping)
+            and bool(entry.get(sleeve_name))
         )
     attribute = ref.removeprefix("bundle:")
     return hasattr(bundle, attribute)

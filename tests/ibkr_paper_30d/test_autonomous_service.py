@@ -1131,6 +1131,22 @@ class FailingProvider:
     last_failure_detail = "schema path: semantic validation failed"
 
 
+def test_exhausted_economic_accountability_repair_is_recoverable():
+    message = (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle.multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+    )
+
+    assert _is_recoverable_provider_failure(
+        RuntimeError(message), "ECONOMIC_ACCOUNTABILITY_INVALID", message
+    ) is True
+    assert _is_recoverable_provider_failure(
+        sqlite3.DatabaseError("structural persistence failure"),
+        "ECONOMIC_ACCOUNTABILITY_INVALID",
+        message,
+    ) is False
+
+
 class _ReadyBundle:
     experiment_clock = {"not_started": False, "expired": False}
     reconciliation_receipt = {"status": "PASS"}

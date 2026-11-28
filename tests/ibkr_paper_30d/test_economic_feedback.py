@@ -607,6 +607,30 @@ def test_quality_evidence_refs_require_successful_current_result_or_allowed_bund
     )
 
 
+def test_entry_eligibility_is_valid_host_evidence_for_each_sleeve():
+    accountability = _quality_accountability()
+    sleeves = []
+    for sleeve in accountability.sleeves:
+        sleeve_name = sleeve.capital_sleeve.value
+        method = sleeve.method_family_assessments[0].model_copy(
+            update={
+                "evidence_refs": [
+                    "bundle:multi_sleeve_portfolio.entry_eligibility."
+                    f"{sleeve_name}"
+                ]
+            }
+        )
+        sleeves.append(
+            sleeve.model_copy(update={"method_family_assessments": [method]})
+        )
+
+    assert validate_economic_feedback_turn(
+        _no_trade(accountability.model_copy(update={"sleeves": sleeves})),
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        bundle=_v4_bundle(),
+    ) is None
+
+
 def test_failed_acquisition_requires_exact_tool_failure_code():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
     gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(

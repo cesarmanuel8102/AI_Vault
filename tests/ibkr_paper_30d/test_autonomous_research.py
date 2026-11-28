@@ -228,6 +228,23 @@ def test_prompt_requires_acquisition_or_exact_actionable_information_gap():
     assert payload["mandate"]["predefined_strategy_family"] is False
 
 
+def test_prompt_publishes_exact_host_evidence_reference_syntax():
+    value = bundle()
+
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    contract = payload["output_contract"]["economic_accountability"]
+
+    assert "Use only these exact bundle evidence_refs" in contract
+    assert (
+        "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+        in contract
+    )
+    assert (
+        "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE"
+        in contract
+    )
+
+
 def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():
     value = bundle()
     payload = CodexAutonomousCLIProvider._prompt_payload(
