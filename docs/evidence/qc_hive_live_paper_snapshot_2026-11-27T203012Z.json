@@ -1,0 +1,51 @@
+{
+  "schema": "QC_HIVE_LIVE_PAPER_PRIOR_SNAPSHOT_V1",
+  "captured_source_path": "C:/AI_VAULT/tmp_agent/strategies/mean_reversion_eq/qc_hive_live_paper_status_latest.json",
+  "captured_source_sha256": "9330f8fb9ed5f42d58499bb154f0b21568847833dff7a1087ef25ed2353739cc",
+  "generated_at_utc": "2026-11-27T20:30:12+00:00",
+  "overall_status": "OK_NO_ACTIVITY",
+  "activity_status": "NO_ACTIVITY",
+  "identity": {
+    "status": "Running",
+    "deploy_id": "L-03eb6bc168cc5d53259a861b72d5a8b1",
+    "brokerage": "PaperBrokerage",
+    "hive_mode": "P62+BPE+ETF+TF+ON+PEAD_PHASE401",
+    "security_types": "Future,Equity,Option",
+    "holdings_count": 0
+  },
+  "account": {
+    "equity_usd": 48120.27,
+    "net_profit_usd": -335.35,
+    "return_pct": -0.69,
+    "unrealized_usd": 0.0,
+    "holdings_usd": 0.0,
+    "fees_usd": 10.73,
+    "volume_usd": 33631.22
+  },
+  "orders": {
+    "total_unique_orders": 39,
+    "submitted_ever": 39,
+    "filled_orders": 28,
+    "canceled_orders": 11,
+    "invalid_orders": 0,
+    "currently_open_orders": 0,
+    "authoritative_source": "live_orders_read"
+  },
+  "sleeve_reason_codes": {
+    "p62_futures_orb": ["NO_ACTIVITY_WITHOUT_CAUSE"],
+    "bpe_earnings_bull_put": ["PASS"],
+    "etf_4h_15m_structure": ["NO_ACTIVITY_WITHOUT_CAUSE"],
+    "tf_rates_gold": ["PASS"],
+    "overnight_trend50": ["UNKNOWN_RUNTIME_STATS"],
+    "pead_equity_post_earnings_drift": ["PASS"]
+  },
+  "ledger": {
+    "status": "HEALTHY",
+    "closed_count": 7,
+    "gross_pnl_usd": -703.05,
+    "fees_usd": 33.571133,
+    "net_pnl_usd": -736.621133,
+    "open_position": null,
+    "redeploy_time_utc": "2026-08-17T18:29:32+00:00"
+  }
+}
