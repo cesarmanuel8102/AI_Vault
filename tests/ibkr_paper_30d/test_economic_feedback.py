@@ -608,6 +608,29 @@ def test_quality_evidence_refs_require_successful_current_result_or_allowed_bund
     )
 
 
+def test_research_history_evidence_ref_resolves_only_to_current_successful_result():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    prefixed = "research_history:screen-ok"
+    valid = _no_trade(_quality_accountability(evidence_refs=(prefixed,)))
+
+    assert validate_economic_feedback_turn(
+        valid,
+        policy,
+        history=[_research_result("screen-ok", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) is None
+
+    assert validate_economic_feedback_turn(
+        valid,
+        policy,
+        history=[_research_result("different-result", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "research_history:screen-ok"
+    )
+
+
 def test_entry_eligibility_is_valid_host_evidence_for_each_sleeve():
     accountability = _quality_accountability()
     sleeves = []

@@ -369,16 +369,19 @@ def _validate_information_quality(
                     f"{sleeve_name}:{method_name}"
                 )
             for ref in method_refs:
+                evidence_ref = _canonical_evidence_ref(str(ref))
                 if (
-                    str(ref) in ambiguous_result_ids
-                    or not _successful_evidence_ref(str(ref), results, bundle)
+                    evidence_ref in ambiguous_result_ids
+                    or not _successful_evidence_ref(evidence_ref, results, bundle)
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
                     )
             if not any(
-                _method_evidence_ref_supports_level(method, str(ref), results)
+                _method_evidence_ref_supports_level(
+                    method, _canonical_evidence_ref(str(ref)), results
+                )
                 for ref in method_refs
             ):
                 return (
@@ -389,7 +392,9 @@ def _validate_information_quality(
             getattr(sleeve, "strongest_alternatives_examined", ()) or ()
         ):
             for ref in getattr(candidate, "evidence_refs", ()) or ():
-                if not _successful_evidence_ref(str(ref), results, bundle):
+                if not _successful_evidence_ref(
+                    _canonical_evidence_ref(str(ref)), results, bundle
+                ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
@@ -418,7 +423,7 @@ def _validate_information_quality(
                 return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
             method_ref_sets = [
                 {
-                    str(ref)
+                    _canonical_evidence_ref(str(ref))
                     for ref in getattr(method, "evidence_refs", ()) or ()
                     if str(ref) not in _BUNDLE_EVIDENCE_REFS
                 }
@@ -451,7 +456,7 @@ def _validate_information_quality(
             }
             observed_failure_codes: set[str] = set()
             for ref in attempts:
-                evidence_ref = str(ref)
+                evidence_ref = _canonical_evidence_ref(str(ref))
                 if evidence_ref in _BUNDLE_EVIDENCE_REFS:
                     if not _bundle_evidence_ref_available(evidence_ref, bundle):
                         return (
@@ -490,9 +495,10 @@ def _validate_information_quality(
         for resolution in getattr(sleeve, "resolved_information_gaps", ()) or ():
             gap_id = str(getattr(resolution, "gap_id", "") or "")
             for ref in getattr(resolution, "resolution_evidence_refs", ()) or ():
+                evidence_ref = _canonical_evidence_ref(str(ref))
                 if (
-                    str(ref) in ambiguous_result_ids
-                    or not _successful_evidence_ref(str(ref), results, bundle)
+                    evidence_ref in ambiguous_result_ids
+                    or not _successful_evidence_ref(evidence_ref, results, bundle)
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -645,6 +651,13 @@ def _research_result_index(
                 ambiguous.add(request_id)
             results[request_id] = payload
     return results, ambiguous
+
+
+def _canonical_evidence_ref(ref: str) -> str:
+    """Map the model-visible research_history namespace to its current request id."""
+
+    prefix = "research_history:"
+    return ref.removeprefix(prefix) if ref.startswith(prefix) else ref
 
 
 def _method_evidence_ref_supports_level(
