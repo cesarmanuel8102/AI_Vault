@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import json
 import re
 from typing import Any, Mapping, Sequence
 
@@ -477,15 +478,18 @@ def _validate_information_quality(
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
                     )
+                outcome_codes = _research_result_gap_codes(payload)
                 if payload.get("success") is not True:
-                    error = str(payload.get("error") or "")
-                    if not error:
+                    failure_codes = outcome_codes
+                    if not failure_codes:
                         return (
                             "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                             f"{sleeve_name}:{ref}"
                         )
-                    observed_failure_codes.add(error)
-            if declared_failure_codes != observed_failure_codes:
+                observed_failure_codes.update(outcome_codes)
+            if _canonical_gap_codes(declared_failure_codes) != _canonical_gap_codes(
+                observed_failure_codes
+            ):
                 ref = str(attempts[0]) if attempts else gap_id
                 return (
                     "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -651,6 +655,67 @@ def _research_result_index(
                 ambiguous.add(request_id)
             results[request_id] = payload
     return results, ambiguous
+
+
+def _research_result_failure_codes(payload: Mapping[str, Any]) -> set[str]:
+    """Extract the most specific host-authored codes from a failed result."""
+
+    data = payload.get("data")
+    if isinstance(data, Mapping):
+        specific = {
+            str(data[key]).strip()
+            for key in ("failure_reason", "error_type")
+            if data.get(key) not in (None, "")
+        }
+        returncode = data.get("returncode")
+        if returncode is not None:
+            specific.add(f"returncode:{returncode}")
+        if specific:
+            return specific
+        nested_error = str(data.get("error") or "").strip()
+        if nested_error:
+            return {nested_error}
+    error = str(payload.get("error") or "").strip()
+    return {error} if error else set()
+
+
+def _research_result_gap_codes(payload: Mapping[str, Any]) -> set[str]:
+    """Return host-observed failure or inconclusive acquisition outcomes."""
+
+    if payload.get("success") is not True:
+        return _research_result_failure_codes(payload)
+    if str(payload.get("tool") or "") != "RUN_RESEARCH_SCRIPT":
+        return set()
+    data = payload.get("data")
+    if not isinstance(data, Mapping):
+        return set()
+    stdout = str(data.get("stdout") or "").strip()
+    if not stdout:
+        return set()
+    try:
+        script_result = json.loads(stdout)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(script_result, Mapping):
+        return set()
+    status = str(script_result.get("status") or "").strip().upper()
+    if status == "NO_DATA":
+        return {"RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"}
+    return set()
+
+
+def _canonical_gap_codes(codes: set[str]) -> set[str]:
+    """Collapse redundant transport details without accepting invented outcomes."""
+
+    normalized = {
+        "returncode:124" if str(code).strip().upper() == "RETURN_CODE_124" else str(code).strip()
+        for code in codes
+        if str(code).strip()
+    }
+    if "SANDBOX_TIMEOUT" in normalized:
+        normalized.discard("returncode:124")
+        normalized.discard("run_failed")
+    return normalized
 
 
 def _canonical_evidence_ref(ref: str) -> str:

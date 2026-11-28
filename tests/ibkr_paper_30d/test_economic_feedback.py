@@ -694,6 +694,113 @@ def test_failed_acquisition_requires_exact_tool_failure_code():
     ) is None
 
 
+def test_failed_script_acquisition_uses_specific_host_failure_codes():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["SANDBOX_TIMEOUT", "returncode:124"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run",
+        tool="RUN_RESEARCH_SCRIPT",
+        success=False,
+        error="run_failed",
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "TIMEOUT",
+        "error": "run_failed",
+        "error_type": "SANDBOX_TIMEOUT",
+        "failure_reason": "SANDBOX_TIMEOUT",
+        "returncode": 124,
+        "stderr": "research worker timed out\n",
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
+        bundle=_bundle(),
+    ) is None
+
+
+def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["SANDBOX_TIMEOUT"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run",
+        tool="RUN_RESEARCH_SCRIPT",
+        success=False,
+        error="run_failed",
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "TIMEOUT",
+        "error_type": "SANDBOX_TIMEOUT",
+        "failure_reason": "SANDBOX_TIMEOUT",
+        "returncode": 124,
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
+        bundle=_bundle(),
+    ) is None
+
+
+def test_completed_script_no_data_is_a_host_observed_gap_outcome():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="script-ingestion").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run", tool="RUN_RESEARCH_SCRIPT", success=True
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "COMPLETED",
+        "returncode": 0,
+        "stdout": '{"status": "NO_DATA"}\n',
+        "stderr": "",
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
+        bundle=_bundle(),
+    ) is None
+
+
 def test_obtainable_now_gap_requires_current_cycle_attempt():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
     gap = _gap("OBTAINABLE_NOW", gap_id="fresh-chain")
