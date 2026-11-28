@@ -1165,6 +1165,60 @@ def test_failed_attempt_codes_must_match_exactly_without_model_extras():
     ) == "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:failed-chain"
 
 
+def test_bundle_gate_refs_support_information_gap_failure_codes():
+    gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(
+        update={
+            "acquisition_attempt_refs": [
+                "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE",
+                "bundle:market_data_snapshot",
+            ],
+            "observed_failure_codes": [
+                "FAMILY_SESSION_CLOSED",
+                "RUNTIME_MARKET_DATA_EVALUATION_FAILED",
+            ],
+        }
+    )
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot",)
+    )
+    regular = accountability.sleeves[0].model_copy(
+        update={
+            "availability": "CLOSED",
+            "decision_scope": "SESSION_UNAVAILABLE",
+            "quality_verdict": "INSUFFICIENT",
+            "information_gaps": [gap],
+        }
+    )
+    turn = _no_trade(
+        accountability.model_copy(
+            update={"sleeves": [regular, accountability.sleeves[1]]}
+        )
+    )
+    bundle = _v4_bundle(regular_status="BLOCK").model_copy(
+        update={
+            "market_data_snapshot": {
+                "gate_status": "PASS",
+                "regular_market_gate": {
+                    "gate_status": "BLOCK",
+                    "reason_codes": ["RUNTIME_MARKET_DATA_EVALUATION_FAILED"],
+                },
+                "sleeve_gate_status": {
+                    "REGULAR_SLEEVE": {
+                        "status": "BLOCK",
+                        "reason_codes": ["FAMILY_SESSION_CLOSED"],
+                    }
+                },
+            }
+        }
+    )
+
+    assert validate_economic_feedback_turn(
+        turn,
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        bundle=bundle,
+    ) is None
+
+
 def test_owner_or_provider_required_needs_authoritative_failed_attempt():
     gap = _gap("OWNER_OR_PROVIDER_REQUIRED")
     turn = _no_trade(

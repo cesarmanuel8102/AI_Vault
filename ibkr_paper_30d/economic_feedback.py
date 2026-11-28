@@ -451,8 +451,23 @@ def _validate_information_quality(
             }
             observed_failure_codes: set[str] = set()
             for ref in attempts:
-                payload = results.get(str(ref))
-                if payload is None or str(ref) in ambiguous_result_ids:
+                evidence_ref = str(ref)
+                if evidence_ref in _BUNDLE_EVIDENCE_REFS:
+                    if not _bundle_evidence_ref_available(evidence_ref, bundle):
+                        return (
+                            "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                            f"{sleeve_name}:{ref}"
+                        )
+                    observed_failure_codes.update(
+                        _bundle_evidence_failure_codes(
+                            evidence_ref,
+                            bundle,
+                            sleeve_name=sleeve_name,
+                        )
+                    )
+                    continue
+                payload = results.get(evidence_ref)
+                if payload is None or evidence_ref in ambiguous_result_ids:
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
@@ -715,3 +730,43 @@ def _bundle_evidence_ref_available(ref: str, bundle: Any | None) -> bool:
         )
     attribute = ref.removeprefix("bundle:")
     return hasattr(bundle, attribute)
+
+
+def _bundle_evidence_failure_codes(
+    ref: str,
+    bundle: Any | None,
+    *,
+    sleeve_name: str,
+) -> set[str]:
+    """Return only host-authored reason codes carried by a valid bundle ref."""
+
+    codes: set[str] = set()
+    entry_prefix = "bundle:multi_sleeve_portfolio.entry_eligibility."
+    if ref.startswith(entry_prefix):
+        portfolio = getattr(bundle, "multi_sleeve_portfolio", None)
+        entry = (
+            (portfolio.get("entry_eligibility") or {}).get(
+                ref.removeprefix(entry_prefix)
+            )
+            if isinstance(portfolio, Mapping)
+            else None
+        )
+        if isinstance(entry, Mapping):
+            codes.update(str(code) for code in entry.get("reason_codes") or ())
+        return codes
+    if ref != "bundle:market_data_snapshot":
+        return codes
+    snapshot = getattr(bundle, "market_data_snapshot", None)
+    if not isinstance(snapshot, Mapping):
+        return codes
+    codes.update(str(code) for code in snapshot.get("reason_codes") or ())
+    sleeve_gate = (snapshot.get("sleeve_gate_status") or {}).get(sleeve_name)
+    if isinstance(sleeve_gate, Mapping):
+        codes.update(str(code) for code in sleeve_gate.get("reason_codes") or ())
+    if sleeve_name == "REGULAR_SLEEVE":
+        regular_gate = snapshot.get("regular_market_gate")
+        if isinstance(regular_gate, Mapping):
+            codes.update(
+                str(code) for code in regular_gate.get("reason_codes") or ()
+            )
+    return codes
