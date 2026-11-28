@@ -1052,6 +1052,20 @@ def test_executable_method_evidence_requires_quote_or_feasibility_result():
     ) == "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:scan"
 
 
+def test_executable_method_allows_supplementary_bundle_context_with_quote():
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot", "quote-ok"),
+        method_after_cost_evidence="EXECUTABLE",
+    )
+
+    assert validate_economic_feedback_turn(
+        _no_trade(accountability),
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[_research_result("quote-ok", symbols=["SPY"], tool="QUOTE")],
+        bundle=_bundle(),
+    ) is None
+
+
 def test_empty_execution_economics_bundle_cannot_support_executable_claim():
     accountability = _quality_accountability(
         evidence_refs=("bundle:multi_sleeve_portfolio.execution_economics",)

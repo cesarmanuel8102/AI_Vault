@@ -294,12 +294,20 @@ def _validate_information_quality(
             for ref in method_refs:
                 if (
                     str(ref) in ambiguous_result_ids
-                    or not _method_evidence_ref_valid(method, str(ref), results, bundle)
+                    or not _successful_evidence_ref(str(ref), results, bundle)
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
                     )
+            if not any(
+                _method_evidence_ref_supports_level(method, str(ref), results)
+                for ref in method_refs
+            ):
+                return (
+                    "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                    f"{sleeve_name}:{method_refs[0]}"
+                )
         for candidate in (
             getattr(sleeve, "strongest_alternatives_examined", ()) or ()
         ):
@@ -547,14 +555,11 @@ def _research_result_index(
     return results, ambiguous
 
 
-def _method_evidence_ref_valid(
+def _method_evidence_ref_supports_level(
     method: Any,
     ref: str,
     results: Mapping[str, Mapping[str, Any]],
-    bundle: Any | None,
 ) -> bool:
-    if not _successful_evidence_ref(ref, results, bundle):
-        return False
     evidence_level = str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
     if evidence_level == "NONE":
         return True
