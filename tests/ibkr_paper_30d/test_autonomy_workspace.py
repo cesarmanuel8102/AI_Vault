@@ -391,6 +391,54 @@ def test_workspace_tool_roundtrip(toolbox, workspace):
     assert result.data["summary"]["artifact_count"] == 1
 
 
+def test_workspace_list_path_filters_directory_artifacts(toolbox, workspace):
+    workspace.write_artifact("research/method.json", "{}", cycle_id="c1")
+    workspace.write_artifact("memory/notes.md", "notes", cycle_id="c1")
+    workspace.write_artifact("tools/study.py", "print('study')", cycle_id="c1")
+
+    result = toolbox.execute(
+        request(
+            ResearchTool.WORKSPACE,
+            {"operation": "list", "path": "research/"},
+        ),
+        None,
+    )
+
+    assert result.success is True
+    assert [item["path"] for item in result.data["artifacts"]] == [
+        "research/method.json"
+    ]
+    assert result.data["summary"]["artifact_count"] == 1
+    assert [
+        item["path"] for item in result.data["summary"]["recent_artifacts"]
+    ] == ["research/method.json"]
+
+
+def test_workspace_list_bounds_large_directory_results(toolbox, workspace):
+    for index in range(45):
+        workspace.write_artifact(
+            f"tools/study_{index:02d}.py",
+            f"print({index})",
+            cycle_id="c1",
+        )
+
+    result = toolbox.execute(
+        request(
+            ResearchTool.WORKSPACE,
+            {"operation": "list", "path": "tools/"},
+        ),
+        None,
+    )
+
+    assert result.success is True
+    assert len(result.data["artifacts"]) == 40
+    assert result.data["artifacts"][0]["path"] == "tools/study_05.py"
+    assert result.data["artifacts"][-1]["path"] == "tools/study_44.py"
+    assert result.data["summary"]["artifact_count"] == 45
+    assert result.data["summary"]["returned_artifact_count"] == 40
+    assert result.data["summary"]["result_truncated"] is True
+
+
 def test_workspace_registry_is_append_only_and_hashed(workspace):
     workspace.write_artifact("memory/a.md", "a", cycle_id="c")
     workspace.write_artifact("memory/b.md", "b", cycle_id="c")
