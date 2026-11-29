@@ -1415,6 +1415,7 @@ class CodexAutonomousCLIProvider:
             )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 2
+            evidence_repair_attempted = False
             for semantic_attempt in range(maximum_repairs + 1):
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
@@ -1600,11 +1601,37 @@ class CodexAutonomousCLIProvider:
                     if accountability_error.startswith(
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                     ):
-                        # Evidence provenance is a host safety boundary, not a
-                        # prose-formatting problem.  Return the model turn to
-                        # the outer research loop so it can persist an exact
-                        # host BLOCK instead of spending the remaining cycle
-                        # budget asking the provider to rewrite the same claim.
+                        if (
+                            not evidence_repair_attempted
+                            and semantic_attempt < maximum_repairs
+                        ):
+                            evidence_repair_attempted = True
+                            repair_context = {
+                                "attempt": semantic_attempt + 1,
+                                "maximum_attempts": maximum_repairs,
+                                "instruction": (
+                                    "Correct only the evidence-provenance contract error below. "
+                                    "Use only successful request_ids present in the current "
+                                    "research_history or exact allowed bundle evidence_refs. "
+                                    "Do not invent or reuse a prior-cycle request_id. If the "
+                                    "current evidence does not support a claim, downgrade or "
+                                    "remove that claim without changing your independent trading "
+                                    "judgment. Return a complete replacement object."
+                                ),
+                                "invalid_output": raw,
+                                "validation_errors": [
+                                    {
+                                        "location": ["economic_accountability"],
+                                        "message": accountability_error,
+                                        "type": "evidence_provenance_contract",
+                                    }
+                                ],
+                            }
+                            continue
+                        # Evidence provenance remains a host safety boundary.
+                        # After one bounded repair, return the turn so the
+                        # outer loop persists an exact host BLOCK rather than
+                        # accepting an unsupported claim.
                         return turn
                 if (
                     accountability_error is not None
@@ -2409,7 +2436,11 @@ class CodexAutonomousCLIProvider:
                     "feasibility result, or authenticated execution-economics bundle evidence. "
                     "For a successful research_result already present in research_history, cite its "
                     "exact request_id (preferred) or research_history:<exact request_id>; never cite "
-                    "a run_id, script name, summary label, or invented alias. "
+                    "a run_id, script name, summary label, or invented alias. research_history is "
+                    "limited to the current decision cycle: a request_id from a prior cycle is not "
+                    "a valid evidence_ref. Re-run the evidence in the current cycle, use an exact "
+                    "allowed bundle evidence_ref only for what it independently supports, or "
+                    "downgrade or omit the unsupported claim. "
                     "Use only these exact bundle evidence_refs when the corresponding host field "
                     "is present: bundle:positions_snapshot, bundle:open_orders_snapshot, "
                     "bundle:market_data_snapshot, bundle:experiment_subledger_snapshot, "

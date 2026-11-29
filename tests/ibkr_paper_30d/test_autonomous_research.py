@@ -245,6 +245,8 @@ def test_prompt_publishes_exact_host_evidence_reference_syntax():
     )
     assert "MODELED requires a successful HISTORICAL_BARS" in contract
     assert "bundle:market_data_snapshot is context only" in contract
+    assert "limited to the current decision cycle" in contract
+    assert "a request_id from a prior cycle is not a valid evidence_ref" in contract
 
 
 def test_prompt_explains_host_feedback_as_process_enforcement_not_trade_selection():

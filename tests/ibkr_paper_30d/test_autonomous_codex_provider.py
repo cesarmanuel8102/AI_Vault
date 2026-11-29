@@ -1852,7 +1852,7 @@ def test_no_trade_unsupported_cost_claim_is_normalized_without_provider_retry(
     assert provider.last_failure_detail is None
 
 
-def test_invalid_evidence_ref_returns_turn_for_host_block_without_provider_retry(
+def test_invalid_evidence_ref_gets_one_bounded_provider_repair_before_host_block(
     monkeypatch,
 ):
     value = bundle()
@@ -1915,7 +1915,21 @@ def test_invalid_evidence_ref_returns_turn_for_host_block_without_provider_retry
     )
 
     assert turn.decision.value == "NO_TRADE"
-    assert len(prompts) == 1
+    assert len(prompts) == 2
+    assert prompts[1]["semantic_repair"]["validation_errors"] == [
+        {
+            "location": ["economic_accountability"],
+            "message": (
+                "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+                "bundle:market_data_snapshot"
+            ),
+            "type": "evidence_provenance_contract",
+        }
+    ]
+    assert "current research_history" in prompts[1]["semantic_repair"]["instruction"]
+    assert "Do not invent or reuse a prior-cycle request_id" in prompts[1][
+        "semantic_repair"
+    ]["instruction"]
     assert provider.last_failure_code == "ECONOMIC_ACCOUNTABILITY_INVALID"
     assert provider.last_failure_detail == (
         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
