@@ -36,7 +36,10 @@ from .continuity_models import (
     TimeInForce,
 )
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
-from .economic_feedback import validate_economic_feedback_turn
+from .economic_feedback import (
+    downgrade_unsupported_no_trade_after_cost_claims,
+    validate_economic_feedback_turn,
+)
 from .repositories import utc_now
 from .learning_contracts import MethodologyRevision
 from .provider_consumption import (
@@ -1553,6 +1556,7 @@ class CodexAutonomousCLIProvider:
             )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 2
+            evidence_repair_attempted = False
             for semantic_attempt in range(maximum_repairs + 1):
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
@@ -1697,6 +1701,22 @@ class CodexAutonomousCLIProvider:
                         feedback_policy=_economic_feedback_context(self),
                     )
                 )
+                if accountability_error is not None:
+                    normalized_turn = downgrade_unsupported_no_trade_after_cost_claims(
+                        turn,
+                        history=history,
+                        bundle=bundle,
+                    )
+                    if normalized_turn is not turn:
+                        turn = normalized_turn
+                        accountability_error = (
+                            AutonomousResearchLoop._validate_economic_accountability_turn(
+                                turn,
+                                bundle=bundle,
+                                history=history,
+                                feedback_policy=_economic_feedback_context(self),
+                            )
+                        )
                 contract_errors = [
                     {"location": [location], "message": message, "type": error_type}
                     for location, message, error_type in (
@@ -1709,6 +1729,43 @@ class CodexAutonomousCLIProvider:
                         "CONTINUITY_OUTPUT_INVALID" if continuity_error else "ECONOMIC_ACCOUNTABILITY_INVALID"
                     )
                     self.last_failure_detail = "; ".join(error["message"] for error in contract_errors)
+                if (
+                    continuity_error is None
+                    and accountability_error is not None
+                    and accountability_error.startswith(
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                    )
+                ):
+                    if (
+                        not evidence_repair_attempted
+                        and semantic_attempt < maximum_repairs
+                    ):
+                        evidence_repair_attempted = True
+                        repair_context = {
+                            "attempt": semantic_attempt + 1,
+                            "maximum_attempts": maximum_repairs,
+                            "instruction": (
+                                "Correct only the evidence-provenance contract error below. "
+                                "Use only successful request_ids present in the current "
+                                "research_history or exact allowed bundle evidence_refs. "
+                                "Do not invent or reuse a prior-cycle request_id. If the "
+                                "current evidence does not support a claim, downgrade or "
+                                "remove that claim without changing your independent trading "
+                                "judgment. Return a complete replacement object."
+                            ),
+                            "invalid_output": raw,
+                            "validation_errors": [
+                                {
+                                    "location": ["economic_accountability"],
+                                    "message": accountability_error,
+                                    "type": "evidence_provenance_contract",
+                                }
+                            ],
+                        }
+                        continue
+                    # Evidence provenance remains a host boundary. After the
+                    # bounded repair, the outer loop persists an exact BLOCK.
+                    return turn
                 if contract_errors and semantic_attempt < maximum_repairs:
                     repair_context = {
                         "attempt": semantic_attempt + 1,
@@ -2510,8 +2567,34 @@ class CodexAutonomousCLIProvider:
                     "authoritative acquisition failure proves the host cannot supply it. Use "
                     "NOT_ECONOMIC_TO_ACQUIRE only with quantified value_of_information_cost_usd "
                     "greater than maximum_decision_value_usd. Every method-family assessment must "
-                    "cite nonempty host evidence_refs; EXECUTABLE evidence requires a quote, broker "
-                    "feasibility result, or authenticated execution-economics bundle evidence. "
+                    "cite nonempty host evidence_refs; EXECUTABLE evidence requires a current "
+                    "authenticated quote or broker feasibility result tied to the assessed sleeve "
+                    "and symbol. Execution-economics bundle data is cost context, not proof of a "
+                    "live executable market. "
+                    "For a successful research_result already present in research_history, cite its "
+                    "exact request_id (preferred) or research_history:<exact request_id>; never cite "
+                    "a run_id, script name, summary label, or invented alias. research_history is "
+                    "limited to the current decision cycle: a request_id from a prior cycle is not "
+                    "a valid evidence_ref. Re-run the evidence in the current cycle, use an exact "
+                    "allowed bundle evidence_ref only for what it independently supports, or "
+                    "downgrade or omit the unsupported claim. "
+                    "Use only these exact bundle evidence_refs when the corresponding host field "
+                    "is present: bundle:positions_snapshot, bundle:open_orders_snapshot, "
+                    "bundle:market_data_snapshot, bundle:experiment_subledger_snapshot, "
+                    "bundle:broker_account_snapshot, bundle:risk_snapshot, "
+                    "bundle:multi_sleeve_portfolio.execution_economics, "
+                    "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE, and "
+                    "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE. Do not "
+                    "replace the colon after bundle with a dot or invent nested bundle refs. "
+                    "Supplementary bundle context may accompany after-cost evidence, but at "
+                    "least one evidence_ref per method must independently support the declared "
+                    "after_cost_evidence level: EXECUTABLE requires a current sleeve- and "
+                    "symbol-matched QUOTE or BROKER_FEASIBILITY result. MODELED requires a "
+                    "successful HISTORICAL_BARS, RUN_RESEARCH_SCRIPT, QUANTCONNECT, or "
+                    "BROKER_FEASIBILITY result, or the execution-economics bundle. "
+                    "bundle:market_data_snapshot is context only and never supports MODELED or "
+                    "EXECUTABLE after-cost evidence. If no supporting result already exists, "
+                    "set after_cost_evidence to NONE rather than inventing a reference. "
                     "Close a prior durable gap only through resolved_information_gaps with its "
                     "gap_id, resolution summary, and successful resolution_evidence_refs; omission, "
                     "renaming, or an unrelated source/method change does not resolve it. When the "

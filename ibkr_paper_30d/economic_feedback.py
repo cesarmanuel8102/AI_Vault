@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+import json
 import re
 from typing import Any, Mapping, Sequence
 
@@ -25,6 +26,8 @@ _BUNDLE_EVIDENCE_REFS = frozenset(
         "bundle:broker_account_snapshot",
         "bundle:risk_snapshot",
         "bundle:multi_sleeve_portfolio.execution_economics",
+        "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE",
+        "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE",
     }
 )
 
@@ -139,6 +142,97 @@ def build_economic_feedback_policy(
         prior_information_obligations=_validated_information_obligations(
             process_observation
         ),
+    )
+
+
+def downgrade_unsupported_no_trade_after_cost_claims(
+    turn: Any,
+    *,
+    history: Sequence[Mapping[str, Any]] = (),
+    bundle: Any | None = None,
+) -> Any:
+    """Conservatively remove unsupported cost claims from a NO_TRADE turn."""
+
+    decision = getattr(getattr(turn, "decision", None), "value", None)
+    if decision != "NO_TRADE":
+        return turn
+    accountability = getattr(turn, "economic_accountability", None)
+    if accountability is None:
+        return turn
+    results, ambiguous = _research_result_index(history)
+    changed = False
+    normalized_sleeves: list[Any] = []
+    for sleeve in getattr(accountability, "sleeves", ()) or ():
+        sleeve_changed = False
+        normalized_methods: list[Any] = []
+        for method in getattr(sleeve, "method_family_assessments", ()) or ():
+            level = str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
+            refs = tuple(
+                _canonical_evidence_ref(str(ref))
+                for ref in getattr(method, "evidence_refs", ()) or ()
+            )
+            all_refs_valid = bool(refs) and all(
+                ref not in ambiguous
+                and _method_evidence_ref_valid(
+                    ref,
+                    results,
+                    bundle,
+                    sleeve=sleeve,
+                )
+                for ref in refs
+            )
+            supported = any(
+                _method_evidence_ref_supports_level(
+                    method,
+                    ref,
+                    results,
+                    bundle,
+                    sleeve=sleeve,
+                )
+                for ref in refs
+            )
+            if level != "NONE" and all_refs_valid and not supported:
+                method = method.model_copy(update={"after_cost_evidence": "NONE"})
+                sleeve_changed = True
+            normalized_methods.append(method)
+        if sleeve_changed:
+            levels = {
+                str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
+                for method in normalized_methods
+            }
+            aggregate_level = (
+                "EXECUTABLE"
+                if "EXECUTABLE" in levels
+                else "MODELED" if "MODELED" in levels else "NONE"
+            )
+            limitations = list(getattr(sleeve, "quality_limitations", ()) or ())
+            limitation = (
+                "Host downgraded an unsupported after-cost evidence claim to NONE; "
+                "no evidence was invented and the NO_TRADE action was unchanged."
+            )
+            if limitation not in limitations:
+                limitations.append(limitation)
+            sleeve = sleeve.model_copy(
+                update={
+                    "method_family_assessments": normalized_methods,
+                    "after_cost_evidence": aggregate_level,
+                    "quality_limitations": limitations,
+                }
+            )
+            changed = True
+        normalized_sleeves.append(sleeve)
+    if not changed:
+        return turn
+    accountability = accountability.model_copy(update={"sleeves": normalized_sleeves})
+    reason_codes = list(getattr(turn, "reason_codes", ()) or ())
+    reason = "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE"
+    if reason not in reason_codes:
+        reason_codes.append(reason)
+    return turn.model_copy(
+        update={
+            "economic_accountability": accountability,
+            "reason_codes": reason_codes,
+        }
     )
 
 
@@ -356,19 +450,41 @@ def _validate_information_quality(
                     f"{sleeve_name}:{method_name}"
                 )
             for ref in method_refs:
+                evidence_ref = _canonical_evidence_ref(str(ref))
                 if (
-                    str(ref) in ambiguous_result_ids
-                    or not _method_evidence_ref_valid(method, str(ref), results, bundle, sleeve=sleeve)
+                    evidence_ref in ambiguous_result_ids
+                    or not _method_evidence_ref_valid(
+                        evidence_ref,
+                        results,
+                        bundle,
+                        sleeve=sleeve,
+                    )
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
                     )
+            if not any(
+                _method_evidence_ref_supports_level(
+                    method,
+                    _canonical_evidence_ref(str(ref)),
+                    results,
+                    bundle,
+                    sleeve=sleeve,
+                )
+                for ref in method_refs
+            ):
+                return (
+                    "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                    f"{sleeve_name}:{method_refs[0]}"
+                )
         for candidate in (
             getattr(sleeve, "strongest_alternatives_examined", ()) or ()
         ):
             for ref in getattr(candidate, "evidence_refs", ()) or ():
-                if not _successful_evidence_ref(str(ref), results, bundle):
+                if not _successful_evidence_ref(
+                    _canonical_evidence_ref(str(ref)), results, bundle
+                ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
@@ -397,7 +513,7 @@ def _validate_information_quality(
                 return f"INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:{sleeve_name}"
             method_ref_sets = [
                 {
-                    str(ref)
+                    _canonical_evidence_ref(str(ref))
                     for ref in getattr(method, "evidence_refs", ()) or ()
                     if str(ref) not in _BUNDLE_EVIDENCE_REFS
                 }
@@ -433,21 +549,39 @@ def _validate_information_quality(
             }
             observed_failure_codes: set[str] = set()
             for ref in attempts:
-                payload = results.get(str(ref))
-                if payload is None or str(ref) in ambiguous_result_ids:
-                    return (
-                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
-                        f"{sleeve_name}:{ref}"
-                    )
-                if payload.get("success") is not True:
-                    error = str(payload.get("error") or "")
-                    if not error:
+                evidence_ref = _canonical_evidence_ref(str(ref))
+                if evidence_ref in _BUNDLE_EVIDENCE_REFS:
+                    if not _bundle_evidence_ref_available(evidence_ref, bundle):
                         return (
                             "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                             f"{sleeve_name}:{ref}"
                         )
-                    observed_failure_codes.add(error)
-            if declared_failure_codes != observed_failure_codes:
+                    observed_failure_codes.update(
+                        _bundle_evidence_failure_codes(
+                            evidence_ref,
+                            bundle,
+                            sleeve_name=sleeve_name,
+                        )
+                    )
+                    continue
+                payload = results.get(evidence_ref)
+                if payload is None or evidence_ref in ambiguous_result_ids:
+                    return (
+                        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                        f"{sleeve_name}:{ref}"
+                    )
+                outcome_codes = _research_result_gap_codes(payload)
+                if payload.get("success") is not True:
+                    failure_codes = outcome_codes
+                    if not failure_codes:
+                        return (
+                            "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
+                            f"{sleeve_name}:{ref}"
+                        )
+                observed_failure_codes.update(outcome_codes)
+            if _canonical_gap_codes(declared_failure_codes) != _canonical_gap_codes(
+                observed_failure_codes
+            ):
                 ref = str(attempts[0]) if attempts else gap_id
                 return (
                     "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -462,9 +596,10 @@ def _validate_information_quality(
         for resolution in getattr(sleeve, "resolved_information_gaps", ()) or ():
             gap_id = str(getattr(resolution, "gap_id", "") or "")
             for ref in getattr(resolution, "resolution_evidence_refs", ()) or ():
+                evidence_ref = _canonical_evidence_ref(str(ref))
                 if (
-                    str(ref) in ambiguous_result_ids
-                    or not _successful_evidence_ref(str(ref), results, bundle)
+                    evidence_ref in ambiguous_result_ids
+                    or not _successful_evidence_ref(evidence_ref, results, bundle)
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -632,6 +767,76 @@ def _research_result_index(
     return results, ambiguous
 
 
+def _research_result_failure_codes(payload: Mapping[str, Any]) -> set[str]:
+    """Extract the most specific host-authored codes from a failed result."""
+
+    data = payload.get("data")
+    if isinstance(data, Mapping):
+        specific = {
+            str(data[key]).strip()
+            for key in ("failure_reason", "error_type")
+            if data.get(key) not in (None, "")
+        }
+        returncode = data.get("returncode")
+        if returncode is not None:
+            specific.add(f"returncode:{returncode}")
+        if specific:
+            return specific
+        nested_error = str(data.get("error") or "").strip()
+        if nested_error:
+            return {nested_error}
+    error = str(payload.get("error") or "").strip()
+    return {error} if error else set()
+
+
+def _research_result_gap_codes(payload: Mapping[str, Any]) -> set[str]:
+    """Return host-observed failure or inconclusive acquisition outcomes."""
+
+    if payload.get("success") is not True:
+        return _research_result_failure_codes(payload)
+    if str(payload.get("tool") or "") != "RUN_RESEARCH_SCRIPT":
+        return set()
+    data = payload.get("data")
+    if not isinstance(data, Mapping):
+        return set()
+    stdout = str(data.get("stdout") or "").strip()
+    if not stdout:
+        return set()
+    try:
+        script_result = json.loads(stdout)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(script_result, Mapping):
+        return set()
+    status = str(script_result.get("status") or "").strip().upper()
+    if status == "NO_DATA":
+        return {"RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"}
+    return set()
+
+
+def _canonical_gap_codes(codes: set[str]) -> set[str]:
+    """Collapse redundant transport details without accepting invented outcomes."""
+
+    normalized = {
+        "returncode:124"
+        if str(code).strip().upper() == "RETURN_CODE_124"
+        else str(code).strip()
+        for code in codes
+        if str(code).strip()
+    }
+    if "SANDBOX_TIMEOUT" in normalized:
+        normalized.discard("returncode:124")
+        normalized.discard("run_failed")
+    return normalized
+
+
+def _canonical_evidence_ref(ref: str) -> str:
+    """Map the model-visible research_history namespace to its current request id."""
+
+    prefix = "research_history:"
+    return ref.removeprefix(prefix) if ref.startswith(prefix) else ref
+
+
 def _gap_value(gap: Any, key: str) -> Any:
     return gap.get(key) if isinstance(gap, Mapping) else getattr(gap, key, None)
 
@@ -713,17 +918,34 @@ def _gap_evidence_matches(
     gap: Any, ref: str, results: Mapping[str, Mapping[str, Any]],
     history: Sequence[Mapping[str, Any]], bundle: Any | None, *, resolving: bool,
 ) -> bool:
+    ref = _canonical_evidence_ref(ref)
     tools = _gap_tools(gap)
     if ref in _BUNDLE_EVIDENCE_REFS:
         required_snapshot = {
             "POSITIONS": "bundle:positions_snapshot", "OPEN_ORDERS": "bundle:open_orders_snapshot",
             "ACCOUNT_STATE": "bundle:broker_account_snapshot",
         }
-        return any(required_snapshot.get(tool) == ref for tool in tools) and _bundle_evidence_ref_available(ref, bundle)
+        if not _bundle_evidence_ref_available(ref, bundle):
+            return False
+        if any(required_snapshot.get(tool) == ref for tool in tools):
+            return True
+        # Gate snapshots can prove why an acquisition could not proceed, but
+        # never resolve the underlying information gap.
+        return not resolving and (
+            ref == "bundle:market_data_snapshot"
+            or ref.startswith("bundle:multi_sleeve_portfolio.entry_eligibility.")
+        )
     result = results.get(ref)
     if result is None:
         return False
     tool = str(result.get("tool") or "")
+    # Workspace/script receipts prove that a bounded acquisition was attempted,
+    # not that the requested market fact was obtained. Resolution below remains
+    # subject to the stricter tool/source/symbol checks.
+    if not resolving and tool == "WORKSPACE":
+        return result.get("success") is True
+    if not resolving and tool == "RUN_RESEARCH_SCRIPT":
+        return bool(_research_result_gap_codes(result))
     if tools and tool not in tools:
         return False
     if resolving and not tools:
@@ -854,6 +1076,45 @@ def _gap_max_age(gap: Any) -> float:
 
 
 def _method_evidence_ref_valid(
+    ref: str,
+    results: Mapping[str, Mapping[str, Any]],
+    bundle: Any | None,
+    *,
+    sleeve: Any | None = None,
+) -> bool:
+    """Validate provenance and relevance without requiring every ref to prove the level."""
+
+    if not _successful_evidence_ref(ref, results, bundle):
+        return False
+    if ref in _BUNDLE_EVIDENCE_REFS:
+        return True
+    payload = results.get(ref)
+    tool = str((payload or {}).get("tool") or "")
+    if tool not in {"QUOTE", "BROKER_FEASIBILITY"}:
+        return True
+    data = (payload or {}).get("data") or {}
+    if not isinstance(data, Mapping):
+        return False
+    if evidence_sleeve(data, bundle=bundle) != _enum_value(
+        getattr(sleeve, "capital_sleeve", None)
+    ):
+        return False
+    symbols = {
+        str(value).strip().upper()
+        for value in getattr(sleeve, "symbols_examined", ()) or ()
+    }
+    contract_symbol = str(evidence_contract(data).get("symbol") or "").upper()
+    if not contract_symbol or (symbols and contract_symbol not in symbols):
+        return False
+    if tool == "QUOTE":
+        return usable_quote_evidence(
+            data,
+            reference_time=getattr(bundle, "utc_timestamp", None),
+        )
+    return usable_feasibility_evidence(data)
+
+
+def _method_evidence_ref_supports_level(
     method: Any,
     ref: str,
     results: Mapping[str, Mapping[str, Any]],
@@ -861,8 +1122,6 @@ def _method_evidence_ref_valid(
     *,
     sleeve: Any | None = None,
 ) -> bool:
-    if not _successful_evidence_ref(ref, results, bundle):
-        return False
     evidence_level = str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
     if evidence_level == "NONE":
         return True
@@ -871,18 +1130,12 @@ def _method_evidence_ref_valid(
     payload = results.get(ref)
     tool = str((payload or {}).get("tool") or "")
     if evidence_level == "EXECUTABLE":
-        data = (payload or {}).get("data") or {}
-        if not isinstance(data, Mapping):
-            return False
-        if evidence_sleeve(data, bundle=bundle) != _enum_value(getattr(sleeve, "capital_sleeve", None)):
-            return False
-        symbols = {str(value).strip().upper() for value in getattr(sleeve, "symbols_examined", ()) or ()}
-        contract_symbol = str(evidence_contract(data).get("symbol") or "").upper()
-        if not contract_symbol or (symbols and contract_symbol not in symbols):
-            return False
-        if tool == "QUOTE":
-            return usable_quote_evidence(data, reference_time=getattr(bundle, "utc_timestamp", None))
-        return tool == "BROKER_FEASIBILITY" and usable_feasibility_evidence(data)
+        return tool in {"QUOTE", "BROKER_FEASIBILITY"} and _method_evidence_ref_valid(
+            ref,
+            results,
+            bundle,
+            sleeve=sleeve,
+        )
     return tool in {
         "HISTORICAL_BARS",
         "RUN_RESEARCH_SCRIPT",
@@ -936,5 +1189,59 @@ def _bundle_evidence_ref_available(ref: str, bundle: Any | None) -> bool:
             and isinstance(portfolio.get("execution_economics"), Mapping)
             and bool(portfolio.get("execution_economics"))
         )
+    entry_prefix = "bundle:multi_sleeve_portfolio.entry_eligibility."
+    if ref.startswith(entry_prefix):
+        portfolio = getattr(bundle, "multi_sleeve_portfolio", None)
+        sleeve_name = ref.removeprefix(entry_prefix)
+        entry = (
+            portfolio.get("entry_eligibility")
+            if isinstance(portfolio, Mapping)
+            else None
+        )
+        return (
+            isinstance(entry, Mapping)
+            and isinstance(entry.get(sleeve_name), Mapping)
+            and bool(entry.get(sleeve_name))
+        )
     attribute = ref.removeprefix("bundle:")
     return hasattr(bundle, attribute)
+
+
+def _bundle_evidence_failure_codes(
+    ref: str,
+    bundle: Any | None,
+    *,
+    sleeve_name: str,
+) -> set[str]:
+    """Return only host-authored reason codes carried by a valid bundle ref."""
+
+    codes: set[str] = set()
+    entry_prefix = "bundle:multi_sleeve_portfolio.entry_eligibility."
+    if ref.startswith(entry_prefix):
+        portfolio = getattr(bundle, "multi_sleeve_portfolio", None)
+        entry = (
+            (portfolio.get("entry_eligibility") or {}).get(
+                ref.removeprefix(entry_prefix)
+            )
+            if isinstance(portfolio, Mapping)
+            else None
+        )
+        if isinstance(entry, Mapping):
+            codes.update(str(code) for code in entry.get("reason_codes") or ())
+        return codes
+    if ref != "bundle:market_data_snapshot":
+        return codes
+    snapshot = getattr(bundle, "market_data_snapshot", None)
+    if not isinstance(snapshot, Mapping):
+        return codes
+    codes.update(str(code) for code in snapshot.get("reason_codes") or ())
+    sleeve_gate = (snapshot.get("sleeve_gate_status") or {}).get(sleeve_name)
+    if isinstance(sleeve_gate, Mapping):
+        codes.update(str(code) for code in sleeve_gate.get("reason_codes") or ())
+    if sleeve_name == "REGULAR_SLEEVE":
+        regular_gate = snapshot.get("regular_market_gate")
+        if isinstance(regular_gate, Mapping):
+            codes.update(
+                str(code) for code in regular_gate.get("reason_codes") or ()
+            )
+    return codes

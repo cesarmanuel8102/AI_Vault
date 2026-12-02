@@ -18,6 +18,7 @@ from ibkr_paper_30d.autonomous_research import (
 )
 from ibkr_paper_30d.economic_feedback import (
     build_economic_feedback_policy,
+    downgrade_unsupported_no_trade_after_cost_claims,
     validate_economic_feedback_turn,
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
@@ -614,6 +615,53 @@ def test_quality_evidence_refs_require_successful_current_result_or_allowed_bund
     )
 
 
+def test_research_history_evidence_ref_resolves_only_to_current_successful_result():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    prefixed = "research_history:screen-ok"
+    valid = _no_trade(_quality_accountability(evidence_refs=(prefixed,)))
+
+    assert validate_economic_feedback_turn(
+        valid,
+        policy,
+        history=[_research_result("screen-ok", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) is None
+
+    assert validate_economic_feedback_turn(
+        valid,
+        policy,
+        history=[_research_result("different-result", symbols=["SPY"])],
+        bundle=_bundle(),
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "research_history:screen-ok"
+    )
+
+
+def test_entry_eligibility_is_valid_host_evidence_for_each_sleeve():
+    accountability = _quality_accountability()
+    sleeves = []
+    for sleeve in accountability.sleeves:
+        sleeve_name = sleeve.capital_sleeve.value
+        method = sleeve.method_family_assessments[0].model_copy(
+            update={
+                "evidence_refs": [
+                    "bundle:multi_sleeve_portfolio.entry_eligibility."
+                    f"{sleeve_name}"
+                ]
+            }
+        )
+        sleeves.append(
+            sleeve.model_copy(update={"method_family_assessments": [method]})
+        )
+
+    assert validate_economic_feedback_turn(
+        _no_trade(accountability.model_copy(update={"sleeves": sleeves})),
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        bundle=_v4_bundle(),
+    ) is None
+
+
 def test_failed_acquisition_requires_exact_tool_failure_code():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
     gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(
@@ -649,6 +697,113 @@ def test_failed_acquisition_requires_exact_tool_failure_code():
         ),
         policy,
         history=history,
+        bundle=_bundle(),
+    ) is None
+
+
+def test_failed_script_acquisition_uses_specific_host_failure_codes():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["SANDBOX_TIMEOUT", "returncode:124"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run",
+        tool="RUN_RESEARCH_SCRIPT",
+        success=False,
+        error="run_failed",
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "TIMEOUT",
+        "error": "run_failed",
+        "error_type": "SANDBOX_TIMEOUT",
+        "failure_reason": "SANDBOX_TIMEOUT",
+        "returncode": 124,
+        "stderr": "research worker timed out\n",
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
+        bundle=_bundle(),
+    ) is None
+
+
+def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["SANDBOX_TIMEOUT"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run",
+        tool="RUN_RESEARCH_SCRIPT",
+        success=False,
+        error="run_failed",
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "TIMEOUT",
+        "error_type": "SANDBOX_TIMEOUT",
+        "failure_reason": "SANDBOX_TIMEOUT",
+        "returncode": 124,
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
+        bundle=_bundle(),
+    ) is None
+
+
+def test_completed_script_no_data_is_a_host_observed_gap_outcome():
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _gap("OBTAINABLE_NOW", gap_id="script-ingestion").model_copy(
+        update={
+            "acquisition_attempt_refs": ["script-read", "script-run"],
+            "observed_failure_codes": ["RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"],
+        }
+    )
+    script_read = _research_result("script-read", tool="WORKSPACE")
+    script_run = _research_result(
+        "script-run", tool="RUN_RESEARCH_SCRIPT", success=True
+    )
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "status": "COMPLETED",
+        "returncode": 0,
+        "stdout": '{"status": "NO_DATA"}\n',
+        "stderr": "",
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(
+            _quality_accountability(
+                gap=gap,
+                evidence_refs=("bundle:market_data_snapshot",),
+            )
+        ),
+        policy,
+        history=[script_read, script_run],
         bundle=_bundle(),
     ) is None
 
@@ -1064,6 +1219,146 @@ def test_executable_method_evidence_requires_quote_or_feasibility_result():
     ) == "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:scan"
 
 
+def test_executable_method_allows_supplementary_bundle_context_with_quote():
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot", "quote-ok"),
+        method_after_cost_evidence="EXECUTABLE",
+    )
+    continuous = accountability.sleeves[1].model_copy(
+        update={
+            "method_family_assessments": [
+                method.model_copy(
+                    update={
+                        "after_cost_evidence": "NONE",
+                        "evidence_refs": ["bundle:market_data_snapshot"],
+                    }
+                )
+                for method in accountability.sleeves[1].method_family_assessments
+            ]
+        }
+    )
+    accountability = accountability.model_copy(
+        update={"sleeves": [accountability.sleeves[0], continuous]}
+    )
+    quote = _research_result("quote-ok", symbols=["SPY"], tool="QUOTE")
+    quote["payload"]["data"] = {
+        "contract": {
+            "symbol": "SPY",
+            "secType": "STK",
+            "conId": 1,
+            "exchange": "SMART",
+        },
+        "bid": "100",
+        "ask": "101",
+        "market_data_type": 1,
+        "captured_at_utc": "2026-11-27T20:00:00Z",
+        "price_time_evidence": [
+            {
+                "price_source": "bid_ask",
+                "source": "BROKER_PRICE_EVENT",
+                "source_time_utc": "2026-11-27T19:59:59Z",
+                "bid": "100",
+                "ask": "101",
+            }
+        ],
+    }
+
+    assert validate_economic_feedback_turn(
+        _no_trade(accountability),
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[quote],
+        bundle=_v4_bundle(),
+    ) is None
+
+
+def test_supplementary_executable_quote_must_match_the_method_sleeve():
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot", "quote-wrong-sleeve"),
+        method_after_cost_evidence="EXECUTABLE",
+    )
+    continuous = accountability.sleeves[1].model_copy(
+        update={
+            "method_family_assessments": [
+                method.model_copy(
+                    update={
+                        "after_cost_evidence": "NONE",
+                        "evidence_refs": ["bundle:market_data_snapshot"],
+                    }
+                )
+                for method in accountability.sleeves[1].method_family_assessments
+            ]
+        }
+    )
+    turn = _no_trade(
+        accountability.model_copy(
+            update={"sleeves": [accountability.sleeves[0], continuous]}
+        )
+    )
+    quote = _research_result("quote-wrong-sleeve", tool="QUOTE")
+    quote["payload"]["data"] = {
+        "contract": {
+            "symbol": "ETH",
+            "secType": "CRYPTO",
+            "conId": 2,
+            "exchange": "PAXOS",
+        },
+        "bid": "3000",
+        "ask": "3001",
+        "market_data_type": 1,
+        "captured_at_utc": "2026-11-27T20:00:00Z",
+        "price_time_evidence": [
+            {
+                "price_source": "bid_ask",
+                "source": "BROKER_PRICE_EVENT",
+                "source_time_utc": "2026-11-27T19:59:59Z",
+                "bid": "3000",
+                "ask": "3001",
+            }
+        ],
+    }
+
+    assert validate_economic_feedback_turn(
+        turn,
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[quote],
+        bundle=_v4_bundle(),
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "quote-wrong-sleeve"
+    )
+
+
+def test_no_trade_downgrades_unsupported_after_cost_claim_without_inventing_evidence():
+    turn = _no_trade(
+        _quality_accountability(
+            evidence_refs=("bundle:market_data_snapshot",),
+            method_after_cost_evidence="EXECUTABLE",
+        )
+    )
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+
+    assert validate_economic_feedback_turn(turn, policy, bundle=_bundle()) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle:market_data_snapshot"
+    )
+
+    normalized = downgrade_unsupported_no_trade_after_cost_claims(
+        turn, history=[], bundle=_bundle()
+    )
+
+    assert normalized.reason_codes[-1] == (
+        "HOST_DOWNGRADED_UNSUPPORTED_AFTER_COST_EVIDENCE"
+    )
+    assert all(
+        method.after_cost_evidence == "NONE"
+        for sleeve in normalized.economic_accountability.sleeves
+        for method in sleeve.method_family_assessments
+    )
+    assert validate_economic_feedback_turn(
+        normalized, policy, bundle=_bundle()
+    ) is None
+
+
 def test_empty_execution_economics_bundle_cannot_support_executable_claim():
     accountability = _quality_accountability(
         evidence_refs=("bundle:multi_sleeve_portfolio.execution_economics",)
@@ -1085,6 +1380,33 @@ def test_empty_execution_economics_bundle_cannot_support_executable_claim():
         _no_trade(accountability.model_copy(update={"sleeves": sleeves})),
         build_economic_feedback_policy(_projection(), _process_observation(0)),
         bundle=_v4_bundle(),
+    ) == (
+        "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
+        "bundle:multi_sleeve_portfolio.execution_economics"
+    )
+
+
+def test_nonempty_execution_economics_is_context_not_executable_market_evidence():
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:multi_sleeve_portfolio.execution_economics",),
+        method_after_cost_evidence="EXECUTABLE",
+    )
+    bundle = _v4_bundle().model_copy(
+        update={
+            "multi_sleeve_portfolio": {
+                **(_v4_bundle().multi_sleeve_portfolio or {}),
+                "execution_economics": {
+                    "REGULAR_SLEEVE": {"estimated_round_trip_cost_usd": "2"},
+                    "CONTINUOUS_SLEEVE": {"estimated_round_trip_cost_usd": "2"},
+                },
+            }
+        }
+    )
+
+    assert validate_economic_feedback_turn(
+        _no_trade(accountability),
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        bundle=bundle,
     ) == (
         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
         "bundle:multi_sleeve_portfolio.execution_economics"
@@ -1129,6 +1451,60 @@ def test_failed_attempt_codes_must_match_exactly_without_model_extras():
         ],
         bundle=_bundle(),
     ) == "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:failed-chain"
+
+
+def test_bundle_gate_refs_support_information_gap_failure_codes():
+    gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(
+        update={
+            "acquisition_attempt_refs": [
+                "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE",
+                "bundle:market_data_snapshot",
+            ],
+            "observed_failure_codes": [
+                "FAMILY_SESSION_CLOSED",
+                "RUNTIME_MARKET_DATA_EVALUATION_FAILED",
+            ],
+        }
+    )
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot",)
+    )
+    regular = accountability.sleeves[0].model_copy(
+        update={
+            "availability": "CLOSED",
+            "decision_scope": "SESSION_UNAVAILABLE",
+            "quality_verdict": "INSUFFICIENT",
+            "information_gaps": [gap],
+        }
+    )
+    turn = _no_trade(
+        accountability.model_copy(
+            update={"sleeves": [regular, accountability.sleeves[1]]}
+        )
+    )
+    bundle = _v4_bundle(regular_status="BLOCK").model_copy(
+        update={
+            "market_data_snapshot": {
+                "gate_status": "PASS",
+                "regular_market_gate": {
+                    "gate_status": "BLOCK",
+                    "reason_codes": ["RUNTIME_MARKET_DATA_EVALUATION_FAILED"],
+                },
+                "sleeve_gate_status": {
+                    "REGULAR_SLEEVE": {
+                        "status": "BLOCK",
+                        "reason_codes": ["FAMILY_SESSION_CLOSED"],
+                    }
+                },
+            }
+        }
+    )
+
+    assert validate_economic_feedback_turn(
+        turn,
+        build_economic_feedback_policy(_projection(), _process_observation(0)),
+        bundle=bundle,
+    ) is None
 
 
 def test_owner_or_provider_required_needs_authoritative_failed_attempt():
