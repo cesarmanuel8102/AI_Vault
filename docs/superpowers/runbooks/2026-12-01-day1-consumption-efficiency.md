@@ -2,7 +2,7 @@
 
 ## Entrega y alcance
 
-Rama de entrega: `codex/day1-consumption-efficiency`.
+Rama de entrega: `codex/day1-consumption-efficiency`. Publicada en el PR en borrador [#405](https://github.com/cesarmanuel8102/AI_Vault/pull/405).
 
 Base revisada: `codex/day1-fast-activation`, commit `2ab93554c3b7b223795b86802e2ab8ad79615c58`.
 El SHA completo de la entrega se obtiene del PR y de la confirmación de publicación; debe fijarse antes de sincronizar. Este documento no concede autorización para operar ni reemplaza los recibos locales de Day1.
@@ -148,7 +148,7 @@ Desde esta sesión se preparó y verificó la rama en un executor Linux. La sinc
 
 ## Evidencia de verificación y revisión
 
-Código revisado y corregido: `26552ecfe1e338d8a0cf0a4b71a21aeab92f65f3`. Los commits posteriores de cierre documental no cambian ese código. Para sincronizar y autorizar el lanzamiento se utiliza el HEAD completo de la entrega publicada, incluidos sus documentos.
+Snapshot local revisado y corregido: `26552ecfe1e338d8a0cf0a4b71a21aeab92f65f3`. La publicación inicial en GitHub es `a8065eab7446aedcc37984532007f493c5c2d9b2`; se comprobó igualdad exacta con el árbol Git revisado `440bac3a35f94b0f13f9a52653614debeb425eae`. Los commits posteriores de cierre documental no cambian ese código. Para sincronizar y autorizar el lanzamiento se utiliza el HEAD completo de la entrega publicada, incluidos sus documentos.
 
 | Comprobación | Resultado |
 | --- | --- |
