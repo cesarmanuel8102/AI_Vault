@@ -8,6 +8,7 @@ from typing import Any
 
 from .autonomous_execution import AutonomousPaperExecutor, PaperExecutionResult
 from .autonomous_research import AutonomousResearchLoop, CodexAutonomousCLIProvider
+from .provider_consumption import record_provider_attempts
 from .autonomy_bootstrap import AutonomyBootstrapBuilder
 from .canonical import canonical_bytes, sha256_json
 from .continuity_reporting import ContinuityReviewGate
@@ -379,7 +380,8 @@ def run_autonomous_cycle(
             raise ValueError("provider lifecycle requires broker_time_reader")
         lifecycle_token = provider_lifecycle.begin(request, broker_time_reader())
     try:
-        outcome = AutonomousResearchLoop(provider, toolbox).run(request, bundle)
+        with record_provider_attempts(provider, database):
+            outcome = AutonomousResearchLoop(provider, toolbox).run(request, bundle)
     except TimeoutError:
         if lifecycle_token is not None:
             provider_lifecycle.fail(

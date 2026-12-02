@@ -234,6 +234,362 @@ def request(value: TraderInputBundle) -> InvocationRequest:
     )
 
 
+def _consumption_response(command, *, decision="NO_TRADE", usage=True):
+    output_path = Path(command[command.index("--output-last-message") + 1])
+    output_path.write_text(json.dumps({
+        "mode": "FINAL", "research_requests": [], "decision": decision,
+        "proposal": None, "confidence": "0.75", "reasoning_summary": "No edge.",
+        "reason_codes": ["NO_EDGE_FOUND"],
+    }), encoding="utf-8")
+    events = [{"type": "thread.started", "thread_id": "t", "actual_model": "gpt-5.6-sol"}]
+    completed = {"type": "turn.completed"}
+    if usage:
+        completed["usage"] = {"input_tokens": 100, "cached_input_tokens": 60,
+                              "output_tokens": 10, "reasoning_output_tokens": 4}
+    events.append(completed)
+    return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)), stderr="")
+
+
+def test_consumption_records_failed_attempts_and_success_without_raw_content():
+    observed = []
+    prompts = []
+
+    def runner(command, **kwargs):
+        prompts.append(kwargs["input"])
+        if len(prompts) < 3:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="transient SECRET_VALUE")
+        return _consumption_response(command)
+
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=lambda _: None)
+    provider.attempt_observer = observed.append
+    value = bundle()
+    result = provider.next_turn(request(value), value, [], [])
+
+    assert result.decision.value == "NO_TRADE"
+    assert len(observed) == 3
+    assert [row["process_attempt"] for row in observed] == [1, 2, 3]
+    assert [row["outcome"] for row in observed] == ["PROCESS_FAILED", "PROCESS_FAILED", "VALIDATED"]
+    assert observed[0]["usage"]["input_tokens"] is None
+    assert observed[0]["actual_model"] is None
+    assert observed[2]["usage"]["input_tokens"] == 100
+    assert observed[2]["actual_model"] == "gpt-5.6-sol"
+    assert observed[2]["payload_bytes"] == len(prompts[2].encode("utf-8"))
+    assert observed[2]["phase"] == "DISCOVERY"
+    assert observed[2]["reasoning_effort"] == "high"
+    assert len({row["attempt_id"] for row in observed}) == 3
+    assert "SECRET_VALUE" not in json.dumps(observed)
+    assert "No edge." not in json.dumps(observed)
+    assert provider.last_attempt_receipts == observed
+
+
+def test_consumption_records_rejected_response_before_semantic_retry():
+    observed = []
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 2:
+            assert len(observed) == 1
+            assert observed[0]["outcome"] == "REJECTED"
+            assert observed[0]["failure_code"] == "OUTPUT_INVALID"
+        return _consumption_response(command, decision=None if len(calls) == 1 else "NO_TRADE")
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.attempt_observer = observed.append
+    value = bundle()
+    provider.next_turn(request(value), value, [], [])
+
+    assert [row["semantic_attempt"] for row in observed] == [1, 2]
+    assert [row["usage"]["input_tokens"] for row in observed] == [100, 100]
+    assert observed[1]["repair_bytes"] > 0
+    assert observed[1]["outcome"] == "VALIDATED"
+
+
+def test_attempt_response_bytes_do_not_inherit_a_previous_output_file():
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 2:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="temporary failure")
+        return _consumption_response(command, decision=None if len(calls) == 1 else "NO_TRADE")
+
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=lambda _: None)
+    value = bundle()
+    provider.next_turn(request(value), value, [], [])
+    receipts = provider.last_attempt_receipts
+    assert len(receipts) == 3
+    assert receipts[0]["response_bytes"] > 0
+    assert receipts[1]["response_bytes"] == 0
+    assert receipts[2]["response_bytes"] > 0
+
+
+def test_consumption_flushes_timeout_with_partial_reported_usage():
+    observed = []
+
+    def runner(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 1, output=(
+            b'{"type":"turn.completed","usage":{"input_tokens":17,"output_tokens":2}}\n'
+        ))
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.attempt_observer = observed.append
+    value = bundle()
+    with pytest.raises(TimeoutError):
+        provider.next_turn(request(value), value, [], [])
+
+    assert len(observed) == 1
+    assert observed[0]["outcome"] == "TIMEOUT"
+    assert observed[0]["usage"]["input_tokens"] == 17
+    assert observed[0]["usage"]["cached_input_tokens"] is None
+
+
+def test_consumption_records_canary_attempt_and_does_not_leak_previous_turn():
+    observed = []
+
+    def runner(command, **kwargs):
+        response = _consumption_response(command)
+        if "codex-canary-discovery" in str(kwargs["cwd"]):
+            Path(command[command.index("--output-last-message") + 1]).write_text(
+                json.dumps({"mode": "FINAL", "research_requests": [],
+                            "decision": "NO_CANDIDATE", "proposal": None,
+                            "reasoning_summary": "No candidate."}), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.attempt_observer = observed.append
+    value = bundle()
+    provider.next_turn(request(value), value, [], [])
+    canary_request = request(value).model_copy(update={"model_configuration": {
+        "canary_authority_context": {
+            "account_identity_sha256": "a" * 64,
+            "successor_definition_sha256": "b" * 64,
+            "approved_head": "c" * 40,
+        },
+    }})
+    provider.next_canary_candidate(canary_request, value, [], [])
+
+    assert len(observed) == 2
+    assert len(provider.last_attempt_receipts) == 1
+    assert observed[1]["phase"] == "CANARY_DISCOVERY"
+    assert observed[1]["reasoning_effort"] == "max"
+    assert observed[1]["outcome"] == "VALIDATED"
+
+
+def test_provider_can_deduplicate_actual_prompt_without_changing_frozen_bundle():
+    from test_provider_consumption import _duplicated_context, _expand_references
+
+    context = _duplicated_context()
+    value = bundle().model_copy(update={"continuity_context": context["continuity_authority"]})
+    original_hash = value.sha256
+    payloads = []
+
+    def runner(command, **kwargs):
+        payloads.append(json.loads(kwargs["input"]))
+        return _consumption_response(command)
+
+    for enabled in (False, True):
+        provider = CodexAutonomousCLIProvider(runner=runner, deduplicate_context=enabled)
+        provider.workspace_context = context["workspace_context"]
+        provider.next_turn(request(value), value, [], [])
+
+    assert len(canonical_bytes(payloads[1])) < len(canonical_bytes(payloads[0]))
+    assert _expand_references(payloads[1], payloads[1])["workspace_context"] == payloads[0]["workspace_context"]
+    assert payloads[1]["bundle"] == payloads[0]["bundle"]
+    assert value.sha256 == original_hash
+
+
+@pytest.mark.parametrize("canary", [False, True])
+def test_final_repair_payload_limit_is_checked_before_another_process(canary):
+    calls = []
+    value = bundle()
+    invocation = request(value)
+    if canary:
+        invocation = invocation.model_copy(update={"model_configuration": {"canary_authority_context": {
+            "account_identity_sha256": "a" * 64, "successor_definition_sha256": "b" * 64,
+            "approved_head": "c" * 40,
+        }}})
+
+    def runner(command, **kwargs):
+        calls.append(kwargs["input"])
+        response = _consumption_response(command, decision=None)
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps({
+            "mode": "FINAL", "research_requests": [], "decision": None,
+            "reasoning_summary": "x" * 700_000,
+        }), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    invoke = provider.next_canary_candidate if canary else provider.next_turn
+    with pytest.raises(RuntimeError, match="AUTONOMOUS_PROMPT_FIXED_CONTEXT_TOO_LARGE"):
+        invoke(invocation, value, [], [])
+    assert len(calls) == 1
+    assert len(provider.last_attempt_receipts) == 1
+
+
+def test_prompt_compacts_available_history_when_final_size_metadata_crosses_limit():
+    payload = autonomous_research._fit_provider_prompt({
+        "bundle": {"current_quote": {"ask": "12.34"}},
+        "research_history": [{"type": "tool_result", "payload": "h" * 2000}],
+        "semantic_repair": {"invalid_output": {"text": ""}},
+    })
+    payload["prompt_context_compaction"]["final_bytes"] = 0
+    payload["semantic_repair"]["invalid_output"]["text"] = "x" * (
+        autonomous_research.MAX_PROVIDER_PROMPT_BYTES - 1 - len(canonical_bytes(payload))
+    )
+    result = autonomous_research._fit_provider_prompt(payload)
+    assert len(canonical_bytes(result)) <= autonomous_research.MAX_PROVIDER_PROMPT_BYTES
+    assert result["prompt_context_compaction"]["final_bytes"] == len(canonical_bytes(result))
+    assert result["research_history"][0]["type"] == "compacted_history_receipt"
+    assert result["bundle"] == payload["bundle"]
+    assert result["semantic_repair"] == payload["semantic_repair"]
+
+
+def test_first_repair_contains_both_independent_contract_errors(continuity_plan_factory):
+    from test_economic_feedback import _accountability
+
+    value = bundle().model_copy(update={"open_orders_snapshot": [{
+        "orderRef": "order-78", "orderId": 78, "permId": 225256222, "clientId": 17,
+    }]})
+    invocation = request(value)
+    good_plan = continuity_plan_factory(
+        decision_cycle_id=invocation.decision_cycle_id, invocation_id=invocation.invocation_id,
+        input_bundle_sha256=value.sha256, created_by_model=invocation.actual_model,
+        model_attestation_sha256=sha256_json({"actual_model": invocation.actual_model}),
+    )
+    wrong_plan = good_plan.model_copy(update={"model_attestation_sha256": "f" * 64})
+    prompts = []
+
+    def runner(command, **kwargs):
+        prompts.append(json.loads(kwargs["input"]))
+        response = _consumption_response(command)
+        output_path = Path(command[command.index("--output-last-message") + 1])
+        raw = json.loads(output_path.read_text(encoding="utf-8"))
+        raw["continuity_plan"] = (wrong_plan if len(prompts) == 1 else good_plan).model_dump(mode="json")
+        if len(prompts) > 1:
+            raw["economic_accountability"] = _accountability(
+                regular_assessment="ADAPT", continuous_assessment="ADAPT",
+            ).model_dump(mode="json")
+        output_path.write_text(json.dumps(raw), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": True}}
+    turn = provider.next_turn(invocation, value, [], [])
+
+    assert turn.continuity_plan == good_plan
+    assert len(prompts) == 2
+    assert {error["message"] for error in prompts[1]["semantic_repair"]["validation_errors"]} == {
+        "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH", "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED",
+    }
+
+
+@pytest.mark.parametrize("final_error", ["continuity", "economic", "both"])
+def test_final_contract_rejection_receipt_describes_the_current_attempt(
+    final_error, continuity_plan_factory, tmp_path,
+):
+    from types import SimpleNamespace
+    from test_economic_feedback import _accountability
+    from ibkr_paper_30d.persistence import Database
+    from ibkr_paper_30d.provider_consumption import install_provider_attempt_recorder
+
+    value = bundle().model_copy(update={"open_orders_snapshot": [{
+        "orderRef": "order-78", "orderId": 78, "permId": 225256222, "clientId": 17,
+    }]})
+    invocation = request(value)
+    good_plan = continuity_plan_factory(
+        decision_cycle_id=invocation.decision_cycle_id, invocation_id=invocation.invocation_id,
+        input_bundle_sha256=value.sha256, created_by_model=invocation.actual_model,
+        model_attestation_sha256=sha256_json({"actual_model": invocation.actual_model}),
+    )
+    wrong_plan = good_plan.model_copy(update={"model_attestation_sha256": "f" * 64})
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        response = _consumption_response(command, decision=None if len(calls) < 3 else "NO_TRADE")
+        output_path = Path(command[command.index("--output-last-message") + 1])
+        raw = json.loads(output_path.read_text(encoding="utf-8"))
+        raw["continuity_plan"] = (
+            wrong_plan if final_error in {"continuity", "both"} else good_plan
+        ).model_dump(mode="json")
+        if final_error == "continuity":
+            raw["economic_accountability"] = _accountability(
+                regular_assessment="ADAPT", continuous_assessment="ADAPT",
+            ).model_dump(mode="json")
+        output_path.write_text(json.dumps(raw), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": True}}
+    with Database.open(tmp_path / "contract-receipts.sqlite3") as db:
+        install_provider_attempt_recorder(provider, db)
+        loop = autonomous_research.AutonomousResearchLoop(provider, SimpleNamespace(manifest=lambda: []))
+        if final_error == "continuity":
+            outcome = loop.run(invocation, value)
+            assert outcome.validation == "BLOCK"
+            assert "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH" in outcome.reason_codes
+        else:
+            with pytest.raises(RuntimeError, match="ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"):
+                loop.run(invocation, value)
+        rows = [json.loads(row[0]) for row in db.execute(
+            "SELECT payload_json FROM autonomous_research_events "
+            "WHERE event_type='provider_attempt' ORDER BY sequence"
+        )]
+    assert len(calls) == len(rows) == 3
+    assert [row["outcome"] for row in rows] == ["REJECTED"] * 3
+    assert [row["failure_code"] for row in rows[:2]] == ["OUTPUT_INVALID"] * 2
+    expected = "ECONOMIC_ACCOUNTABILITY_INVALID" if final_error == "economic" else "CONTINUITY_OUTPUT_INVALID"
+    assert rows[-1]["failure_code"] == expected
+
+
+@pytest.mark.parametrize("canary", [False, True])
+def test_persistent_provider_error_skips_short_retries_and_records_attempt(canary):
+    calls, sleeps = [], []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stdout=json.dumps({
+            "type": "turn.failed", "error": {"code": "insufficient_quota"},
+        }), stderr="")
+
+    value = bundle()
+    invocation = request(value).model_copy(update={"model_configuration": {"canary_authority_context": {
+        "account_identity_sha256": "a" * 64, "successor_definition_sha256": "b" * 64,
+        "approved_head": "c" * 40,
+    }}})
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=sleeps.append)
+    invoke = provider.next_canary_candidate if canary else provider.next_turn
+    with pytest.raises(RuntimeError, match="CODEX_PROVIDER_FAILED"):
+        invoke(invocation, value, [], [])
+    assert len(calls) == 1
+    assert sleeps == []
+    assert provider.last_failure_code == "PROVIDER_USAGE_EXHAUSTED"
+    assert provider.last_attempt_receipts[0]["failure_code"] == "PROVIDER_USAGE_EXHAUSTED"
+
+
+@pytest.mark.parametrize("event", [
+    {"type": []},
+    {"type": "item.updated", "item": {"type": {}}},
+    {"type": "item.updated", "item": {"type": "web_search", "urls": 3}},
+])
+def test_malformed_process_events_do_not_break_accounting_or_transient_retries(event):
+    calls, sleeps = [], []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stdout=json.dumps(event), stderr="temporary failure")
+
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=sleeps.append)
+    value = bundle()
+    with pytest.raises(RuntimeError, match="AUTONOMOUS_CODEX_PROVIDER_FAILED"):
+        provider.next_turn(request(value), value, [], [])
+    assert len(calls) == len(provider.last_attempt_receipts) == 3
+    assert sleeps == [1.0, 3.0]
+    assert provider.last_failure_code == "RETURN_CODE_1"
+    assert all(row["outcome"] == "PROCESS_FAILED" for row in provider.last_attempt_receipts)
+
+
 def test_build_request_preserves_exact_authority_visible_provider_timeout() -> None:
     value = bundle()
 

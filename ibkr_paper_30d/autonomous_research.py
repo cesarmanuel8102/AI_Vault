@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import ExitStack
+from functools import wraps
 from dataclasses import dataclass
 import json
 import locale
@@ -37,6 +38,13 @@ from .continuity_models import (
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import validate_economic_feedback_turn
 from .repositories import utc_now
+from .provider_consumption import (
+    PERSISTENT_PROVIDER_FAILURES,
+    classify_provider_failure,
+    deduplicate_model_context,
+    extract_usage,
+)
+from .types import new_uuid7
 from .source_provenance import (
     model_visible_history,
     native_tool_provenance,
@@ -236,17 +244,25 @@ def _fit_provider_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(previous, list):
         previous = []
 
+    previous_metadata = fitted.get("prompt_context_compaction") or {}
     metadata = {
-        "applied": False,
+        "applied": bool(previous_metadata.get("applied", False)),
         "maximum_bytes": MAX_PROVIDER_PROMPT_BYTES,
-        "omitted_payloads": 0,
+        "omitted_payloads": int(previous_metadata.get("omitted_payloads", 0)),
         "policy": "OLDEST_FIRST_HASH_RECEIPTS_CURRENT_STATE_AND_NEWEST_EVIDENCE_PRESERVED",
         "final_bytes": 0,
     }
     fitted["prompt_context_compaction"] = metadata
 
+    def serialized_size() -> int:
+        size = len(canonical_bytes(fitted))
+        while metadata["final_bytes"] != size:
+            metadata["final_bytes"] = size
+            size = len(canonical_bytes(fitted))
+        return size
+
     for index, item in enumerate(history):
-        if len(canonical_bytes(fitted)) <= MAX_PROVIDER_PROMPT_BYTES:
+        if serialized_size() <= MAX_PROVIDER_PROMPT_BYTES:
             break
         if isinstance(item, dict) and item.get("type") == "compacted_history_receipt":
             continue
@@ -255,7 +271,7 @@ def _fit_provider_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         metadata["omitted_payloads"] += 1
 
     for index, item in enumerate(previous):
-        if len(canonical_bytes(fitted)) <= MAX_PROVIDER_PROMPT_BYTES:
+        if serialized_size() <= MAX_PROVIDER_PROMPT_BYTES:
             break
         if isinstance(item, dict) and item.get("compacted") is True:
             continue
@@ -263,10 +279,7 @@ def _fit_provider_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         metadata["applied"] = True
         metadata["omitted_payloads"] += 1
 
-    final_size = len(canonical_bytes(fitted))
-    metadata["final_bytes"] = final_size
-    final_size = len(canonical_bytes(fitted))
-    metadata["final_bytes"] = final_size
+    final_size = serialized_size()
     if final_size > MAX_PROVIDER_PROMPT_BYTES:
         raise RuntimeError(
             f"AUTONOMOUS_PROMPT_FIXED_CONTEXT_TOO_LARGE:{final_size}"
@@ -1286,6 +1299,26 @@ class CanaryCandidateModelProvider(Protocol):
     ) -> CanaryDiscoveryTurn: ...
 
 
+def _record_provider_turn(method):
+    @wraps(method)
+    def recorded(self, request, bundle, history, toolbox_manifest):
+        self.last_attempt_receipts = []
+        self._pending_attempt_receipt = None
+        self.last_failure_code = None
+        self.last_failure_detail = None
+        self._recording_round_index = 1 + sum(
+            item.get("type") == "model_turn" for item in history if isinstance(item, dict)
+        )
+        try:
+            result = method(self, request, bundle, history, toolbox_manifest)
+        except BaseException as exc:
+            self._flush_attempt_receipt(error_type=type(exc).__name__)
+            raise
+        self._flush_attempt_receipt(validated=self.last_failure_code is None)
+        return result
+    return recorded
+
+
 class CodexAutonomousCLIProvider:
     """Codex decision provider for host-mediated autonomous research.
 
@@ -1307,6 +1340,7 @@ class CodexAutonomousCLIProvider:
         codex_executable: str | None = None,
         retry_sleep: Any = time.sleep,
         owner_model_attestation_exception_sha256: str | None = None,
+        deduplicate_context: bool = True,
     ):
         if owner_model_attestation_exception_sha256 is not None and (
             len(owner_model_attestation_exception_sha256) != 64
@@ -1330,6 +1364,80 @@ class CodexAutonomousCLIProvider:
         self._first_process_bootstrap: dict[str, Any] | None = None
         self._turn_timeout_budget_seconds: int | None = None
         self._final_turn_required = False
+        self.deduplicate_context = deduplicate_context
+        self.attempt_observer: Callable[[dict[str, Any]], None] | None = None
+        self.last_attempt_receipts: list[dict[str, Any]] = []
+        self._pending_attempt_receipt: dict[str, Any] | None = None
+        self._recording_round_index = 1
+
+    def _flush_attempt_receipt(self, *, validated: bool = False, error_type: str | None = None) -> None:
+        receipt = self._pending_attempt_receipt
+        if receipt is None:
+            return
+        self._pending_attempt_receipt = None
+        if receipt["outcome"] == "PROCESS_COMPLETED":
+            receipt["outcome"] = "VALIDATED" if validated else "REJECTED"
+        receipt["failure_code"] = self.last_failure_code
+        receipt["error_type"] = error_type or receipt.get("error_type")
+        self.last_attempt_receipts.append(copy.deepcopy(receipt))
+        if self.attempt_observer is not None:
+            self.attempt_observer(copy.deepcopy(receipt))
+
+    def _record_attempt_attestation(self, requested_model: str) -> None:
+        if self._pending_attempt_receipt is not None:
+            self._pending_attempt_receipt["model_attestation_mode"] = self.last_model_attestation_mode
+            self._pending_attempt_receipt["actual_model"] = (
+                requested_model if self.last_model_attestation_mode == "SERVER_REPORTED" else None
+            )
+
+    def _run_recorded_attempt(
+        self, command: list[str], *, request: InvocationRequest, payload: dict[str, Any],
+        phase: str, reasoning_effort: str, semantic_attempt: int, process_attempt: int,
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess:
+        self._flush_attempt_receipt()
+        output_path = Path(command[command.index("--output-last-message") + 1])
+        output_path.unlink(missing_ok=True)
+        encoded = canonical_bytes(payload)
+        receipt = {
+            "schema": "CODEX_PROVIDER_ATTEMPT_V1",
+            "attempt_id": str(new_uuid7()), "invocation_id": request.invocation_id,
+            "decision_cycle_id": request.decision_cycle_id,
+            "round_index": self._recording_round_index,
+            "semantic_attempt": semantic_attempt, "process_attempt": process_attempt,
+            "phase": phase, "requested_model": request.requested_model,
+            "actual_model": None, "model_attestation_mode": "UNAVAILABLE",
+            "reasoning_effort": reasoning_effort, "native_search_enabled": "--search" in command,
+            "payload_bytes": len(encoded),
+            "repair_bytes": len(canonical_bytes(payload["semantic_repair"])) if "semantic_repair" in payload else 0,
+            "started_at_utc": utc_now(), "duration_seconds": 0.0,
+            "return_code": None, "outcome": "PROCESS_ERROR", "error_type": None,
+            "stdout_bytes": 0, "stderr_bytes": 0, "response_bytes": 0,
+            "usage": extract_usage(None), "native_tool_event_count": 0,
+        }
+        self._pending_attempt_receipt = receipt
+        started = time.monotonic()
+        stdout = stderr = None
+        try:
+            completed = self.runner(command, input=encoded.decode("utf-8"), **kwargs)
+            stdout, stderr = completed.stdout, completed.stderr
+            receipt["return_code"] = completed.returncode
+            receipt["outcome"] = "PROCESS_COMPLETED" if completed.returncode == 0 else "PROCESS_FAILED"
+            return completed
+        except subprocess.TimeoutExpired as exc:
+            stdout, stderr = exc.stdout, exc.stderr
+            receipt["outcome"] = "TIMEOUT"
+            receipt["error_type"] = type(exc).__name__
+            raise
+        finally:
+            receipt["duration_seconds"] = max(0.0, time.monotonic() - started)
+            receipt["usage"] = extract_usage(stdout)
+            for name, value in (("stdout_bytes", stdout), ("stderr_bytes", stderr)):
+                receipt[name] = len(value if isinstance(value, bytes) else (value or "").encode("utf-8"))
+            if isinstance(stdout, str):
+                receipt["native_tool_event_count"] = len(self._native_tool_events(stdout))
+            if output_path.is_file():
+                receipt["response_bytes"] = output_path.stat().st_size
 
     def set_turn_timeout_budget(self, timeout_seconds: int) -> None:
         if timeout_seconds <= 0:
@@ -1363,6 +1471,7 @@ class CodexAutonomousCLIProvider:
         self._first_process_bootstrap = None
         return value
 
+    @_record_provider_turn
     def next_turn(
         self,
         request: InvocationRequest,
@@ -1409,6 +1518,7 @@ class CodexAutonomousCLIProvider:
                 workspace_context=getattr(self, "workspace_context", None),
                 first_process_bootstrap=self._take_first_process_bootstrap(),
                 final_turn_required=self._final_turn_required,
+                deduplicate_context=self.deduplicate_context,
             )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 2
@@ -1416,13 +1526,16 @@ class CodexAutonomousCLIProvider:
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
                     payload["semantic_repair"] = repair_context
+                    payload = _fit_provider_prompt(payload)
                 completed = None
                 retry_delays = (1.0, 3.0)
                 for attempt in range(len(retry_delays) + 1):
                     try:
-                        completed = self.runner(
+                        completed = self._run_recorded_attempt(
                             command,
-                            input=canonical_bytes(payload).decode("utf-8"),
+                            request=request, payload=payload, phase=decision_phase.phase.value,
+                            reasoning_effort=reasoning_effort_for_phase(decision_phase.phase, request.reasoning_effort),
+                            semantic_attempt=semantic_attempt + 1, process_attempt=attempt + 1,
                             text=True,
                             capture_output=True,
                             timeout=self._remaining_turn_timeout(
@@ -1465,10 +1578,14 @@ class CodexAutonomousCLIProvider:
                                 self.retry_sleep(retry_delays[attempt])
                                 continue
                             raise
+                        self._record_attempt_attestation(request.requested_model)
                         break
-                    self.last_failure_code = f"RETURN_CODE_{completed.returncode}"
+                    self.last_failure_code = classify_provider_failure(
+                        completed.stdout, completed.stderr, completed.returncode,
+                    ) or f"RETURN_CODE_{completed.returncode}"
                     self.last_failure_detail = _provider_failure_detail(completed)
-                    if completed.returncode != 1 or attempt == len(retry_delays):
+                    if (self.last_failure_code in PERSISTENT_PROVIDER_FAILURES
+                            or completed.returncode != 1 or attempt == len(retry_delays)):
                         raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
                     self.retry_sleep(retry_delays[attempt])
                 assert completed is not None
@@ -1541,28 +1658,6 @@ class CodexAutonomousCLIProvider:
                     request=request,
                     bundle=bundle,
                 )
-                if continuity_error is not None and semantic_attempt < maximum_repairs:
-                    self.last_failure_code = "CONTINUITY_OUTPUT_INVALID"
-                    self.last_failure_detail = continuity_error
-                    repair_context = {
-                        "attempt": semantic_attempt + 1,
-                        "maximum_attempts": maximum_repairs,
-                        "instruction": (
-                            "Correct only the continuity contract error below. Preserve your "
-                            "independent research, proposal, and trading judgment. Copy all "
-                            "host provenance bindings exactly from continuity_contract and "
-                            "return a complete replacement object."
-                        ),
-                        "invalid_output": raw,
-                        "validation_errors": [
-                            {
-                                "location": ["continuity_plan"],
-                                "message": continuity_error,
-                                "type": "continuity_contract",
-                            }
-                        ],
-                    }
-                    continue
                 accountability_error = (
                     AutonomousResearchLoop._validate_economic_accountability_turn(
                         turn,
@@ -1573,37 +1668,41 @@ class CodexAutonomousCLIProvider:
                         ).get("economic_feedback_policy"),
                     )
                 )
-                if (
-                    accountability_error is not None
-                    and semantic_attempt < maximum_repairs
-                ):
-                    self.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
-                    self.last_failure_detail = accountability_error
+                contract_errors = [
+                    {"location": [location], "message": message, "type": error_type}
+                    for location, message, error_type in (
+                        ("continuity_plan", continuity_error, "continuity_contract"),
+                        ("economic_accountability", accountability_error, "economic_accountability_contract"),
+                    ) if message is not None
+                ]
+                if contract_errors:
+                    self.last_failure_code = (
+                        "CONTINUITY_OUTPUT_INVALID" if continuity_error else "ECONOMIC_ACCOUNTABILITY_INVALID"
+                    )
+                    self.last_failure_detail = "; ".join(error["message"] for error in contract_errors)
+                if contract_errors and semantic_attempt < maximum_repairs:
                     repair_context = {
                         "attempt": semantic_attempt + 1,
                         "maximum_attempts": maximum_repairs,
                         "instruction": (
-                            "Correct only the economic-accountability contract error below. "
-                            "Preserve your independent research and trading judgment. Do not "
+                            "Correct the independent contract errors below together. Preserve "
+                            "your independent research, proposal, and trading judgment. Copy "
+                            "host provenance bindings exactly from continuity_contract. Do not "
                             "invent candidates or estimates. Return a complete replacement object."
                         ),
                         "invalid_output": raw,
-                        "validation_errors": [
-                            {
-                                "location": ["economic_accountability"],
-                                "message": accountability_error,
-                                "type": "economic_accountability_contract",
-                            }
-                        ],
+                        "validation_errors": contract_errors,
                     }
                     continue
                 if accountability_error is not None:
                     raise RuntimeError(accountability_error)
-                self.last_failure_code = None
-                self.last_failure_detail = None
+                if not contract_errors:
+                    self.last_failure_code = None
+                    self.last_failure_detail = None
                 return turn
             raise AssertionError("semantic repair loop exhausted unexpectedly")
 
+    @_record_provider_turn
     def next_canary_candidate(
         self,
         request: InvocationRequest,
@@ -1651,7 +1750,8 @@ class CodexAutonomousCLIProvider:
                 "-",
             ]
             base_payload = self._canary_prompt_payload(
-                request, bundle, history, toolbox_manifest
+                request, bundle, history, toolbox_manifest,
+                deduplicate_context=self.deduplicate_context,
             )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 1
@@ -1659,13 +1759,16 @@ class CodexAutonomousCLIProvider:
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
                     payload["semantic_repair"] = repair_context
+                    payload = _fit_provider_prompt(payload)
                 completed = None
                 retry_delays = (1.0, 3.0)
                 for attempt in range(len(retry_delays) + 1):
                     try:
-                        completed = self.runner(
+                        completed = self._run_recorded_attempt(
                             command,
-                            input=canonical_bytes(payload).decode("utf-8"),
+                            request=request, payload=payload, phase="CANARY_DISCOVERY",
+                            reasoning_effort=request.reasoning_effort.lower(),
+                            semantic_attempt=semantic_attempt + 1, process_attempt=attempt + 1,
                             text=True,
                             capture_output=True,
                             timeout=self._remaining_turn_timeout(
@@ -1682,12 +1785,13 @@ class CodexAutonomousCLIProvider:
                         ) from exc
                     if completed.returncode != 0:
                         self.last_failure_code = (
-                            f"RETURN_CODE_{completed.returncode}"
+                            classify_provider_failure(
+                                completed.stdout, completed.stderr, completed.returncode,
+                            ) or f"RETURN_CODE_{completed.returncode}"
                         )
                         self.last_failure_detail = _provider_failure_detail(completed)
-                        if completed.returncode != 1 or attempt == len(
-                            retry_delays
-                        ):
+                        if (self.last_failure_code in PERSISTENT_PROVIDER_FAILURES
+                                or completed.returncode != 1 or attempt == len(retry_delays)):
                             raise RuntimeError(
                                 "CANARY_DISCOVERY_CODEX_PROVIDER_FAILED"
                             )
@@ -1724,6 +1828,7 @@ class CodexAutonomousCLIProvider:
                                 self.retry_sleep(retry_delays[attempt])
                                 continue
                         raise
+                    self._record_attempt_attestation(request.requested_model)
                     break
                 assert completed is not None
                 self.last_native_tool_events = self._native_tool_events(
@@ -1782,6 +1887,7 @@ class CodexAutonomousCLIProvider:
         bundle: TraderInputBundle,
         history: list[dict[str, Any]],
         toolbox_manifest: list[dict[str, Any]],
+        deduplicate_context: bool = False,
     ) -> dict[str, Any]:
         host_candidate_bindings = build_canary_candidate_bindings(request)
         payload = {
@@ -1892,7 +1998,7 @@ class CodexAutonomousCLIProvider:
                 ),
             },
         }
-        return _fit_provider_prompt(payload)
+        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod
     def _semantic_validation_errors(exc: Exception) -> list[dict[str, Any]]:
@@ -1922,6 +2028,7 @@ class CodexAutonomousCLIProvider:
         workspace_context: dict[str, Any] | None = None,
         first_process_bootstrap: dict[str, Any] | None = None,
         final_turn_required: bool = False,
+        deduplicate_context: bool = False,
     ) -> dict[str, Any]:
         context = bundle.continuity_context
         host_provenance_bindings = {
@@ -2486,7 +2593,7 @@ class CodexAutonomousCLIProvider:
                     "does not impose an exit."
                 ),
             }
-        return _fit_provider_prompt(payload)
+        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod
     def strict_output_schema() -> dict[str, Any]:
@@ -2612,7 +2719,7 @@ class CodexAutonomousCLIProvider:
                 continue
             item = event.get("item") if isinstance(event, dict) else None
             item_type = item.get("type") if isinstance(item, dict) else None
-            if item_type in cls.NATIVE_TOOL_TYPES:
+            if isinstance(item_type, str) and item_type in cls.NATIVE_TOOL_TYPES:
                 record = {
                     "type": item_type,
                     "status": item.get("status"),
@@ -2622,9 +2729,12 @@ class CodexAutonomousCLIProvider:
                 query = item.get("query") or action.get("query")
                 if isinstance(query, str) and query:
                     record["query"] = query[:500]
+                reported_urls = item.get("urls")
+                if not isinstance(reported_urls, list):
+                    reported_urls = []
                 urls = [
                     value
-                    for value in (item.get("url"), action.get("url"), *(item.get("urls") or []))
+                    for value in (item.get("url"), action.get("url"), *reported_urls)
                     if isinstance(value, str) and value.startswith(("http://", "https://"))
                 ]
                 if urls:

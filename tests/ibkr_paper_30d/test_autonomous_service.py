@@ -120,10 +120,10 @@ class RecordingService(AutonomousExperimentService):
         }
 
 
-def make_service(db, clock, *, stop_after=2, results=None):
+def make_service(db, clock, *, stop_after=2, results=None, reuse_clock=False):
     return RecordingService(
         db,
-        experiment_start_utc=datetime.now(timezone.utc),
+        experiment_start_utc=None if reuse_clock else datetime.now(timezone.utc),
         allocation=Decimal("500.00"),
         scan_interval_seconds=300,
         position_interval_seconds=60,
@@ -136,6 +136,106 @@ def make_service(db, clock, *, stop_after=2, results=None):
         stop_after=stop_after,
         results=results,
     )
+
+
+def test_persistent_provider_failure_cools_down_with_observation_and_recovers(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_module, "AutonomousExperimentLedger", FakeLedger)
+    monkeypatch.setattr(FakeLedger, "positions", ("open-position",))
+    clock = Clock()
+    with Database.open(tmp_path / "cooldown.sqlite3") as db:
+        subject = make_service(db, clock)
+        calls = []
+
+        def cycle(trigger, *, allow_execution=None):
+            calls.append(clock.monotonic())
+            if len(calls) == 1:
+                subject.provider.last_failure_code = "PROVIDER_USAGE_EXHAUSTED"
+                raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
+            subject.stop()
+            return {"status": "PASS", "outcome": {"decision": "NO_TRADE"}}
+
+        subject._run_cycle = cycle
+        subject.run_forever()
+        assert calls == [0.0, 900.0]
+        assert subject.refreshes == 15
+        assert max(clock.sleeps) <= 60.0
+        assert "AUTONOMOUS_PROVIDER_COOLDOWN" in state_event_types(db)
+        assert "AUTONOMOUS_PROVIDER_COOLDOWN_EXPIRED" in state_event_types(db)
+
+
+def test_provider_cooldown_remains_interruptible_and_keeps_watchdog_active(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_module, "AutonomousExperimentLedger", FakeLedger)
+    monkeypatch.setattr(FakeLedger, "positions", ("open-position",))
+    clock = Clock()
+    with Database.open(tmp_path / "cooldown-stop.sqlite3") as db:
+        subject = make_service(db, clock)
+        watchdog_events = []
+        subject.continuity_watchdog = SimpleNamespace(
+            start=lambda: watchdog_events.append("start"),
+            stop=lambda *args, **kwargs: watchdog_events.append("stop"),
+        )
+        calls = []
+
+        def cycle(trigger, *, allow_execution=None):
+            calls.append(trigger)
+            subject.provider.last_failure_code = "PROVIDER_AUTH_REQUIRED"
+            raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
+
+        def refresh():
+            assert watchdog_events == ["start"]
+            subject.stop()
+            return {"status": "OBSERVATION_REFRESH", "model_invoked": False}
+
+        subject._run_cycle = cycle
+        subject._observation_refresh = refresh
+        subject.run_forever()
+        assert len(calls) == 1
+        assert watchdog_events == ["start", "stop"]
+        assert not clock.sleeps
+
+
+def test_provider_cooldown_is_restored_after_restart_with_remaining_duration(tmp_path, monkeypatch):
+    wall = Clock()
+    start = datetime(2026, 12, 1, 18, tzinfo=timezone.utc)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=wall.value)
+
+    monkeypatch.setattr(service_module, "datetime", FixedDateTime)
+    with Database.open(tmp_path / "cooldown-restart.sqlite3") as db:
+        first = make_service(db, Clock())
+        first._start_provider_cooldown("PROVIDER_USAGE_EXHAUSTED")
+        wall.value = 120
+        restarted = make_service(db, Clock(), reuse_clock=True)
+        assert restarted._provider_cooldown_remaining() == 780.0
+
+
+def test_provider_cooldown_ignores_a_different_epoch(tmp_path):
+    with Database.open(tmp_path / "cooldown-epoch.sqlite3") as db:
+        subject = make_service(db, Clock())
+        service_module._append_state_event(db, "AUTONOMOUS_PROVIDER_COOLDOWN", {
+            "epoch_id": "another-epoch", "clock_event_sha256": subject.clock.event_sha256,
+            "failure_code": "PROVIDER_USAGE_EXHAUSTED",
+            "resume_after_utc": (datetime.now(timezone.utc) + timedelta(seconds=900)).isoformat(),
+        })
+        restarted = make_service(db, Clock(), reuse_clock=True)
+        assert restarted._provider_cooldown_remaining() == 0
+
+
+def test_provider_cooldown_rejects_a_corrupt_event(tmp_path):
+    with Database.open(tmp_path / "cooldown-corrupt.sqlite3") as db:
+        subject = make_service(db, Clock())
+        payload = json.dumps({"epoch_id": subject.clock.epoch_id,
+            "clock_event_sha256": subject.clock.event_sha256,
+            "failure_code": "PROVIDER_USAGE_EXHAUSTED", "resume_after_utc": "2099-01-01T00:00:00Z"})
+        db.execute("INSERT INTO state_events(event_id,event_type,payload_json,payload_sha256,"
+                   "event_sha256,created_at_utc) VALUES(?,?,?,?,?,?)",
+                   ("corrupt", "AUTONOMOUS_PROVIDER_COOLDOWN", payload, "0" * 64,
+                    "1" * 64, datetime.now(timezone.utc).isoformat()))
+        with pytest.raises(AutonomousServiceError, match="PROVIDER_COOLDOWN_EVENT_INVALID"):
+            make_service(db, Clock(), reuse_clock=True)
 
 
 def test_service_wires_the_os_enforced_research_sandbox_by_default(

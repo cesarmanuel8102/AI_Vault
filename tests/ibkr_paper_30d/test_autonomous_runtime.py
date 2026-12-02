@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+import json
+import subprocess
 from decimal import Decimal
 
 import pytest
@@ -49,6 +51,31 @@ class TimeoutProvider:
 class ErrorProvider:
     def next_turn(self, request, bundle, history, toolbox_manifest):
         raise RuntimeError("provider process exited")
+
+
+def test_runtime_persists_attempts_even_when_provider_never_produces_an_outcome(tmp_path):
+    from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
+    from ibkr_paper_30d.canonical import sha256_json
+
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="temporary problem")
+
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=lambda _: None)
+    with Database.open(tmp_path / "failed-consumption.sqlite3") as db:
+        with pytest.raises(RuntimeError, match="AUTONOMOUS_CODEX_PROVIDER_FAILED"):
+            run_autonomous_cycle(bundle(), database=db, provider=provider, toolbox=PassiveToolbox())
+        rows = db.execute(
+            "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+            "WHERE event_type='provider_attempt' ORDER BY sequence"
+        ).fetchall()
+        assert len(rows) == 3
+        for encoded, digest in rows:
+            payload = json.loads(encoded)
+            assert sha256_json(payload) == digest
+            assert payload["outcome"] == "PROCESS_FAILED"
+            assert payload["usage"]["input_tokens"] is None
+        assert db.execute("SELECT COUNT(*) FROM trader_results").fetchone()[0] == 0
+    assert provider.attempt_observer is None
 
 
 class RecordingLifecycle:
