@@ -1,0 +1,71 @@
+name: Day1 - six Windows regression checks
+
+on:
+  pull_request:
+    branches:
+      - codex/day1-learning-reliability
+    paths:
+      - .github/workflows/day1-windows-six-tests.yml
+
+permissions:
+  contents: read
+
+jobs:
+  windows-six:
+    name: Six previously failing tests (native Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout the exact delivered source
+        uses: actions/checkout@v4
+        with:
+          ref: 11dcdcfc20923d2a712176d144c017207ef2ec5a
+          persist-credentials: false
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify the Windows environment and source revision
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -ne '11dcdcfc20923d2a712176d144c017207ef2ec5a') {
+            throw 'The checked-out source does not match the delivered commit.'
+          }
+          Write-Output "Source commit: $head"
+          Write-Output "PowerShell: $($PSVersionTable.PSVersion)"
+          python -c "import os, platform, sys; print(platform.platform()); print(sys.version); print('SystemRoot present:', bool(os.environ.get('SystemRoot'))); assert os.name == 'nt'; assert os.environ.get('SystemRoot')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install dependencies for the selected test modules
+        shell: powershell
+        run: |
+          python -m pip install "pytest>=8,<9" pytest-asyncio "pydantic>=2,<3" ibapi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run exactly the six Windows regression checks
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nodeIds = @(
+            'tests/ibkr_paper_30d/test_autonomous_codex_provider.py::test_default_codex_runner_direct_kills_when_taskkill_times_out',
+            'tests/ibkr_paper_30d/test_quantconnect_mediation.py::test_status_invokes_only_version_with_a_clean_environment_and_redacts_output',
+            'tests/ibkr_paper_30d/test_research_sandbox.py::test_host_broker_builds_a_fixed_wsl_command_and_minimal_environment',
+            'tests/ibkr_paper_30d/test_research_sandbox.py::test_host_broker_fails_closed_when_wsl_cannot_start',
+            'tests/ibkr_paper_30d/test_research_sandbox.py::test_host_broker_bounds_untrusted_output_by_encoded_bytes',
+            'tests/ibkr_paper_30d/test_runtime_provenance.py::test_symlinked_runtime_source_is_rejected'
+          )
+          python -m pytest @nodeIds -v --tb=short -o asyncio_default_fixture_loop_scope=function --junitxml=day1-windows-six.xml
+          $testExitCode = $LASTEXITCODE
+          if ($testExitCode -ne 0) { exit $testExitCode }
+          [xml]$report = Get-Content -Raw 'day1-windows-six.xml'
+          $cases = $report.SelectNodes('//testcase')
+          $notPassed = $report.SelectNodes('//testcase/failure | //testcase/error | //testcase/skipped')
+          if ($cases.Count -ne 6 -or $notPassed.Count -ne 0) {
+            throw "Expected six executed, passing cases. Found $($cases.Count) cases and $($notPassed.Count) failures/errors/skips."
+          }
+          Write-Output 'Verified: all six selected tests executed and passed on native Windows.'
