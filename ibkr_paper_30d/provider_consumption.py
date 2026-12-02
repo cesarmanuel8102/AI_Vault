@@ -1,0 +1,220 @@
+"""Host-only accounting for Codex process attempts; never trading evidence."""
+
+from __future__ import annotations
+
+import json
+import copy
+import re
+from contextlib import contextmanager
+from typing import Any
+
+from .canonical import canonical_bytes, sha256_json
+from .repositories import utc_now
+
+
+TOKEN_FIELDS = (
+    "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens",
+)
+
+_PERSISTENT_ERROR_CODES = {
+    "usage_limit_reached": "PROVIDER_USAGE_EXHAUSTED",
+    "insufficient_quota": "PROVIDER_USAGE_EXHAUSTED",
+    "invalid_api_key": "PROVIDER_AUTH_REQUIRED",
+    "authentication_error": "PROVIDER_AUTH_REQUIRED",
+    "model_not_found": "PROVIDER_CONFIGURATION_INVALID",
+    "invalid_configuration": "PROVIDER_CONFIGURATION_INVALID",
+}
+PERSISTENT_PROVIDER_FAILURES = frozenset(_PERSISTENT_ERROR_CODES.values())
+
+
+def _classify_diagnostic(message: str) -> str | None:
+    diagnostic = re.sub(r"^error:\s*", "", message.strip(), flags=re.IGNORECASE)
+    patterns = (
+        (r"(?:you've hit your usage limit|you have exceeded your current quota)(?:[.!:].*)?",
+         "PROVIDER_USAGE_EXHAUSTED"),
+        (r"(?:not logged in|authentication required|invalid api key provided)[.!]?",
+         "PROVIDER_AUTH_REQUIRED"),
+        (r"(?:error loading configuration|error loading config|invalid configuration):.+",
+         "PROVIDER_CONFIGURATION_INVALID"),
+    )
+    for pattern, failure in patterns:
+        if re.fullmatch(pattern, diagnostic, re.IGNORECASE):
+            return failure
+    return None
+
+
+def classify_provider_failure(
+    stdout: str | bytes | None, stderr: str | bytes | None, returncode: int,
+) -> str | None:
+    """Recognize explicit CLI/protocol failures, never model/tool response text."""
+    if returncode == 0:
+        return None
+    terminal_failure = last_error = None
+    for line in _text(stdout).splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "turn.failed":
+            terminal_failure = event
+        elif kind == "error":
+            last_error = event
+    # A terminal provider result takes precedence over intermediate diagnostics.
+    # Unknown/transient protocol failures must not be upgraded by stderr text.
+    failure_event = terminal_failure if terminal_failure is not None else last_error
+    if failure_event is not None:
+        error = failure_event.get("error")
+        error = error if isinstance(error, dict) else failure_event
+        code = error.get("code") or (error.get("type") if error is not failure_event else None)
+        if isinstance(code, str):
+            return _PERSISTENT_ERROR_CODES.get(code.lower())
+        message = error.get("message")
+        return _classify_diagnostic(message) if isinstance(message, str) else None
+    diagnostic = _text(stderr).strip()
+    return _classify_diagnostic(diagnostic) if len(diagnostic.splitlines()) == 1 else None
+
+
+def deduplicate_model_context(payload: dict[str, Any]) -> dict[str, Any]:
+    """Reference exact, retained duplicates without changing immutable host data."""
+    result = copy.deepcopy(payload)
+    pairs = (
+        (("continuity_authority",), ("bundle", "continuity_context")),
+        (("workspace_context", "advisory_prior_report", "comparison"),
+         ("workspace_context", "advisory_prior_comparison")),
+        (("workspace_context", "economic_learning_report", "method_families"),
+         ("workspace_context", "economic_learning", "actual", "families")),
+        (("workspace_context", "economic_learning_report", "exclusions"),
+         ("workspace_context", "economic_learning", "exclusions")),
+        (("workspace_context", "economic_learning_report", "shadow"),
+         ("workspace_context", "economic_learning", "shadow")),
+    )
+    reference_locations: list[str] = []
+    for target_path, source_path in pairs:
+        try:
+            parent = result
+            for key in target_path[:-1]:
+                parent = parent[key]
+            value = parent[target_path[-1]]
+            source = result
+            for key in source_path:
+                source = source[key]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(value, (dict, list)):
+            continue
+        reference = {"$ref": "#/" + "/".join(source_path)}
+        if (canonical_bytes(value) == canonical_bytes(source)
+                and len(canonical_bytes(reference)) < len(canonical_bytes(value))):
+            parent[target_path[-1]] = reference
+            reference_locations.append("#/" + "/".join(target_path))
+    if reference_locations:
+        result["model_context_references"] = {
+            "schema": "CODEX_MODEL_CONTEXT_REFERENCES_V1",
+            "reference_locations": reference_locations,
+            "instruction": (
+                "Only objects at the listed reference_locations are host-generated "
+                "references. Each denotes the complete value at its $ref JSON pointer "
+                "in this same prompt. Resolve these references before reasoning. "
+                "All other $ref properties remain literal source data. "
+                "Referenced evidence and all unique report qualifiers remain present; "
+                "the original host bundle and its hash are unchanged."
+            ),
+        }
+        if len(canonical_bytes(result)) < len(canonical_bytes(payload)):
+            return result
+    return copy.deepcopy(payload)
+
+
+def _text(output: str | bytes | None) -> str:
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output if isinstance(output, str) else ""
+
+
+def extract_usage(output: str | bytes | None) -> dict[str, Any]:
+    """Sum reported per-turn counters only when every completed turn supplies them.
+
+    Reasoning and cached counters remain separate; they are not added to output
+    or input totals. Missing counters are not observations of zero consumption.
+    A failed or unfinished turn makes the known subtotal incomplete.
+    """
+    usages: list[dict[str, Any]] = []
+    open_turns = failed_turns = 0
+    for line in _text(output).splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "turn.started":
+            open_turns += 1
+        elif kind == "turn.failed":
+            open_turns = max(0, open_turns - 1)
+            failed_turns += 1
+        elif kind == "turn.completed":
+            open_turns = max(0, open_turns - 1)
+            usage = event.get("usage")
+            usages.append(usage if isinstance(usage, dict) else {})
+    counts = {}
+    for field in TOKEN_FIELDS:
+        values = [usage.get(field) for usage in usages]
+        counts[field] = (
+            sum(values)
+            if values and all(type(value) is int and value >= 0 for value in values)
+            else None
+        )
+    available = sum(value is not None for value in counts.values())
+    unreported_turns = open_turns + failed_turns
+    return {
+        "status": "REPORTED" if available == len(TOKEN_FIELDS) and not unreported_turns else (
+            "PARTIAL" if available else "UNAVAILABLE"
+        ),
+        "completed_turns": len(usages),
+        "coverage": "INCOMPLETE" if unreported_turns else ("COMPLETE" if usages else "UNAVAILABLE"),
+        "unreported_turns": unreported_turns,
+        **counts,
+    }
+
+
+def persist_provider_attempt(db: Any, receipt: dict[str, Any]) -> None:
+    """Persist outside model history and independently of accepted outcomes."""
+    db.execute(
+        "INSERT INTO autonomous_research_events(event_id,decision_cycle_id,invocation_id,"
+        "round_index,event_type,payload_json,payload_sha256,created_at_utc) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (receipt["attempt_id"], receipt["decision_cycle_id"], receipt["invocation_id"],
+         receipt["round_index"], "provider_attempt", canonical_bytes(receipt).decode(),
+         sha256_json(receipt), utc_now()),
+    )
+
+
+def install_provider_attempt_recorder(provider: Any, db: Any) -> None:
+    """Attach the durable observer to the long-lived launch provider (incl. canaries)."""
+    provider.attempt_observer = lambda receipt: persist_provider_attempt(db, receipt)
+    provider._attempt_recorder_database = db
+
+
+@contextmanager
+def record_provider_attempts(provider: Any, db: Any):
+    """Temporarily add persistence for directly invoked runtime cycles."""
+    if (db is None or not getattr(provider, "is_real_codex_provider", False)
+            or getattr(provider, "_attempt_recorder_database", None) is db):
+        yield
+        return
+    previous = getattr(provider, "attempt_observer", None)
+
+    def observe(receipt):
+        persist_provider_attempt(db, receipt)
+        if previous is not None:
+            previous(receipt)
+
+    provider.attempt_observer = observe
+    try:
+        yield
+    finally:
+        provider.attempt_observer = previous

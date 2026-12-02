@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterator, Sequence
 from uuid import uuid4
 
 from .autonomous_research import CodexAutonomousCLIProvider
+from .provider_consumption import install_provider_attempt_recorder
 from .autonomous_runtime import build_request
 from .autonomous_service import AutonomousExperimentService, AutonomousServiceError
 from .autonomy_bootstrap import AutonomyBootstrapBuilder
@@ -1740,6 +1741,7 @@ def _write_epoch_manifest(
             preflight.model_attestation_exception_sha256
         )
     )
+    install_provider_attempt_recorder(provider, db)
     bundle = _launch_bootstrap_bundle(db, config, preflight, controls)
     bootstrap = AutonomyBootstrapBuilder(db).build(
         bundle=bundle,

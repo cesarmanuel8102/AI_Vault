@@ -7,7 +7,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
@@ -38,6 +38,7 @@ from .ibkr_research_tools import IBKRResearchToolbox
 from .market_data import DecisionClass
 from .persistence import Database
 from .physical_canary import PhysicalCanaryState, PhysicalCanaryStore
+from .provider_consumption import PERSISTENT_PROVIDER_FAILURES
 from .provider_lifecycle import BrokerTimeEvidence
 from .repositories import EventRepository, utc_now
 from .research_sandbox import WSLResearchSandbox
@@ -53,6 +54,7 @@ from .types import new_uuid7
 
 
 _SESSION_EVIDENCE_UNSET = object()
+PROVIDER_COOLDOWN_SECONDS = 900.0
 
 
 class AutonomousServiceError(RuntimeError):
@@ -77,7 +79,7 @@ def _is_recoverable_provider_failure(
     code = str(failure_code or "")
     if code == "TIMEOUT":
         return isinstance(exc, TimeoutError)
-    if code.startswith("RETURN_CODE_"):
+    if code.startswith("RETURN_CODE_") or code in PERSISTENT_PROVIDER_FAILURES:
         return (
             isinstance(exc, RuntimeError)
             and str(exc) in {
@@ -313,6 +315,10 @@ class AutonomousExperimentService:
         self.sleep = sleep
         self.monotonic = monotonic
         self.stop_event = threading.Event()
+        self._provider_cooldown_until = 0.0
+        self._provider_cooldown_failure: str | None = None
+        self._provider_resume_after_utc: str | None = None
+        self._restore_provider_cooldown()
         self.canary_fair_cycle_limit = (
             canary_fair_cycle_limit
             if canary_fair_cycle_limit is not None
@@ -332,6 +338,84 @@ class AutonomousExperimentService:
     def stop(self) -> None:
         self.stop_event.set()
         self._stop_continuity_watchdog()
+
+    def _restore_provider_cooldown(self) -> None:
+        rows = self.db.execute(
+            "SELECT event_type,payload_json,payload_sha256 FROM state_events "
+            "WHERE event_type IN ('AUTONOMOUS_PROVIDER_COOLDOWN',"
+            "'AUTONOMOUS_PROVIDER_COOLDOWN_EXPIRED') ORDER BY sequence DESC"
+        )
+        for event_type, raw, digest in rows:
+            try:
+                payload = json.loads(raw)
+                if (not isinstance(payload, dict) or sha256_json(payload) != digest
+                        or payload.get("event_type") != event_type):
+                    raise ValueError("invalid cooldown event")
+                if (payload.get("epoch_id") != self.clock.epoch_id
+                        or payload.get("clock_event_sha256") != self.clock.event_sha256):
+                    continue
+                if event_type == "AUTONOMOUS_PROVIDER_COOLDOWN_EXPIRED":
+                    return
+                failure = payload["failure_code"]
+                resume_after = datetime.fromisoformat(payload["resume_after_utc"].replace("Z", "+00:00"))
+                if (failure not in PERSISTENT_PROVIDER_FAILURES
+                        or resume_after.tzinfo is None or resume_after.utcoffset() is None
+                        or payload.get("cooldown_seconds") != PROVIDER_COOLDOWN_SECONDS):
+                    raise ValueError("invalid cooldown scope or expiry")
+                remaining = min(PROVIDER_COOLDOWN_SECONDS, max(
+                    0.0, (resume_after - datetime.now(timezone.utc)).total_seconds(),
+                ))
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise AutonomousServiceError("PROVIDER_COOLDOWN_EVENT_INVALID") from exc
+            self._provider_cooldown_failure = failure
+            self._provider_resume_after_utc = payload["resume_after_utc"]
+            self._provider_cooldown_until = self.monotonic() + remaining
+            return
+
+    def _start_provider_cooldown(self, failure_code: str) -> None:
+        if failure_code not in PERSISTENT_PROVIDER_FAILURES:
+            raise ValueError("persistent provider failure required")
+        if self._provider_cooldown_remaining() > 0:
+            return
+        resume_after = (
+            datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_COOLDOWN_SECONDS)
+        ).isoformat().replace("+00:00", "Z")
+        _append_state_event(self.db, "AUTONOMOUS_PROVIDER_COOLDOWN", {
+            "epoch_id": self.clock.epoch_id,
+            "clock_event_sha256": self.clock.event_sha256,
+            "failure_code": failure_code,
+            "cooldown_seconds": PROVIDER_COOLDOWN_SECONDS,
+            "resume_after_utc": resume_after,
+            "model_invoked": False,
+        })
+        self._provider_cooldown_failure = failure_code
+        self._provider_resume_after_utc = resume_after
+        self._provider_cooldown_until = self.monotonic() + PROVIDER_COOLDOWN_SECONDS
+
+    def _provider_cooldown_remaining(self) -> float:
+        if self._provider_cooldown_failure is None:
+            return 0.0
+        remaining = max(0.0, self._provider_cooldown_until - self.monotonic())
+        if remaining == 0:
+            _append_state_event(self.db, "AUTONOMOUS_PROVIDER_COOLDOWN_EXPIRED", {
+                "epoch_id": self.clock.epoch_id,
+                "clock_event_sha256": self.clock.event_sha256,
+                "failure_code": self._provider_cooldown_failure,
+                "resume_after_utc": self._provider_resume_after_utc,
+            })
+            self._provider_cooldown_failure = None
+            self._provider_resume_after_utc = None
+            self._provider_cooldown_until = 0.0
+        return remaining
+
+    def _provider_cooldown_observation(self) -> dict[str, Any]:
+        result = self._observation_refresh()
+        result["provider_cooldown"] = {
+            "failure_code": self._provider_cooldown_failure,
+            "resume_after_utc": self._provider_resume_after_utc,
+            "model_invoked": False,
+        }
+        return result
 
     def _start_continuity_watchdog(self) -> None:
         if self.continuity_watchdog is None or self._watchdog_started:
@@ -644,6 +728,8 @@ class AutonomousExperimentService:
         *,
         allow_execution: bool | None = None,
     ) -> dict[str, Any]:
+        if self._provider_cooldown_remaining() > 0:
+            return self._provider_cooldown_observation()
         auditor = self.runtime_auditor_gate.evaluate()
         if auditor.get("gate_status") != "PASS":
             return {
@@ -1243,6 +1329,11 @@ class AutonomousExperimentService:
                 {"trigger": trigger, "error_type": type(exc).__name__},
             )
             code = getattr(self.provider, "last_failure_code", None)
+            if code in PERSISTENT_PROVIDER_FAILURES and (
+                isinstance(exc, RecoverableProviderInvocationError)
+                or _is_recoverable_provider_failure(exc, code)
+            ):
+                self._start_provider_cooldown(code)
             if not isinstance(exc, RecoverableProviderInvocationError) and (
                 _is_recoverable_provider_failure(exc, code)
             ):
@@ -1669,6 +1760,20 @@ class AutonomousExperimentService:
                     self._last_orchestration_action = (
                         OrchestrationAction.RUN_AUTONOMOUS_CYCLE
                     )
+                remaining = self._provider_cooldown_remaining()
+                if remaining > 0:
+                    result = self._provider_cooldown_observation()
+                    if str(result.get("status") or "") == "EXPERIMENT_EXPIRED":
+                        self._terminal_event("CLOCK_EXPIRED")
+                        return
+                    if self._handle_pause(result) or self.stop_event.is_set():
+                        return
+                    delay = min(remaining, self.position_interval_seconds, self.scan_interval_seconds)
+                    if self.sleep is time.sleep:
+                        self.stop_event.wait(delay)
+                    else:
+                        self.sleep(delay)
+                    continue
                 trigger = None
                 if has_positions and now >= next_position:
                     trigger = "POSITION_EVENT"
@@ -1759,6 +1864,10 @@ class AutonomousExperimentService:
                         "message": str(exc)[:500],
                     },
                 )
+                if self._provider_cooldown_remaining() > 0:
+                    next_scan = self.monotonic()
+                    next_position = self.monotonic()
+                    continue
                 retry_delay = min(
                     self.position_interval_seconds,
                     self.scan_interval_seconds,
