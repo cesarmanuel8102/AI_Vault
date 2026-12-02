@@ -250,6 +250,20 @@ def _consumption_response(command, *, decision="NO_TRADE", usage=True):
     return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)), stderr="")
 
 
+def _verified_adaptation_fixture():
+    from test_economic_feedback import _accountability, _adaptation_revision
+
+    accountability = _accountability(regular_assessment="ADAPT", continuous_assessment="ADAPT")
+    history, definitions, sleeves = [], {}, []
+    for sleeve in accountability.sleeves:
+        revision, events, known = _adaptation_revision(sleeve=sleeve.capital_sleeve.value)
+        history.extend(events)
+        definitions.update(known)
+        sleeves.append(sleeve.model_copy(update={"methodology_revision": revision}))
+    history.append({"type": "source_provenance", "payload": {"host_only": True}})
+    return accountability.model_copy(update={"sleeves": sleeves}), history, definitions
+
+
 def test_consumption_records_failed_attempts_and_success_without_raw_content():
     observed = []
     prompts = []
@@ -446,7 +460,7 @@ def test_prompt_compacts_available_history_when_final_size_metadata_crosses_limi
 
 
 def test_first_repair_contains_both_independent_contract_errors(continuity_plan_factory):
-    from test_economic_feedback import _accountability
+    accountability, learning_history, definitions = _verified_adaptation_fixture()
 
     value = bundle().model_copy(update={"open_orders_snapshot": [{
         "orderRef": "order-78", "orderId": 78, "permId": 225256222, "clientId": 17,
@@ -467,18 +481,17 @@ def test_first_repair_contains_both_independent_contract_errors(continuity_plan_
         raw = json.loads(output_path.read_text(encoding="utf-8"))
         raw["continuity_plan"] = (wrong_plan if len(prompts) == 1 else good_plan).model_dump(mode="json")
         if len(prompts) > 1:
-            raw["economic_accountability"] = _accountability(
-                regular_assessment="ADAPT", continuous_assessment="ADAPT",
-            ).model_dump(mode="json")
+            raw["economic_accountability"] = accountability.model_dump(mode="json")
         output_path.write_text(json.dumps(raw), encoding="utf-8")
         return response
 
     provider = CodexAutonomousCLIProvider(runner=runner)
-    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": True}}
-    turn = provider.next_turn(invocation, value, [], [])
+    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": True, "method_definitions": definitions}}
+    turn = provider.next_turn(invocation, value, learning_history, [])
 
     assert turn.continuity_plan == good_plan
     assert len(prompts) == 2
+    assert all(event["type"] != "source_provenance" for event in prompts[0]["research_history"])
     assert {error["message"] for error in prompts[1]["semantic_repair"]["validation_errors"]} == {
         "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH", "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED",
     }
@@ -521,7 +534,9 @@ def test_final_contract_rejection_receipt_describes_the_current_attempt(
         return response
 
     provider = CodexAutonomousCLIProvider(runner=runner)
-    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": True}}
+    # This branch isolates a remaining continuity error: no adaptation is due.
+    # Economic/both branches still require accountability and test its current failure receipt.
+    provider.workspace_context = {"economic_feedback_policy": {"status": "ACTIVE", "adaptation_required": final_error != "continuity"}}
     with Database.open(tmp_path / "contract-receipts.sqlite3") as db:
         install_provider_attempt_recorder(provider, db)
         loop = autonomous_research.AutonomousResearchLoop(provider, SimpleNamespace(manifest=lambda: []))
@@ -1829,8 +1844,11 @@ def test_final_turn_requirement_repairs_additional_research_into_final_decision(
 def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
     value = bundle()
     prompts = []
+    verified_accountability, learning_history, definitions = _verified_adaptation_fixture()
 
     def accountability(assessment: str) -> dict[str, object]:
+        if assessment == "ADAPT":
+            return verified_accountability.model_dump(mode="json")
         def sleeve(name: str) -> dict[str, object]:
             return {
                 "capital_sleeve": name,
@@ -1949,9 +1967,10 @@ def test_host_feedback_violation_is_returned_to_codex_for_bounded_repair():
             },
         )
     }
+    provider.workspace_context["economic_feedback_policy"]["method_definitions"] = definitions
 
     turn = provider.next_turn(
-        request(value), value, [], [{"tool": "MARKET_SCANNER"}]
+        request(value), value, learning_history, [{"tool": "MARKET_SCANNER"}]
     )
 
     assert turn.economic_accountability.sleeves[0].methodology_assessment == "ADAPT"

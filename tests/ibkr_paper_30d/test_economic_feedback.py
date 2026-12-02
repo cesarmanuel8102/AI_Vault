@@ -360,6 +360,12 @@ def _research_result(
             },
             "bars": [{"close": 100}],
         }
+    if tool == "OPTION_CHAIN":
+        data = {
+            "underlying": {"conId": 1, "symbol": (symbols or ["SPY"])[0], "secType": "STK"},
+            "chains": [{"exchange": "SMART", "strikes": [100], "expirations": ["20261218"]}],
+            "captured_at_utc": "2026-11-27T20:00:00Z",
+        }
     return {
         "round": 1,
         "type": "research_result",
@@ -498,7 +504,7 @@ def test_relabeling_same_method_does_not_satisfy_prior_information_gap():
             ),
             ("BREAKOUT_V2",),
             ("IBKR PAPER",),
-            [_research_result("chain-retry", symbols=["SPY"])],
+            [_research_result("chain-retry", symbols=["SPY"], tool="OPTION_CHAIN")],
         ),
         (
             _gap("OWNER_OR_PROVIDER_REQUIRED", gap_id="fresh-chain").model_copy(
@@ -514,6 +520,7 @@ def test_relabeling_same_method_does_not_satisfy_prior_information_gap():
                     "provider-retry",
                     success=False,
                     error="PROVIDER_AUTH_REQUIRED",
+                    tool="OPTION_CHAIN",
                 )
             ],
         ),
@@ -620,7 +627,7 @@ def test_failed_acquisition_requires_exact_tool_failure_code():
     )
     history = [
         _research_result(
-            "chain-failed", success=False, error="BROKER_MARKET_DATA_NOT_SUBSCRIBED"
+            "chain-failed", success=False, error="BROKER_MARKET_DATA_NOT_SUBSCRIBED", tool="OPTION_CHAIN"
         )
     ]
 
@@ -779,7 +786,17 @@ def test_six_no_candidate_cycles_require_adaptation_only_for_available_sleeves()
             )
         }
     )
-    assert validate_economic_feedback_turn(adapted, policy) is None
+    history = []
+    definitions = {}
+    sleeves = []
+    for sleeve in adapted.economic_accountability.sleeves:
+        revision, events, known = _adaptation_revision(sleeve=sleeve.capital_sleeve.value)
+        sleeves.append(sleeve.model_copy(update={"methodology_revision": revision}))
+        history.extend(events)
+        definitions.update(known)
+    adapted = adapted.model_copy(update={"economic_accountability": adapted.economic_accountability.model_copy(update={"sleeves": sleeves})})
+    policy["method_definitions"] = definitions
+    assert validate_economic_feedback_turn(adapted, policy, history=history) is None
 
 
 def test_closed_sleeve_is_exempt_from_adaptation_obligation():
@@ -800,7 +817,11 @@ def test_closed_sleeve_is_exempt_from_adaptation_obligation():
         ),
     )
 
-    assert validate_economic_feedback_turn(turn, policy) is None
+    revision, history, definitions = _adaptation_revision(sleeve="CONTINUOUS_SLEEVE")
+    continuous = accountability.sleeves[1].model_copy(update={"methodology_revision": revision})
+    turn = turn.model_copy(update={"economic_accountability": accountability.model_copy(update={"sleeves": [regular, continuous]})})
+    policy["method_definitions"] = definitions
+    assert validate_economic_feedback_turn(turn, policy, history=history) is None
 
 
 def test_negative_expectancy_quarantine_requires_five_authoritative_closed_trades():
@@ -962,6 +983,15 @@ def test_unavailable_or_malformed_learning_evidence_yields_inactive_policy():
 def _v4_bundle(
     *, regular_status: str = "PASS", continuous_status: str = "PASS"
 ) -> TraderInputBundle:
+    from ibkr_paper_30d.multi_universe_models import REGULAR_DAY1_PRODUCT_FAMILY, ProductFamilyKey
+
+    families = {
+        "REGULAR_SLEEVE": REGULAR_DAY1_PRODUCT_FAMILY,
+        "CONTINUOUS_SLEEVE": ProductFamilyKey(
+            security_type="CRYPTO", venue_or_routing="PAXOS", quantity_semantics="BASE_UNITS",
+            order_representation="DIRECT", lifecycle_behavior="BROKER_MANAGED",
+        ),
+    }
     return _bundle().model_copy(
         update={
             "multi_sleeve_portfolio": {
@@ -969,19 +999,25 @@ def _v4_bundle(
                 "entry_eligibility": {
                     "REGULAR_SLEEVE": {
                         "status": regular_status,
+                        "eligible_family_sha256": [families["REGULAR_SLEEVE"].sha256],
                         "reason_codes": (
                             [] if regular_status == "PASS" else ["FAMILY_SESSION_CLOSED"]
                         ),
                     },
                     "CONTINUOUS_SLEEVE": {
                         "status": continuous_status,
+                        "eligible_family_sha256": [families["CONTINUOUS_SLEEVE"].sha256],
                         "reason_codes": (
                             [] if continuous_status == "PASS" else ["FAMILY_SESSION_CLOSED"]
                         ),
                     },
                 },
                 "execution_economics": {},
-            }
+            },
+            "product_capability_snapshot": {
+                "families": [{"family": family.model_dump(mode="json"), "family_sha256": family.sha256, "executable": True} for family in families.values()],
+                "authenticated_sessions": {family.sha256: {"authenticated": True, "tradable_now": True, "eligible_sleeves": [name]} for name, family in families.items()},
+            },
         }
     )
 
@@ -1179,6 +1215,277 @@ def test_prior_gap_accepts_explicit_evidence_backed_resolution():
     assert validate_economic_feedback_turn(
         turn,
         policy,
-        history=[_research_result("chain-ok", symbols=["SPY"])],
+        history=[_research_result("chain-ok", symbols=["SPY"], tool="OPTION_CHAIN")],
         bundle=_bundle(),
     ) is None
+
+
+def test_reliability_alias_losses_are_aggregated_before_quarantine():
+    policy = build_economic_feedback_policy(
+        _projection(*[
+            {"capital_sleeve": "REGULAR_SLEEVE", "method_family": name,
+             "closed_trade_count": 3, "net_pnl_usd": "-6", "expectancy_usd": "-2"}
+            for name in ("TREND_V1", "TREND_V2")
+        ]), _process_observation(0),
+    )
+    assert len(policy["quarantined_method_families"]) == 1
+    item = policy["quarantined_method_families"][0]
+    assert item["method_identity"] == "TREND"
+    assert item["closed_trade_count"] == 6
+    assert float(item["expectancy_usd"]) == -2
+
+
+def test_reliability_alias_expectancy_is_weighted_and_sleeves_are_independent():
+    policy = build_economic_feedback_policy(
+        _projection(
+            {"capital_sleeve": "REGULAR_SLEEVE", "method_family": "TREND_V1",
+             "closed_trade_count": 5, "net_pnl_usd": "-5", "expectancy_usd": "-1"},
+            {"capital_sleeve": "REGULAR_SLEEVE", "method_family": "TREND_V2",
+             "closed_trade_count": 1, "net_pnl_usd": "6", "expectancy_usd": "6"},
+            {"capital_sleeve": "CONTINUOUS_SLEEVE", "method_family": "TREND",
+             "closed_trade_count": 4, "net_pnl_usd": "-8", "expectancy_usd": "-2"},
+        ), _process_observation(0),
+    )
+    assert policy["quarantined_method_families"] == []
+
+
+def test_reliability_stagnation_is_scoped_to_the_sleeve():
+    observation = _process_observation(0)
+    observation["consecutive_cycles_with_no_candidates_by_sleeve"] = {
+        "REGULAR_SLEEVE": 6, "CONTINUOUS_SLEEVE": 0,
+    }
+    policy = build_economic_feedback_policy(_projection(), observation)
+    assert policy["adaptation_required"] is True
+    assert policy["adaptation_required_sleeves"] == ["REGULAR_SLEEVE"]
+
+
+def test_reliability_owner_requirement_needs_a_failed_relevant_acquisition():
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED").model_copy(update={
+        "acquisition_attempt_refs": ["chain-ok"],
+    })
+    result = _research_result("chain-ok", tool="OPTION_CHAIN")
+    turn = _no_trade(_quality_accountability(
+        gap=gap, evidence_refs=("bundle:market_data_snapshot",),
+    ))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[result], bundle=_v4_bundle(),
+    ) == "INFORMATION_GAP_OWNER_FAILURE_REQUIRED:REGULAR_SLEEVE:fresh-option-chain"
+
+
+def test_reliability_unrelated_snapshot_cannot_resolve_option_chain_gap():
+    policy = build_economic_feedback_policy(_projection(), _process_observation_with_prior_gap())
+    accountability = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    regular = accountability.sleeves[0].model_copy(update={
+        "resolved_information_gaps": [InformationGapResolution(
+            gap_id="fresh-chain", resolution_summary="Chain acquired.",
+            resolution_evidence_refs=["bundle:positions_snapshot"],
+        )],
+    })
+    turn = _no_trade(accountability.model_copy(update={
+        "sleeves": [regular, accountability.sleeves[1]],
+    }))
+    assert validate_economic_feedback_turn(turn, policy, bundle=_v4_bundle()) == (
+        "INFORMATION_GAP_RESOLUTION_UNSUPPORTED:REGULAR_SLEEVE:fresh-chain"
+    )
+
+
+@pytest.mark.parametrize("quote_update", [
+    {"bid": None}, {"bid": "NaN"}, {"bid": "Infinity"}, {"bid": "101", "ask": "100"},
+    {"market_data_type": 3}, {"price_time_evidence": []},
+    {"price_time_evidence": [{"price_source": "bid_ask", "source": "BROKER_PRICE_EVENT", "source_time_utc": "2026-11-27T19:55:00Z", "bid": "100", "ask": "101"}]},
+    {"contract": {"symbol": "QQQ", "secType": "STK", "conId": 2, "exchange": "SMART"}},
+])
+def test_reliability_executable_quote_needs_matching_live_prices(quote_update):
+    result = _research_result("quote", tool="QUOTE")
+    result["payload"]["data"] = {
+        "contract": {"symbol": "SPY", "secType": "STK", "conId": 1, "exchange": "SMART"},
+        "bid": "100", "ask": "101", "market_data_type": 1,
+        "captured_at_utc": "2026-11-27T20:00:00Z",
+        "price_time_evidence": [{"price_source": "bid_ask", "source": "BROKER_PRICE_EVENT", "source_time_utc": "2026-11-27T19:59:59Z", "bid": "100", "ask": "101"}], **quote_update,
+    }
+    turn = _no_trade(_quality_accountability(
+        evidence_refs=("quote",), method_after_cost_evidence="EXECUTABLE",
+    ))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[result], bundle=_v4_bundle(),
+    ) == "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:quote"
+
+
+def test_reliability_valid_live_quote_supports_executable_evidence():
+    result = _research_result("quote", tool="QUOTE")
+    result["payload"]["data"] = {
+        "contract": {"symbol": "SPY", "secType": "STK", "conId": 1, "exchange": "SMART"},
+        "bid": "100", "ask": "101", "market_data_type": 1,
+        "captured_at_utc": "2026-11-27T20:00:00Z",
+        "price_time_evidence": [{"price_source": "bid_ask", "source": "BROKER_PRICE_EVENT", "source_time_utc": "2026-11-27T19:59:59Z", "bid": "100", "ask": "101"}],
+    }
+    accountability = _quality_accountability(
+        evidence_refs=("quote",), method_after_cost_evidence="EXECUTABLE",
+    )
+    continuous = accountability.sleeves[1].model_copy(update={"method_family_assessments": [
+        method.model_copy(update={"after_cost_evidence": "NONE", "evidence_refs": ["bundle:market_data_snapshot"]})
+        for method in accountability.sleeves[1].method_family_assessments
+    ]})
+    turn = _no_trade(accountability.model_copy(update={"sleeves": [accountability.sleeves[0], continuous]}))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[result], bundle=_v4_bundle(),
+    ) is None
+
+
+def _adaptation_revision(*, sleeve="REGULAR_SLEEVE", changed=True):
+    from test_learning_contracts import definition, artifact_history
+    from ibkr_paper_30d.canonical import sha256_json
+    from ibkr_paper_30d.learning_contracts import MethodologyRevision
+    parent = definition(capital_sleeve=sleeve)
+    parent_hash = sha256_json(parent)
+    child = definition(capital_sleeve=sleeve, version=2, parent_version_sha256=parent_hash,
+                       entry_rule="Price breaks high and volume exceeds twice its median." if changed else parent["entry_rule"])
+    artifact_path = f"experiments/learning/{sleeve.lower()}.json"
+    history, artifact_hash = artifact_history(child, path=artifact_path, rid=f"write-{sleeve}")
+    revision = MethodologyRevision(
+        method_id="breakout", version=2, definition_sha256=sha256_json(child),
+        parent_version_sha256=parent_hash, artifact_path=artifact_path,
+        artifact_sha256=artifact_hash, change_summary="Add volume confirmation.",
+        validation_plan="Prospective comparison after costs.",
+    )
+    return revision, history, {parent_hash: parent}
+
+
+@pytest.mark.parametrize("revision_kind,expected_error", [
+    ("missing", "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"),
+    ("unchanged", "ECONOMIC_FEEDBACK_ADAPTATION_DEFINITION_UNCHANGED"),
+    ("other-sleeve", "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_SCOPE_MISMATCH"),
+    ("changed", None),
+])
+def test_reliability_adapt_requires_a_verified_changed_definition_for_this_sleeve(revision_kind, expected_error):
+    revision, history, definitions = _adaptation_revision(
+        sleeve="CONTINUOUS_SLEEVE" if revision_kind == "other-sleeve" else "REGULAR_SLEEVE",
+        changed=revision_kind != "unchanged",
+    )
+    observation = _process_observation(0)
+    observation["consecutive_cycles_with_no_candidates_by_sleeve"] = {"REGULAR_SLEEVE": 6, "CONTINUOUS_SLEEVE": 0}
+    policy = build_economic_feedback_policy(_projection(), observation)
+    policy["method_definitions"] = definitions
+    accountability = _accountability(regular_assessment="ADAPT")
+    regular = accountability.sleeves[0].model_copy(update={
+        "methodology_revision": None if revision_kind == "missing" else revision,
+    })
+    turn = _no_trade(accountability.model_copy(update={"sleeves": [regular, accountability.sleeves[1]]}))
+    assert validate_economic_feedback_turn(turn, policy, history=history, bundle=_v4_bundle()) == expected_error
+
+
+@pytest.mark.parametrize("family,registered,expected_error", [
+    ("BREAKOUT", False, "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"),
+    ("OTHER_METHOD", True, "ECONOMIC_FEEDBACK_METHOD_VERSION_SCOPE_MISMATCH"),
+    ("BREAKOUT_V2", True, None),
+])
+def test_reliability_proposal_version_requires_registered_matching_definition(family, registered, expected_error):
+    from test_learning_contracts import definition
+    from ibkr_paper_30d.canonical import sha256_json
+    document = definition()
+    version = sha256_json(document)
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    policy["method_definitions"] = {version: document} if registered else {}
+    turn = _trade_turn(family, CapitalSleeve.REGULAR_SLEEVE)
+    turn = turn.model_copy(update={"proposal": turn.proposal.model_copy(update={"method_version_sha256": version})})
+    assert validate_economic_feedback_turn(turn, policy, bundle=_v4_bundle()) == expected_error
+
+
+def test_reliability_unavailable_pnl_does_not_erase_durable_information_obligation():
+    policy = build_economic_feedback_policy(None, _process_observation_with_prior_gap())
+    turn = _no_trade(_quality_accountability(evidence_refs=("bundle:market_data_snapshot",)))
+    assert validate_economic_feedback_turn(turn, policy, bundle=_v4_bundle()) == (
+        "INFORMATION_GAP_FOLLOWUP_REQUIRED:REGULAR_SLEEVE:fresh-chain"
+    )
+
+
+@pytest.mark.parametrize("tool,symbol", [("POSITIONS", "SPY"), ("OPTION_CHAIN", "QQQ")])
+def test_reliability_owner_failure_must_match_need_and_instrument(tool, symbol):
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED").model_copy(update={
+        "acquisition_attempt_refs": ["failed"], "observed_failure_codes": ["PROVIDER_AUTH_REQUIRED"],
+    })
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    result = _research_result("failed", tool=tool, symbols=[symbol], success=False, error="PROVIDER_AUTH_REQUIRED")
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[result], bundle=_v4_bundle(),
+    ) == "INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:failed"
+
+
+def test_reliability_empty_failed_result_can_use_host_recorded_request_scope():
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED").model_copy(update={
+        "acquisition_attempt_refs": ["failed"], "observed_failure_codes": ["PROVIDER_AUTH_REQUIRED"],
+    })
+    result = _research_result("failed", tool="OPTION_CHAIN", success=False, error="PROVIDER_AUTH_REQUIRED")
+    result["payload"]["data"] = {}
+    provenance = {"type": "source_provenance", "payload": {
+        "request_id": "failed", "tool": "OPTION_CHAIN", "query": {"symbol": "SPY"},
+        "received_at_utc": "2026-11-27T20:00:00Z",
+    }}
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[result, provenance], bundle=_v4_bundle(),
+    ) is None
+
+
+@pytest.mark.parametrize("data_update", [
+    {"underlying": {"conId": 2, "symbol": "QQQ", "secType": "STK"}},
+    {"chains": []}, {"captured_at_utc": "2026-11-27T19:00:00Z"},
+])
+def test_reliability_gap_resolution_requires_scope_freshness_and_content(data_update):
+    observation = _process_observation_with_prior_gap()
+    observation["information_quality_obligations"]["sleeves"]["REGULAR_SLEEVE"]["unresolved_gaps"][0].update({
+        "instrument_scope": "SPY listed options", "freshness_requirement": "No older than 30 seconds",
+    })
+    policy = build_economic_feedback_policy(_projection(), observation)
+    accountability = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    regular = accountability.sleeves[0].model_copy(update={"resolved_information_gaps": [InformationGapResolution(
+        gap_id="fresh-chain", resolution_summary="Chain acquired.", resolution_evidence_refs=["chain"],
+    )]})
+    turn = _no_trade(accountability.model_copy(update={"sleeves": [regular, accountability.sleeves[1]]}))
+    result = _research_result("chain", tool="OPTION_CHAIN")
+    result["payload"]["data"].update(data_update)
+    assert validate_economic_feedback_turn(turn, policy, history=[result], bundle=_v4_bundle()) == (
+        "INFORMATION_GAP_RESOLUTION_UNSUPPORTED:REGULAR_SLEEVE:fresh-chain"
+    )
+
+
+def test_reliability_gap_id_cannot_be_reused_to_replace_the_recorded_need():
+    observation = _process_observation_with_prior_gap()
+    gap = _gap("OBTAINABLE_NOW", gap_id="fresh-chain").model_copy(update={
+        "required_information": "Current positions", "acquisition_attempt_refs": ["positions"],
+        "history_depth": "Current positions only", "resolution": "Per position",
+    })
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    result = _research_result("positions", tool="POSITIONS")
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), observation),
+        history=[result], bundle=_v4_bundle(),
+    ) == "INFORMATION_GAP_DEFINITION_CHANGED:REGULAR_SLEEVE:fresh-chain"
+
+
+@pytest.mark.parametrize("required_information,instrument_scope,history_depth", [
+    ("Current option chain", "SPY and QQQ listed options", "Current chain"),
+    ("Current historical bars", "SPY", "60 trading days"),
+])
+def test_reliability_resolution_covers_explicit_scope_and_history_depth(required_information, instrument_scope, history_depth):
+    observation = _process_observation_with_prior_gap()
+    observation["information_quality_obligations"]["sleeves"]["REGULAR_SLEEVE"]["unresolved_gaps"][0].update({
+        "required_information": required_information, "instrument_scope": instrument_scope,
+        "history_depth": history_depth, "freshness_requirement": "Current session",
+    })
+    accountability = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    regular = accountability.sleeves[0].model_copy(update={"resolved_information_gaps": [InformationGapResolution(
+        gap_id="fresh-chain", resolution_summary="Data acquired.", resolution_evidence_refs=["data"],
+    )]})
+    result = _research_result("data", tool="OPTION_CHAIN" if "chain" in required_information else "HISTORICAL_BARS")
+    if result["payload"]["tool"] == "HISTORICAL_BARS":
+        result["payload"]["data"].update({"captured_at_utc": "2026-11-27T20:00:00Z", "bars": [{"date": "2026-11-27", "close": 100}]})
+    turn = _no_trade(accountability.model_copy(update={"sleeves": [regular, accountability.sleeves[1]]}))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), observation), history=[result], bundle=_v4_bundle(),
+    ) == "INFORMATION_GAP_RESOLUTION_UNSUPPORTED:REGULAR_SLEEVE:fresh-chain"

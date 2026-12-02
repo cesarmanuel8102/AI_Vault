@@ -354,6 +354,8 @@ def build_economic_learning_report(
     )
     shadow = dict(projection.get("shadow") or {})
     shadow["included_in_actual_pnl"] = False
+    coverage = dict(actual.get("coverage") or {})
+    known_fees = Decimal(str(coverage.get("known_fees_usd") or actual_fees))
     return {
         "schema": "CODEX_ECONOMIC_LEARNING_REPORT_V1",
         "status": str(projection.get("status") or "UNAVAILABLE"),
@@ -362,6 +364,12 @@ def build_economic_learning_report(
         "actual_closed_trade_count": int(actual.get("closed_trade_count") or 0),
         "actual_net_pnl_usd": str(actual_net.quantize(Decimal("0.01"))),
         "actual_fees_usd": str(actual_fees.quantize(Decimal("0.01"))),
+        "actual_known_fees_usd": str(known_fees.quantize(Decimal("0.01"))),
+        "actual_unscored_known_fees_usd": str((known_fees - actual_fees).quantize(Decimal("0.01"))),
+        "actual_pending_fill_count": int(coverage.get("commission_pending_fill_count") or 0),
+        "actual_pending_closed_trade_count": int(actual.get("pending_closed_trade_count") or 0),
+        "actual_open_position_count": int(actual.get("open_position_count") or 0),
+        "coverage": coverage,
         "method_families": families,
         "shadow": shadow,
         "benchmark_gap": "UNAVAILABLE_NOT_FABRICATED",

@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Mapping, Sequence
 
-from .research_telemetry import build_telemetry_summary_from_history
+from .canonical import sha256_json
+from .learning_contracts import observed_method_artifacts, parse_method_definition, validate_methodology_revision
+from .research_telemetry import (
+    SLEEVES, build_telemetry_summary_from_history, evidence_contract, evidence_sleeve, evidence_time,
+    finite_decimal, usable_feasibility_evidence, usable_quote_evidence,
+)
 
 
 POLICY_SCHEMA = "CODEX_ECONOMIC_FEEDBACK_POLICY_V1"
@@ -30,6 +36,7 @@ def build_economic_feedback_policy(
     """Derive process-only obligations from existing authoritative evidence."""
 
     projection = projection if isinstance(projection, Mapping) else {}
+    process_observation = process_observation if isinstance(process_observation, Mapping) else {}
     projection_available = (
         projection.get("schema") == "CODEX_ECONOMIC_LEARNING_PROJECTION_V1"
         and projection.get("status") == "ADVISORY_OBSERVATION_ONLY"
@@ -43,12 +50,9 @@ def build_economic_feedback_policy(
             status="INACTIVE_EVIDENCE_UNAVAILABLE",
             adaptation_required=False,
             quarantined=(),
-            prior_information_obligations={},
+            prior_information_obligations=_validated_information_obligations(process_observation),
         )
 
-    process_observation = (
-        process_observation if isinstance(process_observation, Mapping) else {}
-    )
     observation_valid = (
         process_observation.get("schema") == "AUTONOMOUS_PROCESS_OBSERVATION_V1"
         and process_observation.get("telemetry_source")
@@ -66,7 +70,7 @@ def build_economic_feedback_policy(
 
     actual = projection.get("actual")
     families = actual.get("families") if isinstance(actual, Mapping) else []
-    quarantined: list[dict[str, Any]] = []
+    totals: dict[tuple[str, str], dict[str, Any]] = {}
     for raw in families if isinstance(families, list) else []:
         if not isinstance(raw, Mapping):
             continue
@@ -75,23 +79,38 @@ def build_economic_feedback_policy(
         try:
             count = int(raw.get("closed_trade_count") or 0)
             expectancy = Decimal(str(raw.get("expectancy_usd")))
+            net = Decimal(str(raw["net_pnl_usd"])) if raw.get("net_pnl_usd") is not None else expectancy * count
         except (InvalidOperation, TypeError, ValueError):
             continue
         if (
             sleeve not in {"REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"}
             or not family
-            or count < MINIMUM_CLOSED_TRADES_FOR_QUARANTINE
+            or count <= 0
             or not expectancy.is_finite()
-            or expectancy >= 0
+            or not net.is_finite()
         ):
             continue
+        identity = canonical_method_identity(family)
+        if not identity:
+            continue
+        total = totals.setdefault((sleeve, identity), {"count": 0, "net": Decimal(0), "families": set()})
+        total["count"] += count
+        total["net"] += net
+        total["families"].add(family)
+
+    quarantined: list[dict[str, Any]] = []
+    for (sleeve, identity), total in sorted(totals.items()):
+        count = total["count"]
+        if count < MINIMUM_CLOSED_TRADES_FOR_QUARANTINE or total["net"] >= 0:
+            continue
+        family = sorted(total["families"])[0] if len(total["families"]) == 1 else identity
         quarantined.append(
             {
                 "capital_sleeve": sleeve,
                 "method_family": family,
-                "method_identity": canonical_method_identity(family),
+                "method_identity": identity,
                 "closed_trade_count": count,
-                "expectancy_usd": str(raw.get("expectancy_usd")),
+                "expectancy_usd": str(total["net"] / count),
                 "evidence_source": "MODEL_FILL_IMPORTED",
             }
         )
@@ -99,13 +118,24 @@ def build_economic_feedback_policy(
     quarantined.sort(
         key=lambda item: (item["capital_sleeve"], item["method_family"])
     )
+    per_sleeve = process_observation.get("consecutive_cycles_with_no_candidates_by_sleeve") if observation_valid else None
+    scoped_counts = None
+    if isinstance(per_sleeve, Mapping):
+        scoped_counts = {}
+        for name in SLEEVES:
+            try:
+                scoped_counts[name] = max(int(per_sleeve.get(name) or 0), 0)
+            except (TypeError, ValueError):
+                scoped_counts[name] = 0
+    required_sleeves = [name for name in SLEEVES if scoped_counts is not None and scoped_counts[name] >= NO_CANDIDATE_CYCLES_FOR_ADAPTATION]
     return _policy(
         status="ACTIVE",
         adaptation_required=(
-            consecutive >= NO_CANDIDATE_CYCLES_FOR_ADAPTATION
+            bool(required_sleeves) if scoped_counts is not None else consecutive >= NO_CANDIDATE_CYCLES_FOR_ADAPTATION
         ),
         quarantined=tuple(quarantined),
         consecutive_no_candidate_cycles=consecutive,
+        adaptation_required_sleeves=required_sleeves if scoped_counts is not None else None,
         prior_information_obligations=_validated_information_obligations(
             process_observation
         ),
@@ -140,6 +170,9 @@ def validate_economic_feedback_turn(
         sleeves = getattr(accountability, "sleeves", ()) if accountability else ()
         missing: list[str] = []
         for sleeve in sleeves:
+            required_sleeves = policy.get("adaptation_required_sleeves")
+            if isinstance(required_sleeves, list) and _enum_value(getattr(sleeve, "capital_sleeve", None)) not in required_sleeves:
+                continue
             if str(getattr(sleeve, "availability", "")) != "AVAILABLE":
                 continue
             assessment = str(getattr(sleeve, "methodology_assessment", ""))
@@ -148,6 +181,23 @@ def validate_economic_feedback_turn(
                 missing.append(_enum_value(getattr(sleeve, "capital_sleeve", None)))
         if missing:
             return "ECONOMIC_FEEDBACK_ADAPTATION_REQUIRED:" + ",".join(missing)
+        for sleeve in sleeves:
+            sleeve_name = _enum_value(getattr(sleeve, "capital_sleeve", None))
+            if str(getattr(sleeve, "availability", "")) != "AVAILABLE":
+                continue
+            if isinstance(required_sleeves, list) and sleeve_name not in required_sleeves:
+                continue
+            revision = getattr(sleeve, "methodology_revision", None)
+            revision_error = validate_methodology_revision(
+                revision, history=history, definitions=policy.get("method_definitions"),
+            )
+            if revision_error is not None:
+                return revision_error
+            revision_data = revision.model_dump(mode="json") if hasattr(revision, "model_dump") else revision
+            definition = next(item["definition"] for item in observed_method_artifacts(history)
+                              if item["definition_sha256"] == revision_data["definition_sha256"])
+            if definition["capital_sleeve"] != sleeve_name:
+                return "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_SCOPE_MISMATCH"
 
     if v4_active or bool(policy.get("information_quality_required")):
         quality_error = _validate_information_quality(
@@ -163,9 +213,6 @@ def validate_economic_feedback_turn(
         if quality_error is not None:
             return quality_error
 
-    if not policy_active:
-        return None
-
     if decision != "PROPOSE_TRADE":
         return None
     proposal = getattr(turn, "proposal", None)
@@ -174,6 +221,20 @@ def validate_economic_feedback_turn(
     proposal_sleeve = _enum_value(getattr(proposal, "capital_sleeve", None))
     proposal_family = str(getattr(proposal, "method_family", "") or "").strip().upper()
     proposal_identity = canonical_method_identity(proposal_family)
+    version = getattr(proposal, "method_version_sha256", None)
+    if version is not None:
+        definitions = policy.get("method_definitions") or {}
+        raw_definition = definitions.get(version) if isinstance(definitions, Mapping) else None
+        try:
+            definition = parse_method_definition(raw_definition)
+        except (TypeError, ValueError):
+            return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
+        if sha256_json(definition) != version:
+            return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
+        if definition["capital_sleeve"] != proposal_sleeve or canonical_method_identity(definition["method_family"]) != proposal_identity:
+            return "ECONOMIC_FEEDBACK_METHOD_VERSION_SCOPE_MISMATCH"
+    if not policy_active:
+        return None
     for item in policy.get("quarantined_method_families") or ():
         if not isinstance(item, Mapping):
             continue
@@ -194,6 +255,7 @@ def _policy(
     quarantined: tuple[dict[str, Any], ...],
     consecutive_no_candidate_cycles: int = 0,
     prior_information_obligations: Mapping[str, Any] | None = None,
+    adaptation_required_sleeves: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema": POLICY_SCHEMA,
@@ -208,6 +270,7 @@ def _policy(
         },
         "consecutive_no_candidate_cycles": consecutive_no_candidate_cycles,
         "adaptation_required": adaptation_required,
+        **({"adaptation_required_sleeves": adaptation_required_sleeves} if adaptation_required_sleeves is not None else {}),
         "adaptation_scope": "AVAILABLE_SLEEVES_ONLY",
         "information_quality_required": status == "ACTIVE",
         "prior_information_obligations": dict(
@@ -256,6 +319,9 @@ def _validate_information_quality(
     }
     for sleeve in getattr(accountability, "sleeves", ()):
         sleeve_name = _enum_value(getattr(sleeve, "capital_sleeve", None))
+        prior_sleeve = (prior_information_obligations.get("sleeves") or {}).get(sleeve_name) or {}
+        prior_gaps = {str(gap.get("gap_id") or ""): gap for gap in prior_sleeve.get("unresolved_gaps", ())
+                      if isinstance(gap, Mapping)}
         availability_error = _validate_sleeve_availability(
             sleeve, sleeve_name=sleeve_name, bundle=bundle
         )
@@ -292,7 +358,7 @@ def _validate_information_quality(
             for ref in method_refs:
                 if (
                     str(ref) in ambiguous_result_ids
-                    or not _method_evidence_ref_valid(method, str(ref), results, bundle)
+                    or not _method_evidence_ref_valid(method, str(ref), results, bundle, sleeve=sleeve)
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -344,6 +410,9 @@ def _validate_information_quality(
 
         for gap in getattr(sleeve, "information_gaps", ()) or ():
             gap_id = str(getattr(gap, "gap_id", "") or "")
+            prior_gap = prior_gaps.get(gap_id)
+            if prior_gap is not None and _gap_tools(prior_gap) and not _gap_tools(prior_gap).issubset(_gap_tools(gap)):
+                return f"INFORMATION_GAP_DEFINITION_CHANGED:{sleeve_name}:{gap_id}"
             attempts = tuple(getattr(gap, "acquisition_attempt_refs", ()) or ())
             classification = str(getattr(gap, "classification", ""))
             availability = str(getattr(sleeve, "availability", ""))
@@ -384,6 +453,11 @@ def _validate_information_quality(
                     "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                     f"{sleeve_name}:{ref}"
                 )
+            if classification == "OWNER_OR_PROVIDER_REQUIRED" and not observed_failure_codes:
+                return f"INFORMATION_GAP_OWNER_FAILURE_REQUIRED:{sleeve_name}:{gap_id}"
+            for ref in attempts:
+                if not _gap_evidence_matches(prior_gap or gap, str(ref), results, history, bundle, resolving=False):
+                    return f"INFORMATION_GAP_EVIDENCE_UNRELATED:{sleeve_name}:{ref}"
 
         for resolution in getattr(sleeve, "resolved_information_gaps", ()) or ():
             gap_id = str(getattr(resolution, "gap_id", "") or "")
@@ -396,6 +470,14 @@ def _validate_information_quality(
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref or gap_id}"
                     )
+            requirements = [prior_gaps[gap_id]] if gap_id in prior_gaps else []
+            if not requirements:
+                requirements = [gap for gap in getattr(sleeve, "information_gaps", ())
+                                if getattr(gap, "gap_id", None) == gap_id]
+            refs = tuple(getattr(resolution, "resolution_evidence_refs", ()) or ())
+            complete = bool(requirements) and _gap_resolution_supported(requirements[0], refs, results, history, bundle)
+            if not complete:
+                return f"INFORMATION_GAP_RESOLUTION_UNSUPPORTED:{sleeve_name}:{gap_id}"
         followup_error = _validate_prior_information_followup(
             sleeve,
             sleeve_name=sleeve_name,
@@ -441,6 +523,11 @@ def _validated_information_obligations(
                         "gap_id",
                         "classification",
                         "required_information",
+                        "instrument_scope",
+                        "timeframe",
+                        "history_depth",
+                        "resolution",
+                        "freshness_requirement",
                         "expected_source",
                         "retry_trigger",
                         "impact",
@@ -545,11 +632,234 @@ def _research_result_index(
     return results, ambiguous
 
 
+def _gap_value(gap: Any, key: str) -> Any:
+    return gap.get(key) if isinstance(gap, Mapping) else getattr(gap, key, None)
+
+
+def _gap_tool_groups(gap: Any) -> tuple[frozenset[str], ...]:
+    """Each recognized component is required; tools within one group are alternatives."""
+    need = " ".join(str(_gap_value(gap, key) or "") for key in (
+        "required_information", "history_depth", "resolution",
+    )).lower()
+    patterns = (
+        (r"option.?chain|\bchain\b", {"OPTION_CHAIN"}),
+        (r"historical|history|\bbars\b|ohlc|\d+\s*(?:trading|calendar)\s+days", {"HISTORICAL_BARS"}),
+        (r"\bquotes?\b|\bbid\b|\bask\b|\bspread\b", {"QUOTE"}),
+        (r"feasibility|what.?if|commission|margin", {"BROKER_FEASIBILITY"}),
+        (r"news|headline|article", {"NEWS_SEARCH"}),
+        (r"backtest|research script|simulation", {"RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}),
+        (r"\bpositions?\b", {"POSITIONS"}),
+        (r"open orders?", {"OPEN_ORDERS"}),
+        (r"account|buying power|cash balance", {"ACCOUNT_STATE"}),
+    )
+    return tuple(frozenset(tools) for pattern, tools in patterns if re.search(pattern, need))
+
+
+def _gap_tools(gap: Any) -> set[str]:
+    return set().union(*_gap_tool_groups(gap))
+
+
+def _gap_resolution_supported(
+    gap: Any, refs: Sequence[str], results: Mapping[str, Mapping[str, Any]],
+    history: Sequence[Mapping[str, Any]], bundle: Any | None,
+) -> bool:
+    groups = _gap_tool_groups(gap)
+    if not refs or not groups or not all(
+        _gap_evidence_matches(gap, str(ref), results, history, bundle, resolving=True) for ref in refs
+    ):
+        return False
+    snapshot_tools = {
+        "bundle:positions_snapshot": "POSITIONS", "bundle:open_orders_snapshot": "OPEN_ORDERS",
+        "bundle:broker_account_snapshot": "ACCOUNT_STATE",
+    }
+    observations = [(
+        snapshot_tools.get(str(ref)) or str((results.get(str(ref)) or {}).get("tool") or ""),
+        str(evidence_contract((results.get(str(ref)) or {}).get("data") or {}).get("symbol") or "").upper(),
+    ) for ref in refs]
+    for group in groups:
+        relevant = [(tool, symbol) for tool, symbol in observations if tool in group]
+        if not relevant:
+            return False
+        if group & {"QUOTE", "OPTION_CHAIN", "HISTORICAL_BARS"}:
+            if not _gap_scope_symbols(gap).issubset({symbol for _, symbol in relevant}):
+                return False
+    return True
+
+
+def _gap_scope_symbols(gap: Any) -> set[str]:
+    scope = str(_gap_value(gap, "instrument_scope") or "")
+    return set(re.findall(r"\b[A-Z][A-Z0-9.\-]{0,11}\b", scope)) - {
+        "IBKR", "PAPER", "LIVE", "USD", "ETF", "ETFS", "STK", "OPT", "BAG", "FUT", "FOP", "CRYPTO", "FX", "US", "USA",
+    }
+
+
+def _evidence_request_context(ref: str, history: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    for event in history:
+        payload = event.get("payload")
+        if event.get("type") == "source_provenance" and isinstance(payload, Mapping) and payload.get("request_id") == ref:
+            return payload
+    for event in history:
+        payload = event.get("payload") or {}
+        if event.get("type") != "model_turn" or not isinstance(payload, Mapping):
+            continue
+        for request in payload.get("research_requests", ()) or ():
+            if isinstance(request, Mapping) and request.get("request_id") == ref:
+                query = request.get("arguments")
+                return {"query": query if isinstance(query, Mapping) else {}}
+    return {}
+
+
+def _gap_evidence_matches(
+    gap: Any, ref: str, results: Mapping[str, Mapping[str, Any]],
+    history: Sequence[Mapping[str, Any]], bundle: Any | None, *, resolving: bool,
+) -> bool:
+    tools = _gap_tools(gap)
+    if ref in _BUNDLE_EVIDENCE_REFS:
+        required_snapshot = {
+            "POSITIONS": "bundle:positions_snapshot", "OPEN_ORDERS": "bundle:open_orders_snapshot",
+            "ACCOUNT_STATE": "bundle:broker_account_snapshot",
+        }
+        return any(required_snapshot.get(tool) == ref for tool in tools) and _bundle_evidence_ref_available(ref, bundle)
+    result = results.get(ref)
+    if result is None:
+        return False
+    tool = str(result.get("tool") or "")
+    if tools and tool not in tools:
+        return False
+    if resolving and not tools:
+        return False
+    source = str(_gap_value(gap, "expected_source") or "").upper()
+    if "IBKR" in source and tool in {"WORKSPACE", "RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}:
+        return False
+    data = result.get("data") or {}
+    if not isinstance(data, Mapping):
+        return False
+    context = _evidence_request_context(ref, history)
+    query = context.get("query") or {}
+    query = query if isinstance(query, Mapping) else {}
+    contract = evidence_contract(data) or (query.get("contract") or query)
+    contract = contract if isinstance(contract, Mapping) else {}
+    symbol = str(contract.get("symbol") or context.get("symbol") or "").upper()
+    scope_symbols = _gap_scope_symbols(gap)
+    if scope_symbols and symbol not in scope_symbols:
+        return False
+    if not resolving:
+        return bool(tools or symbol or query)
+    if result.get("success") is not True:
+        return False
+    if tool == "QUOTE":
+        return usable_quote_evidence(data, reference_time=getattr(bundle, "utc_timestamp", None), maximum_age_seconds=_gap_max_age(gap))
+    if tool == "BROKER_FEASIBILITY":
+        return usable_feasibility_evidence(data)
+    captured = evidence_time(data.get("captured_at_utc") or context.get("received_at_utc"))
+    clocks = [clock for clock in (
+        evidence_time(getattr(bundle, "utc_timestamp", None)),
+        evidence_time(context.get("received_at_utc")), captured,
+    ) if clock is not None]
+    reference = max(clocks) if clocks else None
+    if tool in {"OPTION_CHAIN", "NEWS_SEARCH"}:
+        if captured is None or (reference is not None and not -5 <= (reference - captured).total_seconds() <= _gap_max_age(gap)):
+            return False
+    if tool == "OPTION_CHAIN":
+        return bool(symbol) and any(isinstance(chain, Mapping) and chain.get("strikes") and chain.get("expirations") for chain in data.get("chains") or ())
+    if tool == "HISTORICAL_BARS":
+        return bool(symbol) and _historical_depth_satisfied(gap, data, query=query, reference=reference)
+    if tool == "NEWS_SEARCH":
+        return bool(data.get("headlines") or data.get("articles"))
+    if tool in {"RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}:
+        return data.get("exit_code", data.get("returncode")) == 0 and bool(data.get("generated_artifacts") or data.get("artifacts"))
+    return bool(data)
+
+
+def _bar_size_seconds(value: Any) -> int | None:
+    text = str(value or "").lower()
+    sizes = {seconds for word, seconds in (("daily", 86400), ("hourly", 3600), ("weekly", 604800)) if re.search(rf"\b{word}\b", text)}
+    for count, unit in re.findall(r"\b(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\b", text):
+        factor = 1 if unit.startswith("sec") else 60 if unit.startswith("min") else 3600 if unit.startswith(("hour", "hr")) else 86400 if unit.startswith("day") else 604800
+        sizes.add(int(count) * factor)
+    return next(iter(sizes)) if len(sizes) == 1 and next(iter(sizes)) > 0 else None
+
+
+def _historical_depth_satisfied(
+    gap: Any, data: Mapping[str, Any], *, query: Mapping[str, Any], reference: datetime | None,
+) -> bool:
+    bars = [bar for bar in data.get("bars") or () if isinstance(bar, Mapping)
+            and bar.get("date") and (close := finite_decimal(bar.get("close"))) is not None and close > 0]
+    if not bars:
+        return False
+    required_size = _bar_size_seconds(" ".join(str(_gap_value(gap, key) or "") for key in ("required_information", "resolution")))
+    actual_sizes = {_bar_size_seconds(value) for value in (data.get("bar_size"), query.get("bar_size")) if value is not None}
+    if required_size is None or actual_sizes != {required_size}:
+        return False  # An acquisition receipt cannot establish bar resolution.
+    stamps: set[datetime] = set()
+    for bar in bars:
+        raw = str(bar["date"])
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{8}", raw):
+            if required_size < 86400:
+                return False  # A date alone cannot date an intraday bar.
+            try:
+                stamped = datetime.combine(date.fromisoformat(raw), datetime.min.time(), timezone.utc)
+            except ValueError:
+                return False
+        else:
+            stamped = evidence_time(raw)
+            if stamped is None:
+                return False
+        stamps.add(stamped)
+    ordered = sorted(stamps)
+    if any((right - left).total_seconds() < required_size for left, right in zip(ordered, ordered[1:])):
+        return False
+    if reference is not None and (ordered[-1] - reference).total_seconds() > 5:
+        return False
+    depth = " ".join(str(_gap_value(gap, key) or "") for key in ("history_depth", "required_information")).lower()
+    requirements = list(re.finditer(
+        r"(\d+)\s*(?:(trading|calendar)\s+)?(?:daily\s+|hourly\s+|weekly\s+)?(?:historical\s+|ohlc\s+)?(days?|bars?)\b", depth,
+    ))
+    if not requirements:
+        return False
+    for requirement in requirements:
+        minimum = int(requirement.group(1))
+        days = {stamp.date() for stamp in ordered}
+        measured = len(ordered) if requirement.group(3).startswith("bar") else (
+            (max(days) - min(days)).days + 1 if requirement.group(2) == "calendar" else len(days)
+        )
+        if measured < minimum:
+            return False
+    timeframe = str(_gap_value(gap, "timeframe") or "").lower()
+    try:
+        endpoints = [date.fromisoformat(value) for value in re.findall(r"\b\d{4}-\d{2}-\d{2}\b", timeframe)]
+    except ValueError:
+        return False
+    if endpoints and (ordered[-1].date() < endpoints[-1] or (len(endpoints) > 1 and ordered[0].date() > endpoints[0])):
+        return False
+    months = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+    month = re.search(r"\b(" + "|".join(months) + r")\s+(\d{4})\b", timeframe)
+    if month and (ordered[-1].year, ordered[-1].month) != (int(month.group(2)), months.index(month.group(1)) + 1):
+        return False
+    freshness = " ".join(str(_gap_value(gap, key) or "") for key in ("required_information", "timeframe", "freshness_requirement")).lower()
+    current = re.search(r"\b(current|latest|recent|fresh|now)\b|no older", freshness)
+    if current:
+        if reference is None or (reference - ordered[-1]).total_seconds() > required_size + _gap_max_age(gap):
+            return False
+    return bool(endpoints or month or current)  # Unknown temporal scope stays pending.
+
+
+def _gap_max_age(gap: Any) -> float:
+    freshness = str(_gap_value(gap, "freshness_requirement") or "").lower()
+    match = re.search(r"(\d+)\s*(second|minute|hour)", freshness)
+    if match:
+        multiplier = {"second": 1, "minute": 60, "hour": 3600}[match.group(2)]
+        return max(1, int(match.group(1))) * multiplier
+    return 30.0
+
+
 def _method_evidence_ref_valid(
     method: Any,
     ref: str,
     results: Mapping[str, Mapping[str, Any]],
     bundle: Any | None,
+    *,
+    sleeve: Any | None = None,
 ) -> bool:
     if not _successful_evidence_ref(ref, results, bundle):
         return False
@@ -557,11 +867,22 @@ def _method_evidence_ref_valid(
     if evidence_level == "NONE":
         return True
     if ref == "bundle:multi_sleeve_portfolio.execution_economics":
-        return True
+        return evidence_level != "EXECUTABLE"  # Cost assumptions do not establish a live executable market.
     payload = results.get(ref)
     tool = str((payload or {}).get("tool") or "")
     if evidence_level == "EXECUTABLE":
-        return tool in {"QUOTE", "BROKER_FEASIBILITY"}
+        data = (payload or {}).get("data") or {}
+        if not isinstance(data, Mapping):
+            return False
+        if evidence_sleeve(data, bundle=bundle) != _enum_value(getattr(sleeve, "capital_sleeve", None)):
+            return False
+        symbols = {str(value).strip().upper() for value in getattr(sleeve, "symbols_examined", ()) or ()}
+        contract_symbol = str(evidence_contract(data).get("symbol") or "").upper()
+        if not contract_symbol or (symbols and contract_symbol not in symbols):
+            return False
+        if tool == "QUOTE":
+            return usable_quote_evidence(data, reference_time=getattr(bundle, "utc_timestamp", None))
+        return tool == "BROKER_FEASIBILITY" and usable_feasibility_evidence(data)
     return tool in {
         "HISTORICAL_BARS",
         "RUN_RESEARCH_SCRIPT",

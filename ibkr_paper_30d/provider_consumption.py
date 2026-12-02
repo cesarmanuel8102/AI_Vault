@@ -181,21 +181,47 @@ def extract_usage(output: str | bytes | None) -> dict[str, Any]:
     }
 
 
-def persist_provider_attempt(db: Any, receipt: dict[str, Any]) -> None:
-    """Persist outside model history and independently of accepted outcomes."""
+def _persist_attempt_event(db: Any, receipt: dict[str, Any], *, started: bool) -> None:
+    identity = receipt["attempt_id"] + (":started" if started else "")
+    digest = sha256_json(receipt)
+    found = db.execute("SELECT payload_sha256 FROM autonomous_research_events WHERE event_id=?", (identity,)).fetchone()
+    if found is not None:
+        if found[0] != digest:
+            raise RuntimeError("PROVIDER_ATTEMPT_ID_CONFLICT")
+        return
     db.execute(
         "INSERT INTO autonomous_research_events(event_id,decision_cycle_id,invocation_id,"
         "round_index,event_type,payload_json,payload_sha256,created_at_utc) "
         "VALUES(?,?,?,?,?,?,?,?)",
-        (receipt["attempt_id"], receipt["decision_cycle_id"], receipt["invocation_id"],
-         receipt["round_index"], "provider_attempt", canonical_bytes(receipt).decode(),
-         sha256_json(receipt), utc_now()),
+        (identity, receipt["decision_cycle_id"], receipt["invocation_id"],
+         receipt["round_index"], "provider_attempt_started" if started else "provider_attempt",
+         canonical_bytes(receipt).decode(), digest, utc_now()),
     )
+
+
+def persist_provider_attempt(db: Any, receipt: dict[str, Any]) -> None:
+    """Completion reconciles the start identity, never a second budget charge."""
+    _persist_attempt_event(db, receipt, started=False)
+
+
+def persist_provider_attempt_start(db: Any, receipt: dict[str, Any]) -> None:
+    """Write before launch so an abrupt host death leaves an unknown-cost charge."""
+    _persist_attempt_event(db, receipt, started=True)
+
+
+def _refresh_learning_budgets(provider: Any, db: Any) -> None:
+    from .learning_evaluation import refresh_learning_trial_budgets
+    context = getattr(provider, "workspace_context", None)
+    if isinstance(context, dict) and isinstance(context.get("learning_evaluation"), dict):
+        context["learning_evaluation"] = refresh_learning_trial_budgets(
+            db, context["learning_evaluation"], as_of_utc=utc_now())
 
 
 def install_provider_attempt_recorder(provider: Any, db: Any) -> None:
     """Attach the durable observer to the long-lived launch provider (incl. canaries)."""
     provider.attempt_observer = lambda receipt: persist_provider_attempt(db, receipt)
+    provider.attempt_start_observer = lambda receipt: persist_provider_attempt_start(db, receipt)
+    provider.learning_budget_refresher = lambda: _refresh_learning_budgets(provider, db)
     provider._attempt_recorder_database = db
 
 
@@ -207,14 +233,30 @@ def record_provider_attempts(provider: Any, db: Any):
         yield
         return
     previous = getattr(provider, "attempt_observer", None)
+    previous_start = getattr(provider, "attempt_start_observer", None)
+    previous_refresh = getattr(provider, "learning_budget_refresher", None)
 
     def observe(receipt):
         persist_provider_attempt(db, receipt)
         if previous is not None:
             previous(receipt)
 
+    def observe_start(receipt):
+        persist_provider_attempt_start(db, receipt)
+        if previous_start is not None:
+            previous_start(receipt)
+
+    def refresh():
+        if previous_refresh is not None:
+            previous_refresh()
+        _refresh_learning_budgets(provider, db)
+
     provider.attempt_observer = observe
+    provider.attempt_start_observer = observe_start
+    provider.learning_budget_refresher = refresh
     try:
         yield
     finally:
         provider.attempt_observer = previous
+        provider.attempt_start_observer = previous_start
+        provider.learning_budget_refresher = previous_refresh

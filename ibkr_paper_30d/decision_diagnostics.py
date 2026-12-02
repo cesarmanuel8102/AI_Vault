@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .canonical import canonical_bytes, sha256_json
+from .economic_fills import effective_model_fills, recorded_by, utc_datetime
+from .learning_contracts import learning_scope
+from .multi_universe_models import CanonicalBagLeg, CanonicalContractIdentity
 from .types import new_uuid7
 
 
@@ -16,6 +20,7 @@ RISK_DIAGNOSTICS_SCHEMA = "CODEX_RISK_DIAGNOSTICS_V1"
 ECONOMIC_HYPOTHESIS_SCHEMA = "CODEX_ECONOMIC_HYPOTHESIS_V1"
 SHADOW_CANDIDATE_SCHEMA = "CODEX_SHADOW_CANDIDATE_V1"
 SHADOW_OUTCOME_SCHEMA = "CODEX_SHADOW_OUTCOME_V1"
+SHADOW_SCORING_VERSION = "EXACT_CONTRACT_SOURCE_PRICE_HORIZON_V3"
 ADVISORY_PRIOR_COMPARISON_SCHEMA = "CODEX_ADVISORY_PRIOR_COMPARISON_V1"
 TRADING_SKILL_KITS_PRIOR_ID = "TRADING_SKILL_KITS_ADVISORY_V1"
 
@@ -357,10 +362,16 @@ def extract_economic_learning_observations(
                 "expected_reward_risk": values.get("expected_reward_risk"),
                 "maximum_loss": values.get("maximum_loss"),
                 "capital_required": values.get("capital_required"),
+                "probability_profit": values.get("probability_profit"),
+                "probability_loss": values.get("probability_loss"),
+                "expected_holding_period": values.get("expected_holding_period"),
+                "forecast_basis": values.get("forecast_basis"),
             },
             "proposal_sha256": sha256_json(values),
             "policy_status": "OBSERVATION",
         }
+        if values.get("method_version_sha256"):
+            core["method_version_sha256"] = values["method_version_sha256"]
         identity = sha256_json(core)
         observations.append(
             {
@@ -370,23 +381,21 @@ def extract_economic_learning_observations(
             }
         )
 
-    quote_observations: dict[str, dict[str, str]] = {}
+    quote_observations: dict[str, dict[str, Any]] = {}
+    ambiguous_refs: set[str] = set()
     for event in list(getattr(outcome, "transcript", ()) or ()):
         if event.get("type") != "research_result":
             continue
         payload = dict(event.get("payload") or {})
         if payload.get("success") is not True or str(payload.get("tool") or "") != "QUOTE":
             continue
-        data = dict(payload.get("data") or {})
-        symbol = str((data.get("contract") or {}).get("symbol") or "").strip().upper()
-        price, source = _observable_quote_price(data)
-        if symbol and price is not None:
-            quote_observations[symbol] = {
-                "observed_value": price,
-                "price_source": source,
-                "source_event_sha256": sha256_json(event),
-                "contract_identity": _shadow_contract_identity(data.get("contract") or {}),
-            }
+        ref = str(payload.get("request_id") or "")
+        if not ref:
+            continue
+        if ref in quote_observations:
+            ambiguous_refs.add(ref)
+        quote_observations[ref] = dict(payload.get("data") or {})
+        quote_observations[ref]["source_event_sha256"] = sha256_json(event)
 
     accountability = getattr(outcome, "economic_accountability", None)
     if accountability is None:
@@ -394,16 +403,26 @@ def extract_economic_learning_observations(
     for sleeve_row in accountability.sleeves:
         for index, candidate in enumerate(sleeve_row.strongest_alternatives_examined):
             values = candidate.model_dump(mode="json")
-            entry_observation = quote_observations.get(
-                str(values.get("symbol") or "").strip().upper()
-            )
             if (
                 not str(values.get("symbol") or "").strip()
                 or not values.get("evidence_refs")
-                or str(values.get("direction") or "UNKNOWN") == "UNKNOWN"
-                or entry_observation is None
+                or str(values.get("direction") or "UNKNOWN") not in {"LONG", "SHORT"}
             ):
                 continue
+            entries: list[dict[str, Any]] = []
+            for ref in values.get("evidence_refs") or ():
+                if ref in ambiguous_refs:
+                    continue
+                data = quote_observations.get(ref)
+                if not data:
+                    continue
+                entry = _shadow_quote_observation(data)
+                identity = (entry or {}).get("contract_identity") or {}
+                if identity.get("symbol") == str(values.get("symbol") or "").strip().upper() and identity.get("secType") == str(values.get("sec_type") or "").strip().upper():
+                    entries.append({**entry, "request_id": ref, "source_event_sha256": data["source_event_sha256"]})
+            identities = {sha256_json(entry["contract_identity"]) for entry in entries}
+            entry_observation = max(entries, key=lambda entry: entry["source_price_time_utc"]) if len(identities) == 1 else None
+            scoring_rule = _shadow_scoring_rule(values.get("expected_holding_horizon"), entry_observation)
             core = {
                 "schema": SHADOW_CANDIDATE_SCHEMA,
                 "decision_cycle_id": str(decision_cycle_id),
@@ -411,6 +430,8 @@ def extract_economic_learning_observations(
                 "candidate_rank": index + 1,
                 "candidate": values,
                 "entry_observation": entry_observation,
+                "scoring_rule": scoring_rule,
+                "scoring_status": "PENDING_ENTRY_EVIDENCE" if entry_observation is None else "PENDING_HORIZON" if scoring_rule is None else "PENDING_MATURITY",
                 "actual_fill": False,
                 "policy_status": "OBSERVATION",
             }
@@ -438,13 +459,15 @@ def persist_economic_learning_observation(db: Any, observation: dict[str, Any]) 
         raise ValueError("economic learning observation identity required")
     cycle_id = str(observation.get("decision_cycle_id") or "")
     rows = db.execute(
-        "SELECT event_id,payload_json FROM autonomous_research_events "
+        "SELECT event_id,payload_json,payload_sha256 FROM autonomous_research_events "
         "WHERE decision_cycle_id=? AND event_type=? ORDER BY rowid",
         (cycle_id, event_type),
     ).fetchall()
-    for event_id, raw_payload in rows:
-        existing = _observation_from_row(str(raw_payload))
+    for event_id, raw_payload, digest in rows:
+        existing = _require_payload_integrity(raw_payload, digest, "ECONOMIC_OBSERVATION").get("observation")
         if existing is not None and existing.get("observation_id") == observation_id:
+            if {key: value for key, value in existing.items() if key != "timestamp_utc"} != {key: value for key, value in observation.items() if key != "timestamp_utc"}:
+                raise EconomicLearningIntegrityError("ECONOMIC_OBSERVATION_IDENTITY_CONFLICT")
             return str(event_id)
     event_id = str(new_uuid7())
     payload = {
@@ -480,7 +503,7 @@ def load_pending_shadow_candidates(db: Any) -> list[dict[str, Any]]:
         for observation in [_observation_from_row(
             canonical_bytes(_require_payload_integrity(raw_payload, payload_sha256, "SHADOW_OUTCOME")).decode("utf-8")
         )]
-        if observation is not None
+        if observation is not None and (observation.get("scoring_rule") or {}).get("version") == SHADOW_SCORING_VERSION
     }
     pending: list[dict[str, Any]] = []
     for raw_payload, payload_sha256 in db.execute(
@@ -498,6 +521,7 @@ def match_shadow_outcomes(
     pending: list[dict[str, Any]], transcript: list[dict[str, Any]], *, current_cycle_id: str
 ) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
+    observed_quotes: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for event in transcript:
         if event.get("type") != "research_result":
             continue
@@ -505,24 +529,30 @@ def match_shadow_outcomes(
         if payload.get("success") is not True or str(payload.get("tool") or "") != "QUOTE":
             continue
         data = dict(payload.get("data") or {})
-        symbol = str((data.get("contract") or {}).get("symbol") or "").strip().upper()
-        price, price_source = _observable_quote_price(data)
-        if not symbol or price is None:
+        quote = _shadow_quote_observation(data)
+        if quote is None:
             continue
-        observed_identity = _shadow_contract_identity(data.get("contract") or {})
+        observed_quotes.append((quote, event))
+    resolved: set[str] = set()
+    for quote, event in sorted(observed_quotes, key=lambda item: item[0]["source_price_time_utc"]):
         for observation in pending:
-            candidate = dict(observation.get("candidate") or {})
-            if str(candidate.get("symbol") or "").strip().upper() != symbol:
+            shadow_id = str(observation.get("observation_id") or "")
+            rule = observation.get("scoring_rule") or {}
+            if shadow_id in resolved or rule.get("version") != SHADOW_SCORING_VERSION:
                 continue
+            candidate = dict(observation.get("candidate") or {})
             if str(observation.get("decision_cycle_id") or "") == str(current_cycle_id):
                 continue
             entry = dict(observation.get("entry_observation") or {})
-            if not observed_identity or observed_identity != entry.get("contract_identity"):
+            if quote["contract_identity"] != entry.get("contract_identity"):
                 continue
             try:
+                market_time = utc_datetime(quote["source_price_time_utc"])
+                if not (utc_datetime(rule["window_start_utc"]) <= market_time <= utc_datetime(rule["window_end_utc"])) or market_time <= utc_datetime(entry["source_price_time_utc"]):
+                    continue
                 entry_value = Decimal(str(entry.get("observed_value")))
-                exit_value = Decimal(str(price))
-            except (InvalidOperation, TypeError, ValueError):
+                exit_value = Decimal(str(quote["observed_value"]))
+            except (InvalidOperation, TypeError, ValueError, KeyError):
                 continue
             direction = str(candidate.get("direction") or "UNKNOWN")
             sign = Decimal("1") if direction == "LONG" else Decimal("-1") if direction == "SHORT" else None
@@ -530,25 +560,40 @@ def match_shadow_outcomes(
                 continue
             matches.append({
                 "schema": SHADOW_OUTCOME_SCHEMA,
-                "shadow_observation_id": str(observation.get("observation_id") or ""),
+                "shadow_observation_id": shadow_id,
                 "decision_cycle_id": str(observation.get("decision_cycle_id") or ""),
                 "capital_sleeve": str(observation.get("capital_sleeve") or ""),
                 "method_family": str(candidate.get("method_family") or "UNCLASSIFIED"),
-                "symbol": symbol,
+                "symbol": quote["contract_identity"]["symbol"],
                 "direction": direction,
                 "entry_value": str(entry_value),
                 "observed_value": str(exit_value),
                 "raw_return_pct": str(((exit_value - entry_value) / entry_value * sign * Decimal("100")).quantize(Decimal("0.0001"))),
-                "observed_at_utc": _utc_now(),
+                "observed_at_utc": quote["source_price_time_utc"],
+                "price_time_source": quote["price_time_source"],
+                "captured_at_utc": quote["captured_at_utc"],
+                "contract_identity": quote["contract_identity"],
+                "scoring_rule": rule,
                 "source_event_sha256": sha256_json(event),
                 "policy_status": "OBSERVATION",
             })
+            resolved.add(shadow_id)
     return matches
 
 
 def persist_shadow_outcome(db: Any, observation: dict[str, Any]) -> str:
     if observation.get("schema") != SHADOW_OUTCOME_SCHEMA:
         raise ValueError("unknown shadow outcome schema")
+    identity = (observation.get("shadow_observation_id"), (observation.get("scoring_rule") or {}).get("version"))
+    for existing_id, raw, digest in db.execute(
+        "SELECT event_id,payload_json,payload_sha256 FROM autonomous_research_events WHERE event_type='shadow_candidate_outcome'"
+    ).fetchall():
+        existing = _require_payload_integrity(raw, digest, "SHADOW_OUTCOME").get("observation") or {}
+        existing_identity = (existing.get("shadow_observation_id"), (existing.get("scoring_rule") or {}).get("version"))
+        if existing_identity == identity:
+            if existing != observation:
+                raise EconomicLearningIntegrityError("SHADOW_OUTCOME_IDENTITY_CONFLICT")
+            return str(existing_id)
     payload = {
         "decision_cycle_id": str(observation.get("decision_cycle_id") or ""),
         "invocation_id": "observation-only",
@@ -562,7 +607,9 @@ def persist_shadow_outcome(db: Any, observation: dict[str, Any]) -> str:
     return event_id
 
 
-def build_economic_learning_projection(db: Any) -> dict[str, Any]:
+def build_economic_learning_projection(
+    db: Any, *, as_of_utc: datetime | None = None
+) -> dict[str, Any]:
     """Project actual after-cost results by model-authored method family.
 
     Only `MODEL_FILL_IMPORTED` rows are economic fills.  A fill can open a
@@ -570,35 +617,73 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
     hash.  Ambiguous and incomplete lifecycles remain explicit exclusions.
     """
 
-    hypotheses: dict[str, dict[str, Any]] = {}
-    for raw_payload, payload_sha256 in db.execute(
-        "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+    as_of_utc = None if as_of_utc is None else utc_datetime(as_of_utc)
+    hypotheses: dict[str, dict[str, dict[str, Any]]] = {}
+    invocation_cycles: dict[str, str] = {}
+    accepted_proposals: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw_payload, payload_sha256, recorded_at in db.execute(
+        "SELECT payload_json,payload_sha256,created_at_utc FROM autonomous_research_events "
         "WHERE event_type='economic_hypothesis' ORDER BY rowid"
     ).fetchall():
+        if not recorded_by(recorded_at, as_of_utc):
+            continue
         _require_payload_integrity(raw_payload, payload_sha256, "ECONOMIC_HYPOTHESIS")
         observation = _observation_from_row(str(raw_payload))
         if observation is None:
             continue
         proposal_sha = str(observation.get("proposal_sha256") or "")
         if proposal_sha:
-            hypotheses[proposal_sha] = observation
+            hypotheses.setdefault(proposal_sha, {})[str(observation.get("decision_cycle_id") or "")] = observation
 
     # Historical accepted proposals predate economic_hypothesis events.  They
     # remain useful evidence when their exact proposal hash is already bound
     # to an order.  This is a read-only projection, not a backfill write.
-    for accepted, cycle_id, raw_payload, payload_sha256 in db.execute(
-        "SELECT accepted,decision_cycle_id,payload_json,payload_sha256 FROM trader_results "
+    for accepted, cycle_id, raw_payload, payload_sha256, recorded_at, invocation_id, result_sequence in db.execute(
+        "SELECT accepted,decision_cycle_id,payload_json,payload_sha256,created_at_utc,invocation_id,rowid FROM trader_results "
         "WHERE accepted=1 ORDER BY rowid"
     ).fetchall():
-        if int(accepted) != 1:
+        if int(accepted) != 1 or not recorded_by(recorded_at, as_of_utc):
             continue
         result = _require_payload_integrity(raw_payload, payload_sha256, "TRADER_RESULT")
+        if result.get("decision_cycle_id", str(cycle_id)) != str(cycle_id) or result.get("accepted", True) is not True:
+            raise EconomicLearningIntegrityError("ACCEPTED_RESULT_COLUMN_PAYLOAD_MISMATCH")
+        invocation_cycles[str(invocation_id)] = str(cycle_id)
         proposal = result.get("proposal")
         if not isinstance(proposal, dict):
             continue
         proposal_sha = sha256_json(proposal)
-        hypotheses.setdefault(
-            proposal_sha,
+        scope = None
+        source_row = db.execute(
+            "SELECT i.decision_cycle_id,i.payload_json,i.payload_sha256,"
+            "b.decision_cycle_id,b.payload_json,b.payload_sha256,b.created_at_utc "
+            "FROM trader_invocations i LEFT JOIN trader_input_bundles b ON b.bundle_id=i.bundle_id "
+            "WHERE i.invocation_id=?", (str(invocation_id),)
+        ).fetchone()
+        if source_row is not None:
+            invocation = _require_payload_integrity(source_row[1], source_row[2], "ACCEPTED_INVOCATION")
+            if str(source_row[0]) != str(cycle_id) or invocation.get("decision_cycle_id", str(cycle_id)) != str(cycle_id) or invocation.get("invocation_id", str(invocation_id)) != str(invocation_id):
+                raise EconomicLearningIntegrityError("ACCEPTED_INVOCATION_BINDING_MISMATCH")
+            if source_row[4] is not None and recorded_by(source_row[6], as_of_utc):
+                bundle = _require_payload_integrity(source_row[4], source_row[5], "ACCEPTED_BUNDLE")
+                if str(source_row[3]) != str(cycle_id) or bundle.get("decision_cycle_id", str(cycle_id)) != str(cycle_id):
+                    raise EconomicLearningIntegrityError("ACCEPTED_BUNDLE_BINDING_MISMATCH")
+                bound_bundle_sha256 = invocation.get("input_bundle_sha256")
+                if bound_bundle_sha256 not in (None, "") and bound_bundle_sha256 != source_row[5]:
+                    raise EconomicLearningIntegrityError("ACCEPTED_INVOCATION_BUNDLE_HASH_MISMATCH")
+                try:
+                    if utc_datetime(source_row[6]) > utc_datetime(recorded_at):
+                        raise ValueError("bundle recorded after acceptance")
+                    if bound_bundle_sha256:
+                        scope = learning_scope(bundle)
+                except (TypeError, ValueError) as exc:
+                    raise EconomicLearningIntegrityError("ACCEPTED_BUNDLE_SCOPE_INVALID") from exc
+        accepted_proposals[(proposal_sha, str(cycle_id))] = {
+            "accepted_result_sequence": int(result_sequence),
+            "accepted_at_utc": utc_datetime(recorded_at).isoformat().replace("+00:00", "Z"),
+            "accepted_scope": scope,
+        }
+        hypotheses.setdefault(proposal_sha, {}).setdefault(
+            str(cycle_id),
             {
                 "schema": ECONOMIC_HYPOTHESIS_SCHEMA,
                 "decision_cycle_id": str(cycle_id),
@@ -613,16 +698,27 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 "direction": str(proposal.get("direction") or "UNKNOWN"),
                 "action": str(proposal.get("action") or "").upper(),
                 "proposal_sha256": proposal_sha,
+                "method_version_sha256": proposal.get("method_version_sha256"),
+                "expected_economics": {
+                    key: proposal[key] for key in (
+                        "expected_gain", "expected_loss", "expected_value",
+                        "expected_reward_risk", "maximum_loss", "capital_required",
+                        "probability_profit", "probability_loss", "expected_holding_period", "forecast_basis",
+                    ) if key in proposal
+                },
                 "historical_projection": True,
                 "policy_status": "OBSERVATION",
             },
         )
 
     order_hypotheses: dict[str, dict[str, Any]] = {}
-    for order_ref, registry_action, registry_contract_id, raw_payload, payload_sha256 in db.execute(
-        "SELECT order_ref,action,contract_id,payload_json,payload_sha256 "
+    unbound_reasons: dict[str, str] = {}
+    for order_ref, registry_action, registry_contract_id, raw_payload, payload_sha256, recorded_at in db.execute(
+        "SELECT order_ref,action,contract_id,payload_json,payload_sha256,created_at_utc "
         "FROM experiment_order_registry ORDER BY sequence"
     ).fetchall():
+        if not recorded_by(recorded_at, as_of_utc):
+            continue
         payload = _require_payload_integrity(raw_payload, payload_sha256, "ORDER_REGISTRY")
         if str(payload.get("order_ref") or order_ref) != str(order_ref):
             raise EconomicLearningIntegrityError("ORDER_REGISTRY_COLUMN_PAYLOAD_MISMATCH")
@@ -631,7 +727,11 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         if int(payload.get("contract_id") or registry_contract_id or 0) != int(registry_contract_id or 0):
             raise EconomicLearningIntegrityError("ORDER_REGISTRY_COLUMN_PAYLOAD_MISMATCH")
         proposal_sha = str(payload.get("proposal_sha256") or "")
-        hypothesis = hypotheses.get(proposal_sha)
+        candidates = hypotheses.get(proposal_sha, {})
+        registry_cycle = str(payload.get("decision_cycle_id") or invocation_cycles.get(str(payload.get("invocation_id") or "")) or "")
+        hypothesis = candidates.get(registry_cycle) if registry_cycle else next(iter(candidates.values())) if len(candidates) == 1 else None
+        if hypothesis is None and len(candidates) > 1:
+            unbound_reasons[str(order_ref)] = "AMBIGUOUS_HYPOTHESIS_BINDING"
         if hypothesis is not None:
             contract_identity = str(payload.get("contract_identity_sha256") or "")
             action = str(registry_action or payload.get("action") or "").upper()
@@ -669,37 +769,27 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
             record.contract_identity_sha256: record
             for record in (*ownership.active_contracts, *ownership.released_contracts)
         }
-        adjustments: dict[str, Decimal] = {}
-        for event in ledger_events:
-            if event["event_type"] == "MODEL_FILL_COMMISSION_ADJUSTED":
-                execution_id = str(event.get("execution_id_sha256") or "")
-                if execution_id in adjustments:
-                    raise RuntimeError("ECONOMIC_LEARNING_COMMISSION_ADJUSTMENT_AMBIGUOUS")
-                adjustments[execution_id] = Decimal(str(event["effective_commission_usd"]))
-        for sequence, event in enumerate(ledger_events, start=1):
-            if event["event_type"] != "MODEL_FILL_IMPORTED":
-                continue
-            fill = event.get("fill")
-            if isinstance(fill, dict):
-                execution_id = str(fill.get("execution_id_sha256") or event.get("execution_id_sha256") or "")
-                effective = adjustments.get(execution_id)
-                initial = Decimal(str(fill.get("commission_usd") or "0"))
-                if effective is None and initial == 0:
-                    fills.append({**fill, "sequence": sequence, "sleeve": str(event["sleeve"]), "commission_unresolved": True})
-                else:
-                    fills.append({**fill, "sequence": sequence, "sleeve": str(event["sleeve"]), "commission_usd": str(effective if effective is not None else initial), "closed_at_utc": str(event.get("created_at_utc") or "")})
+        sequences = dict(db.execute("SELECT event_id,sequence FROM sleeve_ledger_events").fetchall())
+        try:
+            fills = effective_model_fills(
+                ({**event, "sequence": int(sequences[event["event_id"]])} for event in ledger_events),
+                as_of_utc=as_of_utc,
+            )
+        except RuntimeError as exc:
+            raise EconomicLearningIntegrityError(str(exc)) from exc
 
     exclusions: dict[str, int] = {}
     positions: dict[tuple[str, str], dict[str, Any]] = {}
     completed: list[dict[str, Any]] = []
+    pending_closed: list[dict[str, Any]] = []
 
     def exclude(reason: str) -> None:
         exclusions[reason] = exclusions.get(reason, 0) + 1
 
     for fill in fills:
-        if fill.get("commission_unresolved"):
+        cost_pending = fill.get("commission_status") != "KNOWN"
+        if cost_pending:
             exclude("MODEL_FILL_COMMISSION_UNRESOLVED")
-            continue
         try:
             quantity = Decimal(str(fill.get("quantity") or "0"))
             price = Decimal(str(fill.get("price") or "0"))
@@ -709,7 +799,7 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
             exclude("INVALID_MODEL_FILL")
             continue
         action = str(fill.get("action") or "").upper()
-        if action not in {"BUY", "SELL"} or min(quantity, price, multiplier) <= 0:
+        if action not in {"BUY", "SELL"} or not all(value.is_finite() for value in (quantity, price, multiplier, commission)) or min(quantity, price, multiplier) <= 0:
             exclude("INVALID_MODEL_FILL")
             continue
         signed = quantity if action == "BUY" else -quantity
@@ -723,10 +813,11 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         linked = binding.get("hypothesis") if binding else None
         if state is None:
             if linked is None:
-                positions[key] = {"unmatched": True, "quantity": signed}
-                exclude("UNMATCHED_OPENING_FILL")
+                positions[key] = {"unmatched": True, "quantity": signed, "pending_fees": int(cost_pending)}
+                exclude(unbound_reasons.get(order_ref, "UNMATCHED_OPENING_FILL"))
                 continue
             if binding.get("action") != action:
+                positions[key] = {"unmatched": True, "quantity": signed, "pending_fees": int(cost_pending)}
                 exclude("ORDER_BINDING_ACTION_MISMATCH")
                 continue
             bound_contract = str(binding.get("contract_identity_sha256") or "")
@@ -741,6 +832,7 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 )
             )
             if not contract_matches:
+                positions[key] = {"unmatched": True, "quantity": signed, "pending_fees": int(cost_pending)}
                 exclude("ORDER_BINDING_CONTRACT_MISMATCH")
                 continue
             positions[key] = {
@@ -752,9 +844,16 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 "gross_pnl": Decimal("0"),
                 "hypothesis": linked,
                 "invalid": False,
+                "opening_order_ref": order_ref,
+                "opening_execution_id": fill["execution_id_sha256"],
+                "opening_fill_sequence": fill["sequence"],
+                "opened_at_utc": fill["created_at_utc"],
+                "entered_quantity": quantity,
+                "pending_fees": int(cost_pending),
             }
             continue
         if state.get("unmatched"):
+            state["pending_fees"] += int(cost_pending)
             remaining = Decimal(str(state.get("quantity") or "0")) + signed
             if remaining == 0:
                 positions.pop(key, None)
@@ -762,18 +861,30 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
                 state["quantity"] = remaining
             continue
         open_quantity = Decimal(str(state["quantity"]))
-        if (open_quantity > 0) == (signed > 0):
+        state["pending_fees"] += int(cost_pending)
+        if multiplier != state["multiplier"]:
             state["invalid"] = True
+            exclude("POSITION_MULTIPLIER_MISMATCH")
+        if (open_quantity > 0) == (signed > 0):
+            same_entry = (
+                order_ref == state["opening_order_ref"]
+                and linked is not None
+                and linked.get("proposal_sha256") == state["hypothesis"].get("proposal_sha256")
+            )
+            if not same_entry:
+                state["invalid"] = True
+                exclude("AMBIGUOUS_POSITION_ACCUMULATION")
+            state["average_price"] = (state["average_price"] * abs(open_quantity) + price * quantity) / (abs(open_quantity) + quantity)
             state["quantity"] = open_quantity + signed
+            state["entered_quantity"] += quantity
             state["fees"] += commission
-            exclude("AMBIGUOUS_POSITION_ACCUMULATION")
             continue
         closing = min(abs(open_quantity), abs(signed))
         direction = Decimal("1") if open_quantity > 0 else Decimal("-1")
         state["gross_pnl"] += (
             (price - Decimal(str(state["average_price"])))
             * closing
-            * multiplier
+            * state["multiplier"]
             * direction
         )
         state["fees"] += commission
@@ -784,23 +895,52 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         if remaining == 0:
             if not state.get("invalid"):
                 hypothesis = state["hypothesis"]
-                completed.append(
-                    {
+                acceptance = accepted_proposals.get((
+                    str(hypothesis.get("proposal_sha256") or ""),
+                    str(hypothesis.get("decision_cycle_id") or ""),
+                ), {})
+                trade = {
+                        "trade_id": "trade-" + sha256_json({
+                            "sleeve": key[0], "contract": key[1],
+                            "opening_execution_id": state["opening_execution_id"],
+                        }),
+                        "proposal_sha256": str(hypothesis.get("proposal_sha256") or ""),
+                        "method_version_sha256": hypothesis.get("method_version_sha256"),
                         "method_family": str(
                             hypothesis.get("method_family") or "UNCLASSIFIED"
                         ),
                         "capital_sleeve": str(
-                            hypothesis.get("capital_sleeve") or key[0]
+                            key[0]
                         ),
                         "decision_cycle_id": str(
                             hypothesis.get("decision_cycle_id") or ""
                         ),
-                        "gross_pnl": state["gross_pnl"],
-                        "fees": state["fees"],
-                        "net_pnl": state["gross_pnl"] - state["fees"],
-                        "closed_at_utc": str(fill.get("closed_at_utc") or ""),
+                        "accepted_result_sequence": acceptance.get("accepted_result_sequence"),
+                        "accepted_at_utc": acceptance.get("accepted_at_utc"),
+                        "accepted_scope": acceptance.get("accepted_scope"),
+                        "contract_identity_sha256": key[1],
+                        "opening_fill_sequence": state["opening_fill_sequence"],
+                        "final_fill_sequence": fill["sequence"],
+                        "opened_at_utc": state["opened_at_utc"],
+                        "closed_at_utc": fill["created_at_utc"],
+                        "timestamp_basis": "LEDGER_RECORDED_AT",
+                        "quantity": str(state["entered_quantity"]),
+                        "gross_pnl_usd": _exact_money_string(state["gross_pnl"]),
+                        "fees_usd": _exact_money_string(state["fees"]),
+                        "net_pnl_usd": None if state["pending_fees"] else _exact_money_string(state["gross_pnl"] - state["fees"]),
+                        "commission_status": "PENDING" if state["pending_fees"] else "KNOWN",
+                        "expected_economics": dict(hypothesis.get("expected_economics") or {}),
+                        "forecast_comparability": (
+                            "DECLARED_NET_AT_POSITION_CLOSE"
+                            if (hypothesis.get("expected_economics") or {}).get("forecast_basis") == "REALIZED_NET_PNL_AT_POSITION_CLOSE"
+                            else "UNVERIFIED_EXPECTATION_BASIS_AND_HORIZON"
+                        ),
+                        "causal_claim": "NOT_ESTABLISHED",
                     }
-                )
+                if state["pending_fees"]:
+                    pending_closed.append(trade)
+                else:
+                    completed.append(trade)
             positions.pop(key, None)
         else:
             state["quantity"] = remaining
@@ -816,11 +956,11 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         ).append(trade)
     families: list[dict[str, Any]] = []
     for (sleeve, family), trades in sorted(grouped.items()):
-        net_values = [trade["net_pnl"] for trade in trades]
+        net_values = [Decimal(trade["net_pnl_usd"]) for trade in trades]
         wins = [value for value in net_values if value > 0]
         losses = [value for value in net_values if value < 0]
         net_total = sum(net_values, Decimal("0"))
-        fees_total = sum((trade["fees"] for trade in trades), Decimal("0"))
+        fees_total = sum((Decimal(trade["fees_usd"]) for trade in trades), Decimal("0"))
         families.append(
             {
                 "capital_sleeve": sleeve,
@@ -853,21 +993,37 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
             }
         )
 
-    shadow_count = int(
-        db.execute(
-            "SELECT COUNT(*) FROM autonomous_research_events "
-            "WHERE event_type='shadow_candidate_observation'"
-        ).fetchone()[0]
-    )
+    shadow_candidates: dict[str, dict[str, Any]] = {}
+    for raw_payload, digest, recorded_at in db.execute(
+        "SELECT payload_json,payload_sha256,created_at_utc FROM autonomous_research_events WHERE event_type='shadow_candidate_observation' ORDER BY rowid"
+    ).fetchall():
+        if recorded_by(recorded_at, as_of_utc):
+            observation = _require_payload_integrity(raw_payload, digest, "SHADOW_CANDIDATE").get("observation")
+            if isinstance(observation, dict):
+                shadow_candidates[str(observation.get("observation_id") or "")] = observation
+    shadow_count = len(shadow_candidates)
     shadow_outcomes: list[dict[str, Any]] = []
-    for raw_payload, payload_sha256 in db.execute(
-        "SELECT payload_json,payload_sha256 FROM autonomous_research_events "
+    legacy_shadow_count = 0
+    resolved_shadows: set[str] = set()
+    for raw_payload, payload_sha256, recorded_at in db.execute(
+        "SELECT payload_json,payload_sha256,created_at_utc FROM autonomous_research_events "
         "WHERE event_type='shadow_candidate_outcome' ORDER BY rowid"
     ).fetchall():
+        if not recorded_by(recorded_at, as_of_utc):
+            continue
         payload = _require_payload_integrity(raw_payload, payload_sha256, "SHADOW_OUTCOME")
         observation = payload.get("observation")
         if isinstance(observation, dict):
+            if (observation.get("scoring_rule") or {}).get("version") != SHADOW_SCORING_VERSION:
+                legacy_shadow_count += 1
+                continue
+            shadow_id = str(observation.get("shadow_observation_id") or "")
+            if shadow_id in resolved_shadows:
+                continue
+            if shadow_id not in shadow_candidates:
+                raise EconomicLearningIntegrityError("SHADOW_OUTCOME_CANDIDATE_REQUIRED")
             shadow_outcomes.append(observation)
+            resolved_shadows.add(shadow_id)
     shadow_groups: dict[tuple[str, str], list[Decimal]] = {}
     for outcome in shadow_outcomes:
         try:
@@ -883,15 +1039,34 @@ def build_economic_learning_projection(db: Any) -> dict[str, Any]:
         ).append(value)
     return {
         "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "calculation_version": "DAY1_ECONOMIC_EVIDENCE_V2",
+        "as_of_utc": None if as_of_utc is None else as_of_utc.isoformat().replace("+00:00", "Z"),
         "status": "ADVISORY_OBSERVATION_ONLY",
         "actual": {
             "source_event_type": "MODEL_FILL_IMPORTED",
             "families": families,
             "closed_trade_count": len(completed),
+            "closed_trades": completed,
+            "pending_closed_trade_count": len(pending_closed),
+            "pending_closed_trades": pending_closed,
+            "open_position_count": len(positions),
+            "open_positions": [
+                {"capital_sleeve": key[0], "contract_identity_sha256": key[1],
+                 "quantity": str(state["quantity"]), "unmatched": bool(state.get("unmatched")),
+                 "pending_fee_count": state.get("pending_fees", 0)}
+                for key, state in sorted(positions.items())
+            ],
+            "coverage": {
+                "model_fill_count": len(fills),
+                "commission_pending_fill_count": sum(fill.get("commission_status") != "KNOWN" for fill in fills),
+                "known_fees_usd": _decimal_string(sum((Decimal(fill["commission_usd"]) for fill in fills), Decimal("0"))),
+                "scored_fees_usd": _decimal_string(sum((Decimal(trade["fees_usd"]) for trade in completed), Decimal("0"))),
+            },
         },
         "shadow": {
             "candidate_count": shadow_count,
             "scored_count": len(shadow_outcomes),
+            "legacy_outcome_count": legacy_shadow_count,
             "pending_count": max(shadow_count - len(shadow_outcomes), 0),
             "families": [
                 {
@@ -930,14 +1105,138 @@ def _require_payload_integrity(
 
 
 def _shadow_contract_identity(contract: dict[str, Any]) -> dict[str, Any]:
+    """Keep canonical legs: a BAG's generic conId cannot identify a spread."""
     if not isinstance(contract, dict):
         return {}
+    expiry = str(contract.get("expiry") or contract.get("lastTradeDateOrContractMonth") or "").strip()
+    if contract.get("expiry") and contract.get("lastTradeDateOrContractMonth") and str(contract["expiry"]).strip() != str(contract["lastTradeDateOrContractMonth"]).strip():
+        return {}
+    try:
+        raw_legs = contract.get("comboLegs") or contract.get("bag_legs") or ()
+        if not isinstance(raw_legs, (tuple, list)) or any(not isinstance(leg, dict) for leg in raw_legs):
+            return {}
+        legs = tuple(CanonicalBagLeg(
+            con_id=leg.get("conId", leg.get("con_id", 0)),
+            ratio=leg.get("ratio", 0),
+            action=str(leg.get("action") or "").upper(),
+            exchange=str(leg.get("exchange") or ""),
+        ) for leg in raw_legs)
+        canonical = CanonicalContractIdentity(
+            con_id=contract.get("conId", contract.get("con_id", 0)) or 0,
+            security_type=str(contract.get("secType") or contract.get("security_type") or ""),
+            currency=str(contract.get("currency") or ""),
+            exchange=str(contract.get("exchange") or ""),
+            primary_exchange=contract.get("primaryExchange") or contract.get("primary_exchange") or None,
+            local_symbol=contract.get("localSymbol") or contract.get("local_symbol") or None,
+            trading_class=contract.get("tradingClass") or contract.get("trading_class") or None,
+            multiplier=contract.get("multiplier") or None,
+            bag_legs=legs,
+        )
+        strike = Decimal(str(contract.get("strike") or "0"))
+        if not strike.is_finite() or strike < 0:
+            return {}
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return {}
     identity = {
-        key: str(contract.get(key) or "").upper()
-        for key in ("symbol", "secType", "lastTradeDateOrContractMonth", "strike", "right", "exchange", "currency")
+        "symbol": str(contract.get("symbol") or "").strip().upper(),
+        "secType": canonical.security_type,
+        "conId": canonical.con_id,
+        "expiry": expiry,
+        "strike": format(strike.normalize(), "f"),
+        "right": str(contract.get("right") or "").strip().upper(),
+        "exchange": canonical.exchange,
+        "currency": canonical.currency,
+        "primaryExchange": canonical.primary_exchange or "",
+        "localSymbol": canonical.local_symbol or "",
+        "tradingClass": canonical.trading_class or "",
+        "multiplier": "" if canonical.multiplier is None else format(canonical.multiplier.normalize(), "f"),
+        "comboLegs": [leg.model_dump(mode="json") for leg in sorted(canonical.bag_legs, key=lambda leg: (leg.con_id, leg.ratio, leg.action, leg.exchange))],
     }
-    identity["conId"] = int(contract.get("conId") or 0)
-    return identity if identity["symbol"] and identity["secType"] else {}
+    return identity if identity["symbol"] else {}
+
+
+def _shadow_quote_observation(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Accept only source time explicitly paired with the selected price."""
+    identity = _shadow_contract_identity(data.get("contract") or {})
+    try:
+        captured = utc_datetime(data.get("captured_at_utc"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    evidence = data.get("price_time_evidence")
+    if not identity or data.get("market_data_type") != 1 or not isinstance(evidence, list):
+        return None
+
+    def positive(value: Any) -> Decimal | None:
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return number if number.is_finite() and number > 0 else None
+
+    observations: list[dict[str, Any]] = []
+    for item in evidence:
+        if not isinstance(item, dict) or item.get("source") != "BROKER_PRICE_EVENT":
+            continue
+        try:
+            market_time = utc_datetime(item.get("source_time_utc"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not 0 <= (captured - market_time).total_seconds() <= 60:
+            continue
+        price: Decimal | None = None
+        source = str(item.get("price_source") or "")
+        if source == "last":
+            price = positive(item.get("price"))
+            if price != positive(data.get("last")):
+                continue
+        elif source == "bid_ask":
+            bid, ask = positive(item.get("bid")), positive(item.get("ask"))
+            if bid is None or ask is None or ask < bid or bid != positive(data.get("bid")) or ask != positive(data.get("ask")):
+                continue
+            price, source = (bid + ask) / 2, "midpoint"
+        if price is None:
+            continue
+        observations.append({
+            "observed_value": str(price), "price_source": source,
+            "contract_identity": identity,
+            "source_price_time_utc": market_time.isoformat().replace("+00:00", "Z"),
+            "price_time_source": "BROKER_PRICE_EVENT",
+            "captured_at_utc": captured.isoformat().replace("+00:00", "Z"),
+            "market_data_type": 1,
+        })
+    return max(observations, key=lambda item: (item["source_price_time_utc"], item["price_source"] == "midpoint")) if observations else None
+
+
+def _shadow_scoring_rule(horizon: Any, entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Translate only explicit elapsed durations, never infer a trading thesis."""
+    if entry is None:
+        return None
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:[-–]\s*(\d+(?:\.\d+)?)\s*)?(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\s*", str(horizon or ""), re.I)
+    if match is None:
+        return None
+    unit = match[3].lower()
+    scale = 86400 if unit.startswith("day") else 3600 if unit.startswith(("hour", "hr")) else 60 if unit.startswith(("minute", "min")) else 1
+    lower = Decimal(match[1]) * scale
+    upper = Decimal(match[2] or match[1]) * scale
+    if lower <= 0 or upper < lower:
+        return None
+    # The deterministic, ex-ante observation window is stored with the candidate.
+    # A single duration permits at most one hour (or 10% of its horizon) of lag.
+    lag = min(Decimal("3600"), max(Decimal("60"), lower / 10)) if lower == upper else Decimal("0")
+    try:
+        start = utc_datetime(entry["source_price_time_utc"])
+        window_start = start + timedelta(seconds=float(lower))
+        window_end = start + timedelta(seconds=float(upper + lag))
+    except (ValueError, OverflowError):
+        return None
+    return {
+        "version": SHADOW_SCORING_VERSION, "clock_basis": "ELAPSED_UTC_TIME",
+        "holding_horizon_seconds": str(lower), "maximum_horizon_seconds": str(upper),
+        "window_start_utc": window_start.isoformat().replace("+00:00", "Z"),
+        "window_end_utc": window_end.isoformat().replace("+00:00", "Z"),
+        "maximum_quote_age_seconds": 60,
+        "outcome_kind": "GROSS_PRICE_MOVEMENT_NOT_EXECUTABLE_PNL",
+    }
 
 
 def _registry_contract_matches_owner(contract: dict[str, Any], owner: Any, contract_id: int) -> bool:
@@ -957,6 +1256,11 @@ def _registry_contract_matches_owner(contract: dict[str, Any], owner: Any, contr
 
 def _decimal_string(value: Decimal) -> str:
     return str(value.quantize(Decimal("0.01")))
+
+
+def _exact_money_string(value: Decimal) -> str:
+    """Individual evidence preserves sub-cent economics before aggregation."""
+    return format(value, "f") if value.as_tuple().exponent < -2 else format(value, ".2f")
 
 
 def persist_regret_record(db: Any, record: dict[str, Any]) -> str:
@@ -1070,7 +1374,6 @@ def _closed_trade_pnls(fills: list[dict[str, Any]] | None) -> list[Any]:
         open_cost = Decimal("0")
         realized = Decimal("0")
         commissions = Decimal("0")
-        touched = False
         for fill in by_contract[contract_id]:
             side = str(fill.get("side") or fill.get("action") or "").upper()
             quantity = abs(Decimal(str(fill.get("quantity") or fill.get("shares") or "0")))
@@ -1078,7 +1381,6 @@ def _closed_trade_pnls(fills: list[dict[str, Any]] | None) -> list[Any]:
             multiplier = Decimal(str((fill.get("contract") or {}).get("multiplier") or fill.get("multiplier") or "1"))
             commission = Decimal(str(fill.get("commission") or "0"))
             commissions += commission
-            touched = True
             signed = quantity if side == "BUY" else -quantity
             if open_qty == 0 or (open_qty > 0) == (signed > 0):
                 open_qty += signed
@@ -1095,11 +1397,16 @@ def _closed_trade_pnls(fills: list[dict[str, Any]] | None) -> list[Any]:
                 if open_cost < 0:
                     open_cost = Decimal("0")
                 leftover = quantity - closing
+                if open_qty == 0:
+                    # A crossing execution splits its fee proportionally between
+                    # the closing cycle and the newly opened opposite position.
+                    opening_fee = commission * leftover / quantity if leftover else Decimal("0")
+                    closed.append(realized - (commissions - opening_fee))
+                    realized = Decimal("0")
+                    commissions = opening_fee
                 if leftover > 0:
                     open_qty = leftover if signed > 0 else -leftover
                     open_cost = leftover * price * multiplier
-        if touched and open_qty == 0:
-            closed.append(realized - commissions)
     return closed
 
 
@@ -1123,6 +1430,11 @@ def build_risk_diagnostics(state: Any, *, fills: list[dict[str, Any]] | None = N
     drawdown = getattr(state, "drawdown", None)
 
     closed_pnls = _closed_trade_pnls(fills)
+    pending_commissions = sum(
+        fill.get("commission_status") == "PENDING" or fill.get("commission") in (None, "")
+        for fill in (fills or ())
+    )
+    known_fill_fees = sum((Decimal(str(fill.get("commission") or "0")) for fill in (fills or ())), Decimal("0"))
 
     traded_notional = Decimal("0")
     if fills is not None:
@@ -1148,11 +1460,13 @@ def build_risk_diagnostics(state: Any, *, fills: list[dict[str, Any]] | None = N
     largest_loss = max((abs(p) for p in losses), default=Decimal("0"))
     realized = sum(closed_pnls, Decimal("0"))
 
-    unrealized = (
+    open_cycle_result = (
         Decimal(str(equity or "0"))
         - Decimal(str(allocation or "0"))
         - realized
     )
+    unrealized = open_cycle_result if positions else Decimal("0")
+    reconciliation_difference = open_cycle_result if not positions else None
 
     gross = sum(
         (abs(Decimal(str(getattr(p, "market_value", "0")))) for p in positions),
@@ -1175,7 +1489,7 @@ def build_risk_diagnostics(state: Any, *, fills: list[dict[str, Any]] | None = N
         _ratio(largest_win, win_total) if win_total > 0 else "unavailable"
     )
 
-    if fills is None:
+    if fills is None or pending_commissions:
         # Without the ledger's fill events, per-trade realized P&L cannot be
         # computed honestly. Report unavailable rather than relabeling
         # equity drift as unrealized P&L or fabricating trade counts.
@@ -1207,6 +1521,11 @@ def build_risk_diagnostics(state: Any, *, fills: list[dict[str, Any]] | None = N
         "current_equity": _money_str(equity),
         "realized_pnl": realized_str,
         "unrealized_pnl": unrealized_str,
+        "unrealized_pnl_basis": "OPEN_CYCLE_NET_RESIDUAL_INCLUDING_COSTS" if positions else "NO_OPEN_POSITION",
+        "commission_pending_fill_count": pending_commissions,
+        "known_fill_fees_usd": _money_str(known_fill_fees) if fills is not None else "unavailable",
+        "fees_reconciliation_difference_usd": _money_str(Decimal(str(fees or "0")) - known_fill_fees) if fills is not None else "unavailable",
+        "reconciliation_difference_usd": _money_str(reconciliation_difference) if fills is not None and not pending_commissions and reconciliation_difference is not None else "unavailable",
         "max_drawdown": _money_str(drawdown),
         "equity_variability": "unavailable",
         "gross_exposure": _money_str(gross),

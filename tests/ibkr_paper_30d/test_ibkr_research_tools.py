@@ -18,6 +18,31 @@ from ibkr_paper_30d.ibkr_research_tools import (
 from ibkr_paper_30d.ibkr_readonly import expected_identity_hash
 
 
+def test_quote_preserves_transport_time_without_fabricating_source_price_time(monkeypatch):
+    stamp = datetime(2026, 11, 15, 15, tzinfo=timezone.utc)
+    ticker = SimpleNamespace(bid=500, ask=501, last=500.5, close=499, volume=100,
+                             impliedVolatility=None, modelGreeks=None, time=stamp,
+                             marketDataType=1, marketPrice=lambda: 500.5, rtTime=stamp,
+                             tickByTicks=[SimpleNamespace(time=stamp, price=500.5)])
+    class QuoteOnlyBroker:
+        def reqMktData(self, contract, snapshot):
+            return ticker
+        def sleep(self, duration):
+            pass
+        def disconnect(self):
+            pass
+    subject = IBKRResearchToolbox(expected_account_hash=expected_identity_hash("DU1234567"))
+    monkeypatch.setattr(subject, "_connect", lambda: QuoteOnlyBroker())
+    monkeypatch.setattr(subject, "_qualify", lambda broker, args: trade().contract)
+    result = subject._quote({"symbol": "SPY"})
+    assert "quote_time_utc" not in result
+    assert result["transport_received_at_utc"] == "2026-11-15T15:00:00Z"
+    assert result["source_price_time_status"] == "UNKNOWN"
+    assert result["price_time_evidence"] == []
+    assert result["market_data_type"] == 1
+    assert datetime.fromisoformat(result["captured_at_utc"].replace("Z", "+00:00")).tzinfo is not None
+
+
 def test_market_scanner_honors_priority_filters_and_model_argument_names(monkeypatch):
     class FakeScannerSubscription:
         def __init__(self, **kwargs):

@@ -399,7 +399,9 @@ def test_v4_feasibility_delivers_host_bindings_to_next_model_turn(embedded_succe
     ])
     outcome = AutonomousResearchLoop(provider, BindingToolbox()).run(request(value), value)
     assert outcome.accepted is True
-    delivered = provider.histories[1][-1]["payload"]["data"]
+    delivered = next(event["payload"]["data"] for event in reversed(provider.histories[1])
+                     if event["type"] == "research_result")
+    assert any(event["type"] == "source_provenance" for event in provider.histories[1])
     if not broker_success:
         assert "continuity_v4_host_bindings" not in delivered
         return

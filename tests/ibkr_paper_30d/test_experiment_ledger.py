@@ -55,6 +55,41 @@ def test_closing_fill_returns_cash_and_zeroes_position(tmp_path):
         assert state.positions == ()
 
 
+def test_learning_reliability_canonical_fills_apply_late_fees_once(tmp_path):
+    with Database.open(tmp_path / "ledger.sqlite3") as db:
+        ledger = AutonomousExperimentLedger(db)
+        entry = fill("entry", "BUY", "100", multiplier="1", commission=None)
+        ledger.record_fill(entry)
+        ledger.record_fill(fill("exit", "SELL", "110", multiplier="1", commission="1"))
+        ledger.record_fill({**entry, "commission": "2"})
+        ledger.record_fill({**entry, "commission": "2"})
+        fills = ledger.canonical_fill_events()
+        assert len(fills) == 2
+        assert fills[0]["commission"] == "2"
+        assert fills[0]["commission_status"] == "KNOWN"
+        assert ledger.project().fees == Decimal("3")
+
+
+def test_learning_reliability_distinct_broker_execution_ids_preserve_identical_partial_fills(tmp_path):
+    with Database.open(tmp_path / "ledger.sqlite3") as db:
+        ledger = AutonomousExperimentLedger(db)
+        ledger.record_fill(fill("execution-one", "BUY", "100", multiplier="1"))
+        ledger.record_fill(fill("execution-two", "BUY", "100", multiplier="1"))
+        assert ledger.project().positions[0].quantity == Decimal("2")
+        assert len(ledger.canonical_fill_events()) == 2
+
+
+def test_learning_reliability_zero_fee_confirmation_resolves_missing_fee(tmp_path):
+    with Database.open(tmp_path / "ledger.sqlite3") as db:
+        ledger = AutonomousExperimentLedger(db)
+        entry = fill("zero", "BUY", "100", multiplier="1", commission=None)
+        ledger.record_fill(entry)
+        assert ledger.canonical_fill_events()[0]["commission_status"] == "PENDING"
+        ledger.record_fill({**entry, "commission": "0"})
+        assert ledger.canonical_fill_events()[0]["commission_status"] == "KNOWN"
+        assert ledger.project().fees == Decimal("0")
+
+
 def test_execution_hash_deduplicates_delayed_fill_reconciliation(tmp_path):
     with Database.open(tmp_path / "ledger.sqlite3") as db:
         ledger = AutonomousExperimentLedger(db)
