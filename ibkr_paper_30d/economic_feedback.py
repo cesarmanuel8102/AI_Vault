@@ -164,6 +164,7 @@ def downgrade_unsupported_no_trade_after_cost_claims(
     normalized_sleeves: list[Any] = []
     for sleeve in getattr(accountability, "sleeves", ()) or ():
         sleeve_changed = False
+        downgraded_method_families: set[str] = set()
         normalized_methods: list[Any] = []
         for method in getattr(sleeve, "method_family_assessments", ()) or ():
             level = str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
@@ -193,8 +194,55 @@ def downgrade_unsupported_no_trade_after_cost_claims(
             )
             if level != "NONE" and all_refs_valid and not supported:
                 method = method.model_copy(update={"after_cost_evidence": "NONE"})
+                downgraded_method_families.add(
+                    canonical_method_identity(
+                        str(getattr(method, "method_family", "") or "")
+                    )
+                )
                 sleeve_changed = True
             normalized_methods.append(method)
+        normalized_candidates: list[Any] = []
+        for candidate in (
+            getattr(sleeve, "strongest_alternatives_examined", ()) or ()
+        ):
+            refs = tuple(
+                _canonical_evidence_ref(str(ref))
+                for ref in getattr(candidate, "evidence_refs", ()) or ()
+            )
+            family = canonical_method_identity(
+                str(getattr(candidate, "method_family", "") or "")
+            )
+            relevant = any(
+                ref not in ambiguous
+                and _candidate_evidence_ref_relevant(
+                    candidate,
+                    ref,
+                    results,
+                    bundle,
+                    sleeve=sleeve,
+                )
+                for ref in refs
+            )
+            if _candidate_has_economic_claim(candidate) and (
+                not refs or (family in downgraded_method_families and not relevant)
+            ):
+                candidate = candidate.model_copy(
+                    update={
+                        "gross_expected_value": None,
+                        "estimated_total_costs": None,
+                        "net_expected_value": None,
+                        "expected_move_pct": None,
+                        "break_even_move_pct": None,
+                        "expected_move_to_break_even_ratio": None,
+                        "after_cost_rationale": None,
+                        "estimate_basis": (
+                            "Host removed unsupported economic estimates; no current "
+                            "relevant evidence established them."
+                        ),
+                    }
+                )
+                sleeve_changed = True
+            normalized_candidates.append(candidate)
         if sleeve_changed:
             levels = {
                 str(getattr(method, "after_cost_evidence", "NONE") or "NONE")
@@ -215,6 +263,7 @@ def downgrade_unsupported_no_trade_after_cost_claims(
             sleeve = sleeve.model_copy(
                 update={
                     "method_family_assessments": normalized_methods,
+                    "strongest_alternatives_examined": normalized_candidates,
                     "after_cost_evidence": aggregate_level,
                     "quality_limitations": limitations,
                 }
@@ -481,14 +530,41 @@ def _validate_information_quality(
         for candidate in (
             getattr(sleeve, "strongest_alternatives_examined", ()) or ()
         ):
-            for ref in getattr(candidate, "evidence_refs", ()) or ():
+            candidate_refs = tuple(
+                getattr(candidate, "evidence_refs", ()) or ()
+            )
+            if _candidate_has_economic_claim(candidate) and not candidate_refs:
+                return (
+                    "INFORMATION_QUALITY_CANDIDATE_EVIDENCE_REQUIRED:"
+                    f"{sleeve_name}:{getattr(candidate, 'symbol', '')}"
+                )
+            relevant_candidate_ref = False
+            for ref in candidate_refs:
+                canonical_ref = _canonical_evidence_ref(str(ref))
                 if not _successful_evidence_ref(
-                    _canonical_evidence_ref(str(ref)), results, bundle
+                    canonical_ref, results, bundle
                 ):
                     return (
                         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                         f"{sleeve_name}:{ref}"
                     )
+                relevant_candidate_ref = relevant_candidate_ref or (
+                    _candidate_evidence_ref_relevant(
+                        candidate,
+                        canonical_ref,
+                        results,
+                        bundle,
+                        sleeve=sleeve,
+                    )
+                )
+            if (
+                _candidate_has_economic_claim(candidate)
+                and not relevant_candidate_ref
+            ):
+                return (
+                    "INFORMATION_QUALITY_CANDIDATE_EVIDENCE_IRRELEVANT:"
+                    f"{sleeve_name}:{getattr(candidate, 'symbol', '')}"
+                )
 
         if scope == "GLOBAL_OPPORTUNITY_SET":
             cost_aware_methods = {
@@ -877,10 +953,22 @@ def _gap_resolution_supported(
         "bundle:positions_snapshot": "POSITIONS", "bundle:open_orders_snapshot": "OPEN_ORDERS",
         "bundle:broker_account_snapshot": "ACCOUNT_STATE",
     }
-    observations = [(
-        snapshot_tools.get(str(ref)) or str((results.get(str(ref)) or {}).get("tool") or ""),
-        str(evidence_contract((results.get(str(ref)) or {}).get("data") or {}).get("symbol") or "").upper(),
-    ) for ref in refs]
+    observations = []
+    for ref in refs:
+        original_ref = str(ref)
+        evidence_ref = _canonical_evidence_ref(original_ref)
+        payload = results.get(evidence_ref) or {}
+        observations.append(
+            (
+                snapshot_tools.get(original_ref)
+                or snapshot_tools.get(evidence_ref)
+                or str(payload.get("tool") or ""),
+                str(
+                    evidence_contract(payload.get("data") or {}).get("symbol")
+                    or ""
+                ).upper(),
+            )
+        )
     for group in groups:
         relevant = [(tool, symbol) for tool, symbol in observations if tool in group]
         if not relevant:
@@ -1136,12 +1224,130 @@ def _method_evidence_ref_supports_level(
             bundle,
             sleeve=sleeve,
         )
-    return tool in {
+    if tool not in {
         "HISTORICAL_BARS",
         "RUN_RESEARCH_SCRIPT",
         "QUANTCONNECT",
         "BROKER_FEASIBILITY",
+    }:
+        return False
+    if tool == "BROKER_FEASIBILITY":
+        return _method_evidence_ref_valid(
+            ref, results, bundle, sleeve=sleeve
+        )
+    return _modeled_evidence_ref_relevant(
+        ref,
+        results,
+        bundle,
+        sleeve=sleeve,
+    )
+
+
+def _candidate_has_economic_claim(candidate: Any) -> bool:
+    return any(
+        getattr(candidate, field, None) is not None
+        for field in (
+            "gross_expected_value",
+            "estimated_total_costs",
+            "net_expected_value",
+            "expected_move_pct",
+            "break_even_move_pct",
+            "expected_move_to_break_even_ratio",
+            "after_cost_rationale",
+        )
+    )
+
+
+def _research_evidence_symbols(data: Mapping[str, Any]) -> set[str]:
+    symbols: set[str] = set()
+    contract_symbol = str(evidence_contract(data).get("symbol") or "").strip().upper()
+    if contract_symbol:
+        symbols.add(contract_symbol)
+    for result in data.get("results") or ():
+        if not isinstance(result, Mapping):
+            continue
+        symbol = str(evidence_contract(result).get("symbol") or "").strip().upper()
+        if symbol:
+            symbols.add(symbol)
+    for value in data.get("symbols") or ():
+        symbol = str(value).strip().upper()
+        if symbol:
+            symbols.add(symbol)
+    stdout = str(data.get("stdout") or "").strip()
+    if stdout:
+        try:
+            payload = json.loads(stdout)
+        except (TypeError, ValueError):
+            payload = None
+        if isinstance(payload, Mapping):
+            for value in payload.get("symbols") or ():
+                symbol = str(value).strip().upper()
+                if symbol:
+                    symbols.add(symbol)
+    return symbols
+
+
+def _evidence_matches_sleeve_and_symbols(
+    data: Mapping[str, Any],
+    *,
+    expected_sleeve: str,
+    expected_symbols: set[str],
+    bundle: Any | None,
+) -> bool:
+    observed_sleeve = evidence_sleeve(data)
+    if observed_sleeve is None and bundle is not None:
+        observed_sleeve = evidence_sleeve(data, bundle=bundle)
+    if observed_sleeve != expected_sleeve:
+        return False
+    observed_symbols = _research_evidence_symbols(data)
+    return bool(observed_symbols and expected_symbols & observed_symbols)
+
+
+def _modeled_evidence_ref_relevant(
+    ref: str,
+    results: Mapping[str, Mapping[str, Any]],
+    bundle: Any | None,
+    *,
+    sleeve: Any,
+) -> bool:
+    payload = results.get(ref) or {}
+    data = payload.get("data") or {}
+    if not isinstance(data, Mapping):
+        return False
+    expected_symbols = {
+        str(value).strip().upper()
+        for value in getattr(sleeve, "symbols_examined", ()) or ()
+        if str(value).strip()
     }
+    return _evidence_matches_sleeve_and_symbols(
+        data,
+        expected_sleeve=_enum_value(getattr(sleeve, "capital_sleeve", None)),
+        expected_symbols=expected_symbols,
+        bundle=bundle,
+    )
+
+
+def _candidate_evidence_ref_relevant(
+    candidate: Any,
+    ref: str,
+    results: Mapping[str, Mapping[str, Any]],
+    bundle: Any | None,
+    *,
+    sleeve: Any,
+) -> bool:
+    if ref in _BUNDLE_EVIDENCE_REFS:
+        return False
+    payload = results.get(ref) or {}
+    data = payload.get("data") or {}
+    if not isinstance(data, Mapping):
+        return False
+    expected_symbol = str(getattr(candidate, "symbol", "") or "").strip().upper()
+    return _evidence_matches_sleeve_and_symbols(
+        data,
+        expected_sleeve=_enum_value(getattr(sleeve, "capital_sleeve", None)),
+        expected_symbols={expected_symbol} if expected_symbol else set(),
+        bundle=bundle,
+    )
 
 
 def _validate_sleeve_availability(
