@@ -88,9 +88,9 @@ Owner authorization already covers implementation of the prior proposal; retain 
 - [x] Stage new runtime modules, regenerate and verify kernel manifest.
 - [x] Run full IBKR suite; compare against six failures/seven collection errors previously observed on Linux and report exact remaining limitations.
 - [x] Request one independent whole-branch review against the spec and Review Focus; reproduce/fix material findings.
-- [ ] Record exact commands, counts, SHA/tree/manifest and remaining local gates in runbook/handoff.
-- [ ] Publish a review branch/PR including consumption work using verified tree equality and compare-and-swap ref updates.
-- [ ] Verify remote final tree/branch and clean local working tree; report prepared vs actually deployed truthfully.
+- [x] Record exact commands, counts, SHA/tree/manifest and remaining local gates in runbook/handoff.
+- [x] Publish a review branch/PR including consumption work using verified tree equality and compare-and-swap ref updates.
+- [x] Verify remote final tree/branch and clean local working tree; report prepared vs actually deployed truthfully.
 
 ## Verification after material review fixes
 
@@ -103,3 +103,5 @@ Existing `_prompt_payload` source matches base exactly: `998118e911fa5636df21424
 Regenerated kernel: 109 tracked files; verified content manifest `bb100ea468cb5541950fb5142c416d03a5f57b76f1220b7369ab182dca0392c8`.
 
 Full-suite final after correcting the staged-sandbox compatibility fixture: **2919 passed, 177 skipped, 6 failed, 7 collection errors**, 8 warnings, 86.16s. Every remaining failure/error identifier equals the recorded baseline; no Windows controls were modified to make Linux pass. Additional sandbox/workspace compatibility: **36 passed, 7 skipped**.
+
+Publication: draft PR #406 against `codex/day1-consumption-efficiency`; code commit `b37e65ac308d37b7c4f12d5354c3686b66018f68`, remote tree `e5c7e9dc9bd04a542fc420619a840668e824497b` equals local reviewed snapshot `ca300cbd50562bf4dfa6f305ca150be60d1cf5ce`. The remote branch was fetched and verified. A following closure commit only updates this plan and the runbook. Windows synchronization/validation/recertification remain deployment prerequisites, explicitly outside the observed cloud result; no service or order was started.

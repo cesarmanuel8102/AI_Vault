@@ -2,7 +2,7 @@
 
 ## Estado y decisión del propietario
 
-Rama de entrega: `codex/day1-learning-reliability`. Base: `056fc920b05ba73c2af8afa8d3cb1ee1619af521`, que incluye la optimización de consumo de PR #405. El estado final de publicación y validación se registra al cerrar esta entrega.
+Rama de entrega: `codex/day1-learning-reliability`. Base: `056fc920b05ba73c2af8afa8d3cb1ee1619af521`, que incluye la optimización de consumo de PR #405. Publicada como PR #406 en borrador contra `codex/day1-consumption-efficiency`. La comprobación del remoto y la ruta local constan al final de esta guía.
 
 César autorizó implementar el análisis completo y conservar el prompt actual. La prioridad sigue siendo maximizar el capital terminal PAPER y buscar multiplicarlo. No se introducen objetivos de preservación excesiva, porcentajes fijos de riesgo, estrategias preseleccionadas ni una obligación de operar.
 
@@ -128,3 +128,27 @@ Comprobación del manifiesto:
 ```bash
 python -c "import json; from pathlib import Path; from ibkr_paper_30d.kernel_manifest import verify_kernel_manifest; result=verify_kernel_manifest(Path.cwd(),json.loads(Path('IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json').read_text())); print(json.dumps(result)); assert result['verified']"
 ```
+
+## Cierre de publicación y reanudación
+
+- PR: https://github.com/cesarmanuel8102/AI_Vault/pull/406, abierto en borrador; no se fusionó ni se cambió PR #405.
+- Rama única de entrega: `codex/day1-learning-reliability`.
+- Commit publicado que fija código, tests, manifiesto e instrucciones: `b37e65ac308d37b7c4f12d5354c3686b66018f68`.
+- Árbol de esa revisión: `e5c7e9dc9bd04a542fc420619a840668e824497b`, idéntico al snapshot local validado `ca300cbd50562bf4dfa6f305ca150be60d1cf5ce`.
+- Se recuperó la rama desde el remoto y se verificaron SHA, igualdad exacta del árbol y checkout limpio. El commit de cierre posterior modifica únicamente este runbook y el plan; el HEAD de entrega exacto se publica en el cuerpo de PR #406 y en el mensaje de entrega.
+
+En PowerShell 5.1, desde el checkout local autorizado y durante su mantenimiento permitido:
+
+```powershell
+Set-Location 'C:\AI_VAULT_IBKR'
+.\SYNC_LOCAL_CODEX_IBKR.ps1 -RepoRoot 'C:\AI_VAULT_IBKR' -Branch 'codex/day1-learning-reliability'
+if ($LASTEXITCODE -ne 0) { throw 'La sincronización no terminó correctamente; revisar su salida y el recibo.' }
+git rev-parse HEAD
+git status --short
+```
+
+Contrastar el HEAD resultante con el HEAD de entrega de PR #406; verificar el recibo protegido real en `C:\ProgramData\CodexIBKR\local_repository_sync_receipt.json`, la suite Windows y el manifiesto. Si el script encuentra cambios locales o falla una prueba, resolver ese estado real antes de continuar: no usar `-SkipTests` ni copiar un recibo anterior. La revisión de código fijada arriba debe ser ancestro del HEAD y ningún commit de cierre documental debe cambiar los archivos runtime, tests o manifiesto.
+
+Después de la sincronización validada, realizar la recertificación que ya exige Day1 para el HEAD efectivo. La disponibilidad de créditos se gestiona por el circuito existente; al siguiente ciclo autorizado, el modelo recibe el protocolo y estado reconstruidos. No hace falta volver a desarrollar esta mejora ni volver a registrar ensayos ya duraderos. Los trials nuevos los propone el modelo con hipótesis/ventanas futuras y evidencia actual.
+
+No existe evidencia de sincronización, recertificación o arranque en el Windows del propietario desde esta sesión. El estado de entrega es **código publicado y verificado en este entorno; validación y adopción local pendientes**.
