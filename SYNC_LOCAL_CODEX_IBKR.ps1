@@ -373,10 +373,6 @@ $TrackedStatus = @(Invoke-Git -Arguments @("status", "--porcelain=v1", "--untrac
 if ($TrackedStatus.Count -ne 0) {
     throw "LOCAL_SYNC_BLOCKED_TRACKED_TREE:$($TrackedStatus -join ';')"
 }
-$UntrackedBefore = @(Invoke-Git -Arguments @("ls-files", "--others", "--exclude-standard") | Where-Object { $_ })
-$IgnoredBefore = @(Invoke-Git -Arguments @("ls-files", "--others", "--ignored", "--exclude-standard") | Where-Object { $_ })
-$ReparseBefore = @(Get-ReparseInventory -Root $script:ResolvedRepoRoot)
-$OperationalMaterialBefore = Get-OperationalMaterialFingerprint -Root $script:ResolvedRepoRoot
 $StateBackupEvidence = $null
 if (-not $TestMode -or $RequireBackupEvidenceInTestMode) {
     if ([string]::IsNullOrWhiteSpace($StateBackupManifest)) {
@@ -451,6 +447,13 @@ if (-not $TestMode -or $RequireBackupEvidenceInTestMode) {
         integrity_check = [string]$IndependentVerification.backup_integrity_check
     }
 }
+
+# A read-only WAL connection can create or refresh SQLite's coordination files.
+# Capture the preservation baseline after verification has closed that connection.
+$UntrackedBefore = @(Invoke-Git -Arguments @("ls-files", "--others", "--exclude-standard") | Where-Object { $_ })
+$IgnoredBefore = @(Invoke-Git -Arguments @("ls-files", "--others", "--ignored", "--exclude-standard") | Where-Object { $_ })
+$ReparseBefore = @(Get-ReparseInventory -Root $script:ResolvedRepoRoot)
+$OperationalMaterialBefore = Get-OperationalMaterialFingerprint -Root $script:ResolvedRepoRoot
 
 Write-Host "[2/8] Fetching and binding the exact remote head"
 [string]$OriginUrl = ([string](Invoke-Git -Arguments @("remote", "get-url", "origin") | Select-Object -First 1)).Trim()

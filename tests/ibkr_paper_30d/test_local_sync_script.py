@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+from contextlib import closing
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -206,12 +207,15 @@ def _backup_manifest(
     *,
     backup_is_source: bool = False,
     created_at_utc: str = "2000-01-01T00:00:00Z",
+    wal: bool = False,
 ) -> Path:
     canonical = fixture["canonical"]
     assert isinstance(canonical, Path)
     source = canonical / "state" / "ibkr_paper_30d" / "autonomous.sqlite3"
     source.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source) as connection:
+    with closing(sqlite3.connect(source)) as connection, connection:
+        if wal:
+            assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         connection.execute("CREATE TABLE evidence(value TEXT NOT NULL)")
         connection.execute("INSERT INTO evidence VALUES ('preserve')")
     backup = source if backup_is_source else canonical.parent / "autonomous-backup.sqlite3"
@@ -459,12 +463,14 @@ def test_sync_rejects_stale_backup_manifest(sync_repository):
     assert _git(canonical, "rev-parse", "HEAD") == original
 
 
-def test_sync_accepts_fresh_independently_verified_backup(sync_repository):
+@pytest.mark.parametrize("wal", [False, True], ids=["rollback-journal", "wal"])
+def test_sync_accepts_fresh_independently_verified_backup(sync_repository, wal):
     canonical = sync_repository["canonical"]
     assert isinstance(canonical, Path)
     manifest = _backup_manifest(
         sync_repository,
         created_at_utc=datetime.now(timezone.utc).isoformat(),
+        wal=wal,
     )
 
     completed = _sync(sync_repository, backup_manifest=manifest)
