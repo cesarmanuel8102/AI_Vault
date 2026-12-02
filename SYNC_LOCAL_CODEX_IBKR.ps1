@@ -101,15 +101,17 @@ function Get-FileSha256 {
 function Protect-ReceiptFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     $Identities = @(
-        New-Object Security.Principal.SecurityIdentifier("S-1-5-32-544"),
-        New-Object Security.Principal.SecurityIdentifier("S-1-5-18"),
+        [Security.Principal.SecurityIdentifier]::new("S-1-5-32-544"),
+        [Security.Principal.SecurityIdentifier]::new("S-1-5-18"),
         ([Security.Principal.WindowsIdentity]::GetCurrent()).User
     )
     $Acl = Get-Acl -LiteralPath $Path
     $Acl.SetAccessRuleProtection($true, $true)
     foreach ($Identity in $Identities) {
-        $Rule = New-Object Security.AccessControl.FileSystemAccessRule(
-            $Identity, "FullControl", "Allow"
+        $Rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $Identity,
+            [Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.AccessControlType]::Allow
         )
         [void]$Acl.AddAccessRule($Rule)
     }
