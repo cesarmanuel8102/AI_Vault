@@ -557,8 +557,12 @@ runtime = verify_runtime_provenance(root, material, loaded_module_files=[])
 print(json.dumps({"kernel": kernel, "runtime": runtime}, sort_keys=True))
 raise SystemExit(0 if kernel.get("verified") and runtime.get("gate_status") == "PASS" else 1)
 '@
+            # Windows PowerShell 5.1 can strip embedded double quotes from native argv.
+            $VerificationBytes = [Text.Encoding]::UTF8.GetBytes($VerificationCode)
+            $EncodedVerification = [Convert]::ToBase64String($VerificationBytes)
+            $VerificationBootstrap = "exec(__import__('base64').b64decode('$EncodedVerification'))"
             $Verification = Invoke-NativeCommand -FilePath "python" -Arguments @(
-                "-c", $VerificationCode, $ExpectedHead
+                "-c", $VerificationBootstrap, $ExpectedHead
             )
             if ($Verification.ExitCode -ne 0) {
                 throw "LOCAL_PROVENANCE_VALIDATION_FAILED:EXIT_CODE=$($Verification.ExitCode):$($Verification.Output -join ' | ')"
