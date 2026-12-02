@@ -188,6 +188,19 @@ def test_economic_learning_report_keeps_actual_and_shadow_results_separate() -> 
     assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
 
 
+def test_learning_reliability_report_discloses_unscored_known_costs():
+    report = build_economic_learning_report({
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "actual": {"closed_trade_count": 0, "families": [], "open_position_count": 1,
+                   "pending_closed_trade_count": 1,
+                   "coverage": {"known_fees_usd": "4.00", "scored_fees_usd": "0.00", "commission_pending_fill_count": 2}},
+    })
+    assert report["actual_fees_usd"] == "0.00"
+    assert report["actual_known_fees_usd"] == "4.00"
+    assert report["actual_unscored_known_fees_usd"] == "4.00"
+    assert report["actual_pending_fill_count"] == 2
+
+
 def test_supervision_first_pilot_report_passes_only_complete_hash_bound_evidence() -> None:
     report = build_supervision_first_pilot_report(
         _pilot_evidence(), generated_at_utc=NOW

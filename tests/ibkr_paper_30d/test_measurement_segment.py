@@ -110,6 +110,25 @@ def test_report_is_none_without_segment(db) -> None:
     assert measurement_segment_report(db, current_equity_usd={}) is None
 
 
+def test_learning_reliability_segment_counts_late_cash_cost_of_earlier_fill(db, monkeypatch):
+    import ibkr_paper_30d.sleeve_ledger as ledger_module
+    store = SleeveLedgerStore(db)
+    monkeypatch.setattr(ledger_module, "utc_now", lambda: "2026-11-07T22:00:00Z")
+    store.import_model_fill(CapitalSleeve.CONTINUOUS_SLEEVE, {
+        "execution_id_sha256": "e" * 64, "order_ref": "entry-before-segment",
+        "contract_identity_sha256": "f" * 64, "action": "BUY", "quantity": "1",
+        "price": "100", "multiplier": "1", "commission_usd": "0", "authority_event_sha256": ["a" * 64],
+    })
+    _record(db)
+    monkeypatch.setattr(ledger_module, "utc_now", lambda: "2026-11-08T00:00:00Z")
+    store.adjust_model_fill_commission(CapitalSleeve.CONTINUOUS_SLEEVE, execution_id_sha256="e" * 64, effective_commission_usd=Decimal("2"), evidence_sha256="b" * 64)
+    report = measurement_segment_report(db, current_equity_usd={"REGULAR_SLEEVE": Decimal("514.2260692"), "CONTINUOUS_SLEEVE": Decimal("361.215114")})
+    continuous = report["sleeves"]["CONTINUOUS_SLEEVE"]
+    assert continuous["segment_commissions_usd"] == "2"
+    assert continuous["effective_commissions_for_segment_fills_usd"] == "0"
+    assert continuous["segment_prior_fill_fee_adjustments_usd"] == "2"
+
+
 def test_bundle_context_exposes_cumulative_and_segment_results(db) -> None:
     from types import SimpleNamespace
 

@@ -396,7 +396,11 @@ def test_workspace_registry_is_append_only_and_hashed(workspace):
     workspace.write_artifact("memory/b.md", "b", cycle_id="c")
     registry = workspace.paths.registry_path.read_text(encoding="utf-8")
     lines = [line for line in registry.splitlines() if line.strip()]
-    assert len(lines) == 2
+    events = [json.loads(line)["event"] for line in lines]
+    committed = [event for event in events if event["event_type"] == "ARTIFACT_WRITTEN"]
+    prepared = [event for event in events if event["event_type"] == "ARTIFACT_MUTATION_PREPARED"]
+    assert len(committed) == len(prepared) == 2
+    assert {event["transaction_id"] for event in committed} == {event["transaction_id"] for event in prepared}
     previous = None
     for sequence, line in enumerate(lines, start=1):
         record = json.loads(line)

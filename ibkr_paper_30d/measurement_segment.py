@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .persistence import Database
+from .economic_fills import effective_model_fills
 from .repositories import EventRepository
 from .sleeve_ledger import SleeveLedgerStore, authoritative_sleeve_equity
 from .types import new_uuid7
@@ -115,8 +116,21 @@ def measurement_segment_report(
         return None
     start = _parse(segment.get("segment_start_utc"))
     commissions = {sleeve: Decimal("0") for sleeve in SLEEVES}
-    for event in SleeveLedgerStore(db)._events():
-        if event.get("event_type") != "MODEL_FILL_IMPORTED":
+    prior_fill_adjustments = {sleeve: Decimal("0") for sleeve in SLEEVES}
+    effective_commissions = {sleeve: Decimal("0") for sleeve in SLEEVES}
+    pending_fills = {sleeve: 0 for sleeve in SLEEVES}
+    events = SleeveLedgerStore(db)._events()
+    fills = effective_model_fills(events)
+    segment_execution_ids = set()
+    for fill in fills:
+        created = _parse(fill.get("created_at_utc"))
+        sleeve = str(fill.get("sleeve"))
+        if start is not None and created is not None and created >= start and sleeve in effective_commissions:
+            segment_execution_ids.add(fill["execution_id_sha256"])
+            effective_commissions[sleeve] += Decimal(fill["commission_usd"])
+            pending_fills[sleeve] += fill["commission_status"] != "KNOWN"
+    for event in events:
+        if event.get("event_type") not in {"MODEL_FILL_IMPORTED", "MODEL_FILL_COMMISSION_ADJUSTED"}:
             continue
         created = _parse(event.get("created_at_utc"))
         if start is None or created is None or created < start:
@@ -124,7 +138,13 @@ def measurement_segment_report(
         fill = event.get("fill") or {}
         sleeve = str(event.get("sleeve"))
         if sleeve in commissions:
-            commissions[sleeve] += Decimal(str(fill.get("commission_usd") or "0"))
+            if event["event_type"] == "MODEL_FILL_IMPORTED":
+                commissions[sleeve] += Decimal(str(fill.get("commission_usd") or "0"))
+            else:
+                delta = Decimal(str(event.get("commission_delta_usd") or "0"))
+                commissions[sleeve] += delta
+                if str(event.get("execution_id_sha256") or "") not in segment_execution_ids:
+                    prior_fill_adjustments[sleeve] += delta
     sleeves: dict[str, Any] = {}
     segment_total = Decimal("0")
     cumulative_total = Decimal("0")
@@ -147,6 +167,10 @@ def measurement_segment_report(
                 None if current is None else str(current - allocation)
             ),
             "segment_commissions_usd": str(commissions[sleeve]),
+            "segment_commissions_basis": "MODEL_FEES_POSTED_DURING_SEGMENT",
+            "effective_commissions_for_segment_fills_usd": str(effective_commissions[sleeve]),
+            "segment_prior_fill_fee_adjustments_usd": str(prior_fill_adjustments[sleeve]),
+            "commission_pending_fill_count": pending_fills[sleeve],
         }
     return {
         "segment_id": segment.get("segment_id"),

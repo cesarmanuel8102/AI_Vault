@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,9 @@ from .autonomous_execution import AutonomousPaperExecutor, PaperExecutionResult
 from .autonomous_research import AutonomousResearchLoop, CodexAutonomousCLIProvider
 from .provider_consumption import record_provider_attempts
 from .autonomy_bootstrap import AutonomyBootstrapBuilder
+from .autonomy_workspace import WorkspaceViolation
+from .learning_cache import cached_economic_projection, model_evidence_projection
+from .learning_evaluation import build_learning_context, learning_state
 from .canonical import canonical_bytes, sha256_json
 from .continuity_reporting import ContinuityReviewGate
 from .decision_diagnostics import (
@@ -327,10 +331,16 @@ def run_autonomous_cycle(
             context.update(dict(workspace_value))
     if database is not None:
         try:
-            learning_projection = build_economic_learning_projection(database)
-            context["economic_learning"] = learning_projection
+            learning_projection = cached_economic_projection(
+                database, builder=build_economic_learning_projection
+            )
+            context["economic_learning"] = model_evidence_projection(learning_projection)
             context["economic_learning_report"] = build_economic_learning_report(
                 learning_projection
+            )
+            context["learning_evaluation"] = build_learning_context(
+                database, workspace=getattr(toolbox, "workspace", None),
+                bundle=bundle, projection=learning_projection,
             )
             context["economic_feedback_policy"] = build_economic_feedback_policy(
                 learning_projection,
@@ -338,7 +348,13 @@ def run_autonomous_cycle(
                     "autonomous_process_observation"
                 ),
             )
-        except EconomicLearningIntegrityError:
+            context["economic_feedback_policy"]["method_definitions"] = (
+                context["learning_evaluation"]["method_definitions"]
+            )
+            provider.learning_method_definitions = {
+                key: record["definition"] for key, record in learning_state(database)["definitions"].items()
+            }
+        except (EconomicLearningIntegrityError, sqlite3.Error, WorkspaceViolation, OSError):
             raise
         except Exception as exc:
             context["economic_learning"] = {
@@ -347,6 +363,15 @@ def run_autonomous_cycle(
                 "reason_code": "ANALYTICAL_PROJECTION_FAILED",
                 "error_class": type(exc).__name__,
             }
+            context["economic_learning_report"] = build_economic_learning_report(
+                context["economic_learning"]
+            )
+            context["learning_evaluation"] = {
+                "schema": "DAY1_LEARNING_CONTEXT_V1", "status": "UNAVAILABLE",
+                "reason_code": "ANALYTICAL_PROJECTION_FAILED", "error_class": type(exc).__name__,
+                "trials": [], "active_trial_ids": [], "method_definitions": {},
+            }
+            provider.learning_method_definitions = {}
             context["economic_feedback_policy"] = (
                 build_economic_feedback_policy(
                     context["economic_learning"],

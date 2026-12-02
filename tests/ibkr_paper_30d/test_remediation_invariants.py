@@ -13,6 +13,7 @@ from ibkr_paper_30d.broker_writer_capability import describe
 class RecordingSandbox:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.scripts: list[bytes] = []
 
     def run(
         self,
@@ -22,6 +23,7 @@ class RecordingSandbox:
         arguments: tuple[str, ...],
         timeout_seconds: float,
     ) -> dict[str, Any]:
+        self.scripts.append((workspace_root / script_relative).read_bytes())
         self.calls.append(
             {
                 "workspace_root": workspace_root,
@@ -62,9 +64,16 @@ def test_workspace_delegates_script_execution_to_sandbox(
 
     assert result["status"] == "COMPLETED"
     assert result["stdout"] == "sandboxed\n"
+    assert len(sandbox.calls) == 1
+    staged_root = sandbox.calls[0]["workspace_root"]
+    assert staged_root != workspace.paths.root.resolve()
+    assert staged_root.parent == workspace.paths.root.resolve()
+    assert not staged_root.exists()
+    assert sandbox.scripts == [b"print('sandboxed')\n"]
+    assert workspace.read_artifact("tools/probe.py")["content"] == "print('sandboxed')\n"
     assert sandbox.calls == [
         {
-            "workspace_root": (tmp_path / "workspace").resolve(),
+            "workspace_root": staged_root,
             "script_relative": "tools/probe.py",
             "arguments": ("alpha", "beta"),
             "timeout_seconds": 12.0,

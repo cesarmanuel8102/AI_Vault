@@ -716,7 +716,9 @@ class AutonomousStateBuilder:
                 "quantity": str(event.get("quantity") or ""),
                 "cumQty": str(event.get("quantity") or ""),
                 "price": str(event.get("price") or ""),
-                "commission": str(event.get("commission") or "0"),
+                # Effective fees are a reporting projection. The immutable
+                # imported fill must retain the original broker-fill bytes.
+                "commission": str(event.get("original_commission", event.get("commission")) or "0"),
                 "contract": {
                     "conId": contract_id,
                     "symbol": str(event.get("symbol") or ""),
@@ -731,20 +733,35 @@ class AutonomousStateBuilder:
                 str(item.get("event_sha256") or "") for item in matching_authority
             )
             try:
-                self.sleeve_ledger_store.import_model_fill(
-                    sleeve,
-                    {
-                        "execution_id_sha256": fill["execution_id_sha256"],
-                        "order_ref": order_ref,
-                        "contract_identity_sha256": contract_sha,
-                        "action": fill["side"],
-                        "quantity": fill["quantity"],
-                        "price": fill["price"],
-                        "multiplier": fill["contract"]["multiplier"],
-                        "commission_usd": fill["commission"],
-                        "authority_event_sha256": authority_hashes,
-                    },
-                )
+                with self.db.transaction():
+                    self.sleeve_ledger_store.import_model_fill_in_transaction(
+                        sleeve,
+                        {
+                            "execution_id_sha256": fill["execution_id_sha256"],
+                            "order_ref": order_ref,
+                            "contract_identity_sha256": contract_sha,
+                            "action": fill["side"],
+                            "quantity": fill["quantity"],
+                            "price": fill["price"],
+                            "multiplier": fill["contract"]["multiplier"],
+                            "commission_usd": fill["commission"],
+                            "authority_event_sha256": authority_hashes,
+                        },
+                    )
+                    effective_fee = Decimal(str(event.get("commission") or "0"))
+                    original_fee = Decimal(fill["commission"])
+                    if event.get("commission_status") == "KNOWN" and (
+                        original_fee == 0 or effective_fee != original_fee
+                    ):
+                        # A confirmed zero also needs a durable known-cost
+                        # marker. Provenance is the verified broker event's
+                        # payload hash, never an inferred cash discrepancy.
+                        self.sleeve_ledger_store.adjust_model_fill_commission_in_transaction(
+                            sleeve,
+                            execution_id_sha256=fill["execution_id_sha256"],
+                            effective_commission_usd=effective_fee,
+                            evidence_sha256=str(event["commission_evidence_sha256"]),
+                        )
             except SleeveLedgerError as exc:
                 reasons.append(f"MODEL_FILL_IMPORT_FAILED:{contract_id}:{exc}")
         return reasons
@@ -1515,6 +1532,7 @@ class AutonomousStateBuilder:
         information_quality_sleeves = (
             self._durable_information_quality_obligations()
         )
+        sleeve_stagnation = self._durable_candidate_stagnation()
 
         return {
             "schema": "AUTONOMOUS_PROCESS_OBSERVATION_V1",
@@ -1537,6 +1555,8 @@ class AutonomousStateBuilder:
             "consecutive_cycles_with_no_candidates": (
                 consecutive_cycles_with_no_candidates
             ),
+            **({"consecutive_cycles_with_no_candidates_by_sleeve": sleeve_stagnation}
+               if sleeve_stagnation is not None else {}),
             "cycles_without_research_requests": cycles_without_research_requests,
             "largest_position_symbol": largest_position_symbol,
             "largest_position_market_value": str(largest_position_value),
@@ -1548,6 +1568,69 @@ class AutonomousStateBuilder:
                 "sleeves": information_quality_sleeves,
             },
         }
+
+    def _durable_candidate_stagnation(self) -> dict[str, int] | None:
+        """Count ordinary eligible cycles; another sleeve or closed session cannot reset them."""
+        from .research_telemetry import CANDIDATE_PROGRESS_SCOPE
+
+        names = ("REGULAR_SLEEVE", "CONTINUOUS_SLEEVE")
+        counts = {name: 0 for name in names}
+        pending = set(names)
+        scoped_seen = False
+        rows = self.db.execute(
+            "SELECT f.payload_json,f.payload_sha256,t.payload_json,t.payload_sha256,"
+            "b.payload_json,b.payload_sha256 FROM autonomous_research_events f "
+            "JOIN trader_invocations i ON i.invocation_id=f.invocation_id "
+            "AND i.decision_cycle_id=f.decision_cycle_id "
+            "JOIN trader_input_bundles b ON b.bundle_id=i.bundle_id "
+            "LEFT JOIN autonomous_research_events t ON t.invocation_id=f.invocation_id "
+            "AND t.decision_cycle_id=f.decision_cycle_id AND t.event_type='research_telemetry_summary' "
+            "AND t.sequence=(SELECT MAX(sequence) FROM autonomous_research_events "
+            "WHERE invocation_id=f.invocation_id AND decision_cycle_id=f.decision_cycle_id "
+            "AND event_type='research_telemetry_summary') "
+            "WHERE f.event_type='final_outcome' ORDER BY f.sequence DESC"
+        ).fetchall()
+        for final_json, final_hash, telemetry_json, telemetry_hash, bundle_json, bundle_hash in rows:
+            final = self._json_mapping(final_json)
+            telemetry_wrapper = self._json_mapping(telemetry_json)
+            bundle = self._json_mapping(bundle_json)
+            if (final is None or sha256_json(final) != str(final_hash)
+                    or telemetry_wrapper is None or sha256_json(telemetry_wrapper) != str(telemetry_hash)
+                    or bundle is None or sha256_json(bundle) != str(bundle_hash)):
+                return counts  # Unknown attribution cannot inherit the aggregate fallback streak.
+            if final.get("decision") not in {"NO_TRADE", "PROPOSE_TRADE"}:
+                continue
+            telemetry = telemetry_wrapper.get("event") or {}
+            progress = telemetry.get("candidates_generated_by_sleeve")
+            portfolio = bundle.get("multi_sleeve_portfolio") or {}
+            if isinstance(portfolio, Mapping) and portfolio.get("schema") == "MULTI_SLEEVE_PORTFOLIO_V4":
+                scoped_seen = True  # Unknown V4 attribution must not fall back to an aggregate streak.
+            if telemetry.get("candidate_progress_scope") != CANDIDATE_PROGRESS_SCOPE or not isinstance(progress, Mapping):
+                break  # Legacy security-type guesses cannot establish a sleeve's progress.
+            scoped_seen = True
+            progress_status = telemetry.get("candidate_progress_status_by_sleeve") or {}
+            eligibility = portfolio.get("entry_eligibility") or {}
+            for name in tuple(pending):
+                entry = eligibility.get(name) or {}
+                if entry.get("status") != "PASS":
+                    continue
+                if not isinstance(progress_status, Mapping) or progress_status.get(name) != "KNOWN":
+                    pending.remove(name)
+                    continue
+                try:
+                    candidates = int(progress[name])
+                except (KeyError, TypeError, ValueError):
+                    pending.remove(name)
+                    continue
+                if candidates < 0:
+                    pending.remove(name)
+                elif candidates > 0:
+                    pending.remove(name)
+                else:
+                    counts[name] += 1
+            if not pending:
+                break
+        return counts if scoped_seen else None
 
     def _durable_information_quality_obligations(
         self,
@@ -1611,6 +1694,11 @@ class AutonomousStateBuilder:
                             "gap_id": gap.gap_id,
                             "classification": gap.classification,
                             "required_information": gap.required_information,
+                            "instrument_scope": gap.instrument_scope,
+                            "timeframe": gap.timeframe,
+                            "history_depth": gap.history_depth,
+                            "resolution": gap.resolution,
+                            "freshness_requirement": gap.freshness_requirement,
                             "expected_source": gap.expected_source,
                             "retry_trigger": gap.retry_trigger,
                             "impact": gap.unresolved_consequence,
@@ -1622,8 +1710,6 @@ class AutonomousStateBuilder:
                         existing.update(
                             {
                                 "classification": gap.classification,
-                                "required_information": gap.required_information,
-                                "expected_source": gap.expected_source,
                                 "retry_trigger": gap.retry_trigger,
                                 "impact": gap.unresolved_consequence,
                                 "repeated_count": int(

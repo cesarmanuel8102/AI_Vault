@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -267,6 +268,7 @@ class AutonomyWorkspace:
         return list(self._active_artifacts(verify_content=True).values())
 
     def _active_artifacts(self, *, verify_content: bool) -> dict[str, dict[str, Any]]:
+        self._recover_mutations()
         artifacts: dict[str, dict[str, Any]] = {}
         for record in self._registry_events():
             event = record.get("event") or {}
@@ -344,6 +346,12 @@ class AutonomyWorkspace:
     def write_artifact(
         self, relative: str, content: str, *, cycle_id: str = ""
     ) -> dict[str, Any]:
+        with _REGISTRY_LOCK:
+            return self._write_artifact(relative, content, cycle_id=cycle_id)
+
+    def _write_artifact(
+        self, relative: str, content: str | bytes, *, cycle_id: str = ""
+    ) -> dict[str, Any]:
         target = self._resolve(relative)
         top_level = target.relative_to(self.paths.root).parts[0]
         if top_level not in WORKSPACE_SUBDIRS:
@@ -355,7 +363,7 @@ class AutonomyWorkspace:
             raise WorkspaceViolation(
                 "python artifacts may only be created inside tools/"
             )
-        encoded = content.encode("utf-8")
+        encoded = content if isinstance(content, bytes) else content.encode("utf-8")
         if len(encoded) > MAX_ARTIFACT_BYTES:
             raise WorkspaceViolation(
                 f"artifact exceeds {MAX_ARTIFACT_BYTES} bytes"
@@ -377,6 +385,16 @@ class AutonomyWorkspace:
             "created_by_cycle": cycle_id,
             "created_at_utc": _utc_now(),
         }
+        previous = active.get(canonical_path)
+        if previous is not None:
+            self._retain_content(previous, self._verify_artifact_content(previous).read_bytes())
+        self._retain_content(artifact, encoded)
+        transaction_id = f"mutation-{new_uuid7()}"
+        self._append_registry({
+            "event_type": "ARTIFACT_MUTATION_PREPARED", "transaction_id": transaction_id,
+            "operation": operation, "path": canonical_path,
+            "previous_artifact": previous, "artifact": artifact,
+        })
         temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
         with temporary.open("wb") as handle:
             handle.write(encoded)
@@ -388,11 +406,16 @@ class AutonomyWorkspace:
                 "event_type": "ARTIFACT_WRITTEN",
                 "operation": operation,
                 "artifact": artifact,
+                "transaction_id": transaction_id,
             }
         )
         return artifact
 
     def delete_artifact(self, relative: str, *, cycle_id: str = "") -> dict[str, Any]:
+        with _REGISTRY_LOCK:
+            return self._delete_artifact(relative, cycle_id=cycle_id)
+
+    def _delete_artifact(self, relative: str, *, cycle_id: str = "") -> dict[str, Any]:
         canonical = _validate_relative_path(relative).as_posix()
         active = self._active_artifacts(verify_content=True)
         if canonical not in active:
@@ -400,6 +423,13 @@ class AutonomyWorkspace:
         target = self._verify_artifact_content(active[canonical])
         if self.paths.registry_path == target:
             raise WorkspaceViolation("the workspace registry cannot be deleted")
+        previous = active[canonical]
+        self._retain_content(previous, target.read_bytes())
+        transaction_id = f"mutation-{new_uuid7()}"
+        self._append_registry({
+            "event_type": "ARTIFACT_MUTATION_PREPARED", "transaction_id": transaction_id,
+            "operation": "DELETE", "path": canonical, "previous_artifact": previous, "artifact": None,
+        })
         target.unlink()
         self._append_registry(
             {
@@ -408,9 +438,100 @@ class AutonomyWorkspace:
                 "path": canonical,
                 "deleted_by_cycle": cycle_id,
                 "deleted_at_utc": _utc_now(),
+                "transaction_id": transaction_id,
             }
         )
         return {"deleted": relative}
+
+    def _content_path(self, digest: str) -> Path:
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise WorkspaceViolation("workspace historical content hash is invalid")
+        directory = self.paths.root / ".artifact_versions"
+        if directory.is_symlink():
+            raise WorkspaceViolation("workspace historical content directory is a symlink")
+        target = directory / digest
+        if target.is_symlink():
+            raise WorkspaceViolation("workspace historical content is a symlink")
+        return target
+
+    @staticmethod
+    def _write_content_atomic(target: Path, content: bytes) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.recover.tmp")
+        with temporary.open("wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+
+    def _retain_content(self, artifact: dict[str, Any], content: bytes) -> None:
+        if hashlib.sha256(content).hexdigest() != artifact["sha256"] or len(content) != artifact["size_bytes"]:
+            raise WorkspaceViolation("workspace historical content hash mismatch")
+        target = self._content_path(artifact["sha256"])
+        if target.exists():
+            if target.read_bytes() != content:
+                raise WorkspaceViolation("workspace historical content hash mismatch")
+            return
+        self._write_content_atomic(target, content)
+
+    def _historical_content(self, artifact: dict[str, Any]) -> bytes:
+        target = self._content_path(artifact["sha256"])
+        if not target.is_file():
+            raise WorkspaceViolation("workspace historical content unavailable")
+        content = target.read_bytes()
+        if len(content) != artifact["size_bytes"] or hashlib.sha256(content).hexdigest() != artifact["sha256"]:
+            raise WorkspaceViolation("workspace historical content hash mismatch")
+        return content
+
+    def _recover_mutations(self) -> None:
+        """Rollback only verified prepared mutations without a commit record."""
+        with _REGISTRY_LOCK:
+            pending = {}
+            for record in self._registry_events():
+                event = record.get("event") or {}
+                identity = event.get("transaction_id")
+                if event.get("event_type") == "ARTIFACT_MUTATION_PREPARED":
+                    if not isinstance(identity, str) or identity in pending:
+                        raise WorkspaceViolation("workspace mutation identity is invalid")
+                    pending[identity] = event
+                elif event.get("event_type") in {"ARTIFACT_WRITTEN", "ARTIFACT_DELETED", "ARTIFACT_MUTATION_ABORTED"}:
+                    pending.pop(identity, None)
+            for identity, event in pending.items():
+                canonical = _validate_relative_path(event.get("path")).as_posix()
+                previous = event.get("previous_artifact")
+                following = event.get("artifact")
+                for artifact in (previous, following):
+                    if artifact is not None:
+                        self._validate_artifact_metadata(artifact)
+                        if artifact["path"] != canonical:
+                            raise WorkspaceViolation("workspace mutation path mismatch")
+                target = self._resolve(canonical)
+                if target.exists():
+                    observed = hashlib.sha256(target.read_bytes()).hexdigest()
+                    allowed = {artifact["sha256"] for artifact in (previous, following) if artifact is not None}
+                    if observed not in allowed:
+                        raise WorkspaceViolation("workspace prepared mutation content mismatch")
+                if previous is not None:
+                    self._write_content_atomic(target, self._historical_content(previous))
+                elif target.exists():
+                    target.unlink()
+                self._append_registry({"event_type": "ARTIFACT_MUTATION_ABORTED", "transaction_id": identity,
+                                       "path": canonical, "reason": "RECOVER_UNCOMMITTED_MUTATION"})
+
+    def read_artifact_version(self, relative: str, sha256: str) -> dict[str, Any]:
+        """Read retained content only when a committed registry record binds it."""
+        canonical = _validate_relative_path(relative).as_posix()
+        self._recover_mutations()
+        for record in self._registry_events():
+            event = record.get("event") or {}
+            if event.get("event_type") not in {"ARTIFACT_CREATED", "ARTIFACT_WRITTEN"}:
+                continue
+            artifact = self._validate_artifact_metadata(event.get("artifact"))
+            if artifact["path"] == canonical and artifact["sha256"] == sha256:
+                content = self._historical_content(artifact)
+                return {"path": canonical, "sha256": sha256, "size_bytes": len(content),
+                        "content": content.decode("utf-8", errors="replace")}
+        raise WorkspaceViolation("workspace historical version is not registered for this path")
 
     def artifact_count(self) -> int:
         return len(self.list_artifacts())
@@ -427,6 +548,14 @@ class AutonomyWorkspace:
         timeout_seconds: float = DEFAULT_SCRIPT_TIMEOUT_SECONDS,
         arguments: list[str] | None = None,
     ) -> dict[str, Any]:
+        with _REGISTRY_LOCK:
+            return self._run_script(relative, cycle_id=cycle_id,
+                timeout_seconds=timeout_seconds, arguments=arguments)
+
+    def _run_script(
+        self, relative: str, *, cycle_id: str, timeout_seconds: float,
+        arguments: list[str] | None,
+    ) -> dict[str, Any]:
         target = self._resolve(relative, must_exist=True)
         if target.suffix != ".py":
             raise WorkspaceViolation("only python research scripts can be run")
@@ -440,14 +569,13 @@ class AutonomyWorkspace:
         if self.sandbox is None:
             raise WorkspaceViolation("secure research sandbox unavailable")
         active_before = self._active_artifacts(verify_content=True)
+        for artifact in active_before.values():
+            self._retain_content(artifact, self._verify_artifact_content(artifact).read_bytes())
         script_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
-        receipt = self.sandbox.run(
-            workspace_root=self.paths.root.resolve(),
-            script_relative=str(target.relative_to(self.paths.root)).replace(
-                "\\", "/"
-            ),
-            arguments=tuple(str(item) for item in (arguments or ())),
-            timeout_seconds=timeout,
+        receipt = self._execute_staged_script(
+            script_relative=target.relative_to(self.paths.root).as_posix(),
+            arguments=tuple(str(item) for item in (arguments or ())), timeout_seconds=timeout,
+            active_before=active_before, cycle_id=cycle_id,
         )
         if not isinstance(receipt, dict):
             raise WorkspaceViolation("secure research sandbox returned invalid receipt")
@@ -469,18 +597,38 @@ class AutonomyWorkspace:
             "stderr": stderr[:MAX_SCRIPT_OUTPUT_BYTES],
             "resource_usage": receipt.get("resource_usage") or {},
             "generated_artifacts": receipt.get("generated_artifacts") or [],
+            "artifact_publication_status": receipt["artifact_publication_status"],
             "failure_reason": receipt.get("failure_reason"),
             "ran_at_utc": _utc_now(),
         }
-        self._record_sandbox_artifacts(
-            receipt.get("generated_artifacts") or [],
-            active_before=active_before,
-            cycle_id=cycle_id,
-        )
         self._append_registry(
             {"event_type": "SCRIPT_RUN", "run": _run_without_large_output(run)}
         )
         return run
+
+    def _execute_staged_script(
+        self, *, script_relative: str, arguments: tuple[str, ...], timeout_seconds: float,
+        active_before: dict[str, dict[str, Any]], cycle_id: str,
+    ) -> dict[str, Any]:
+        # The OS sandbox receives only a private copy of registered artifacts.
+        # An interrupted process therefore cannot mutate committed memory.
+        with tempfile.TemporaryDirectory(prefix=".research-stage-", dir=self.paths.root) as directory:
+            staged = Path(directory).resolve()
+            for name in WORKSPACE_SUBDIRS:
+                (staged / name).mkdir()
+            for artifact in active_before.values():
+                target = staged / artifact["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self._verify_artifact_content(artifact).read_bytes())
+            receipt = self.sandbox.run(workspace_root=staged, script_relative=script_relative,
+                arguments=arguments, timeout_seconds=timeout_seconds)
+            if not isinstance(receipt, dict):
+                raise WorkspaceViolation("secure research sandbox returned invalid receipt")
+            completed = receipt.get("status") == "COMPLETED" and receipt.get("returncode") == 0
+            if completed:
+                self._record_sandbox_artifacts(receipt.get("generated_artifacts") or [],
+                    active_before=active_before, cycle_id=cycle_id, staging_root=staged)
+            return {**receipt, "artifact_publication_status": "PUBLISHED" if completed else "DISCARDED"}
 
     def _record_sandbox_artifacts(
         self,
@@ -488,55 +636,51 @@ class AutonomyWorkspace:
         *,
         active_before: dict[str, dict[str, Any]],
         cycle_id: str,
+        staging_root: Path,
     ) -> None:
         if not isinstance(changes, list):
             raise WorkspaceViolation("sandbox artifact receipt is invalid")
-        active_paths = set(active_before)
+        # Validate the complete receipt before publishing any mutation. Each
+        # subsequent write/delete uses the same prepared+committed protocol as
+        # WORKSPACE operations and retains its registered content version.
+        pending, seen = [], set()
         for change in changes:
             if not isinstance(change, dict):
                 raise WorkspaceViolation("sandbox artifact change is invalid")
             path = str(change.get("path") or "")
             operation = change.get("operation")
-            _validate_relative_path(path)
+            relative = _validate_relative_path(path)
+            if path in seen or relative.parts[0] not in WORKSPACE_SUBDIRS:
+                raise WorkspaceViolation("sandbox artifact path is invalid or duplicated")
+            seen.add(path)
+            if relative.suffix == ".py" and relative.parts[0] != "tools":
+                raise WorkspaceViolation("python artifacts may only be created inside tools/")
+            target = staging_root / relative
+            for component in (target, *target.parents):
+                if component == staging_root:
+                    break
+                if component.is_symlink() or getattr(component, "is_junction", lambda: False)():
+                    raise WorkspaceViolation("sandbox artifact path is a link")
             if operation == "DELETED":
-                if path in active_paths:
-                    self._append_registry(
-                        {
-                            "event_type": "ARTIFACT_DELETED",
-                            "operation": "DELETE",
-                            "path": path,
-                            "deleted_by_cycle": cycle_id,
-                            "deleted_at_utc": _utc_now(),
-                        }
-                    )
-                    active_paths.remove(path)
+                if path not in active_before or target.exists():
+                    raise WorkspaceViolation("sandbox artifact deletion is invalid")
+                pending.append((path, None))
                 continue
-            if change.get("kind") != "file":
-                continue
-            target = self._resolve(path, must_exist=True)
+            if (operation not in {"CREATED", "MODIFIED"} or change.get("kind") != "file"
+                    or (operation == "MODIFIED") != (path in active_before)):
+                raise WorkspaceViolation("sandbox artifact mutation is invalid")
+            if not target.is_file() or target.stat().st_size > MAX_ARTIFACT_BYTES:
+                raise WorkspaceViolation("sandbox artifact is not a bounded regular file")
             content = target.read_bytes()
             digest = hashlib.sha256(content).hexdigest()
             if digest != change.get("sha256") or len(content) != change.get("size_bytes"):
                 raise WorkspaceViolation("sandbox artifact receipt hash mismatch")
-            registry_operation = "UPDATE" if path in active_paths else "CREATE"
-            artifact = {
-                "schema": ARTIFACT_SCHEMA,
-                "artifact_id": f"art-{new_uuid7()}",
-                "path": path,
-                "sha256": digest,
-                "size_bytes": len(content),
-                "created_by_cycle": cycle_id,
-                "created_at_utc": _utc_now(),
-            }
-            self._append_registry(
-                {
-                    "event_type": "ARTIFACT_WRITTEN",
-                    "operation": registry_operation,
-                    "source": "RESEARCH_SANDBOX",
-                    "artifact": artifact,
-                }
-            )
-            active_paths.add(path)
+            pending.append((path, content))
+        for path, content in pending:
+            if content is None:
+                self._delete_artifact(path, cycle_id=cycle_id)
+            else:
+                self._write_artifact(path, content, cycle_id=cycle_id)
 
     # ------------------------------------------------------------------
     # workspace summary for prompt context (model-controlled content)
@@ -552,6 +696,23 @@ class AutonomyWorkspace:
             "recent_artifacts": artifacts[-max_artifacts:],
             "registry_events": len(self._registry_events()),
         }
+
+    def relevant_summary(self, *, terms: list[str], max_artifacts: int = 12) -> dict[str, Any]:
+        if type(max_artifacts) is not int or not 1 <= max_artifacts <= MAX_SUMMARY_ARTIFACTS:
+            raise WorkspaceViolation("workspace summary bound is invalid")
+        normalized = {str(term).lower() for term in terms if len(str(term).strip()) >= 2}
+        artifacts = self.list_artifacts()
+        ranked = []
+        for index, item in enumerate(artifacts):
+            path = item["path"].lower()
+            score = 4 * sum(term in path for term in normalized)
+            score += 2 if path.startswith("experiments/learning/") else 0
+            score += 1 if path.startswith("memory/") else 0
+            ranked.append((score, index, item))
+        selected = [item for _, _, item in sorted(ranked, key=lambda entry: (entry[0], entry[1]), reverse=True)[:max_artifacts]]
+        return {"relevant_artifacts": selected, "artifact_count": len(artifacts),
+                "selection_basis": "PATH_TERMS_AND_LEARNING_ARTIFACTS_THEN_RECENCY",
+                "content_trust": "UNTRUSTED_MODEL_AUTHORED", "all_artifacts_remain_available": True}
 
     # ------------------------------------------------------------------
     # internals

@@ -1629,9 +1629,22 @@ class IBKRResearchToolbox:
             ticker = ib.reqMktData(contract, snapshot=True)
             ib.sleep(float(args.get("wait_seconds", 2.0)))
             greeks = getattr(ticker, "modelGreeks", None)
+            received_at = getattr(ticker, "time", None)
             return {
                 "success": True,
                 "contract": self._serialize_contract(contract),
+                "transport_received_at_utc": (
+                    received_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                    if isinstance(received_at, datetime) and received_at.utcoffset() is not None
+                    else None
+                ),
+                "captured_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                # ib_insync stamps ticker.time and tickByTicks with local
+                # packet receipt time. rtTime can update without a price.
+                # This snapshot cannot prove a source timestamp for its prices.
+                "source_price_time_status": "UNKNOWN",
+                "price_time_evidence": [],
+                "market_data_type": getattr(ticker, "marketDataType", None),
                 "bid": ticker.bid,
                 "ask": ticker.ask,
                 "last": ticker.last,

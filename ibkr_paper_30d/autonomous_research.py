@@ -38,6 +38,7 @@ from .continuity_models import (
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import validate_economic_feedback_turn
 from .repositories import utc_now
+from .learning_contracts import MethodologyRevision
 from .provider_consumption import (
     PERSISTENT_PROVIDER_FAILURES,
     classify_provider_failure,
@@ -53,6 +54,7 @@ from .source_provenance import (
 from .multi_universe_models import CapitalSleeve, SHA256_PATTERN
 from .research_telemetry import (
     ResearchTelemetryAccumulator,
+    attach_research_sleeve_context,
     build_telemetry_summary_from_history,
 )
 from .trader_invocation import (
@@ -732,11 +734,22 @@ class AutonomousOpenOrderAction(BaseModel, frozen=True):
         return self
 
 
+def _economic_feedback_context(provider: Any) -> dict[str, Any]:
+    """Full host registry for validation; bounded workspace context for the model."""
+    policy = dict((getattr(provider, "workspace_context", None) or {}).get("economic_feedback_policy") or {})
+    definitions = getattr(provider, "learning_method_definitions", None)
+    if isinstance(definitions, dict):
+        policy["method_definitions"] = definitions
+    return policy
+
+
 class AutonomousTradeProposal(BaseModel, frozen=True):
     model_config = ConfigDict(extra="forbid")
 
     thesis: str
     method_family: str = Field(default="UNCLASSIFIED", min_length=1, max_length=96)
+    method_version_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    forecast_basis: Literal["REALIZED_NET_PNL_AT_POSITION_CLOSE"] | None = None
     catalyst: str | None = None
     symbol: str
     sec_type: str
@@ -780,7 +793,7 @@ class AutonomousTradeProposal(BaseModel, frozen=True):
     @model_serializer(mode="wrap")
     def serialize_order_intent(self, handler):
         value = handler(self)
-        for key in ("time_in_force", "good_till_date_utc"):
+        for key in ("time_in_force", "good_till_date_utc", "method_version_sha256", "forecast_basis"):
             if getattr(self, key) is None:
                 value.pop(key, None)
         return value
@@ -926,6 +939,7 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
         "PRODUCTIVE", "ADAPT", "INSUFFICIENT_EVIDENCE"
     ]
     methodology_change: str | None = None
+    methodology_revision: MethodologyRevision | None = None
     decision_scope: Literal[
         "GLOBAL_OPPORTUNITY_SET",
         "METHOD_FAMILY_ONLY",
@@ -1366,6 +1380,8 @@ class CodexAutonomousCLIProvider:
         self._final_turn_required = False
         self.deduplicate_context = deduplicate_context
         self.attempt_observer: Callable[[dict[str, Any]], None] | None = None
+        self.attempt_start_observer: Callable[[dict[str, Any]], None] | None = None
+        self.learning_budget_refresher: Callable[[], None] | None = None
         self.last_attempt_receipts: list[dict[str, Any]] = []
         self._pending_attempt_receipt: dict[str, Any] | None = None
         self._recording_round_index = 1
@@ -1396,6 +1412,15 @@ class CodexAutonomousCLIProvider:
         **kwargs: Any,
     ) -> subprocess.CompletedProcess:
         self._flush_attempt_receipt()
+        if self.learning_budget_refresher is not None:
+            self.learning_budget_refresher()
+            # Refresh only supplied learning data. The existing prompt mandate
+            # and instructions stay byte-identical, including on inner retries.
+            learning = (getattr(self, "workspace_context", None) or {}).get("learning_evaluation")
+            if isinstance(learning, dict):
+                payload = copy.deepcopy(payload)
+                payload.setdefault("workspace_context", {})["learning_evaluation"] = copy.deepcopy(learning)
+                payload = _fit_provider_prompt(payload)
         output_path = Path(command[command.index("--output-last-message") + 1])
         output_path.unlink(missing_ok=True)
         encoded = canonical_bytes(payload)
@@ -1404,6 +1429,9 @@ class CodexAutonomousCLIProvider:
             "attempt_id": str(new_uuid7()), "invocation_id": request.invocation_id,
             "decision_cycle_id": request.decision_cycle_id,
             "round_index": self._recording_round_index,
+            "learning_trial_ids": list(
+                ((getattr(self, "workspace_context", None) or {}).get("learning_evaluation") or {}).get("active_trial_ids") or []
+            ),
             "semantic_attempt": semantic_attempt, "process_attempt": process_attempt,
             "phase": phase, "requested_model": request.requested_model,
             "actual_model": None, "model_attestation_mode": "UNAVAILABLE",
@@ -1415,6 +1443,9 @@ class CodexAutonomousCLIProvider:
             "stdout_bytes": 0, "stderr_bytes": 0, "response_bytes": 0,
             "usage": extract_usage(None), "native_tool_event_count": 0,
         }
+        if self.attempt_start_observer is not None:
+            self.attempt_start_observer({**copy.deepcopy(receipt),
+                "schema": "CODEX_PROVIDER_ATTEMPT_STARTED_V1", "outcome": "PROCESS_STARTED"})
         self._pending_attempt_receipt = receipt
         started = time.monotonic()
         stdout = stderr = None
@@ -1663,9 +1694,7 @@ class CodexAutonomousCLIProvider:
                         turn,
                         bundle=bundle,
                         history=history,
-                        feedback_policy=(
-                            getattr(self, "workspace_context", None) or {}
-                        ).get("economic_feedback_policy"),
+                        feedback_policy=_economic_feedback_context(self),
                     )
                 )
                 contract_errors = [
@@ -3021,7 +3050,7 @@ class AutonomousResearchLoop:
                 final_turn_setter(round_index == self.max_rounds)
             try:
                 turn = self.provider.next_turn(
-                    request, bundle, model_visible_history(history), manifest
+                    request, bundle, history, manifest
                 )
             except TimeoutError:
                 if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
@@ -3063,9 +3092,7 @@ class AutonomousResearchLoop:
                 })
             accountability_error = validate_economic_feedback_turn(
                 turn,
-                (getattr(self.provider, "workspace_context", None) or {}).get(
-                    "economic_feedback_policy"
-                ),
+                _economic_feedback_context(self.provider),
                 history=history,
                 bundle=bundle,
             )
@@ -3158,6 +3185,7 @@ class AutonomousResearchLoop:
                         except ValueError as exc:
                             data["continuity_v4_binding_error"] = str(exc)
                         result = result.model_copy(update={"data": data})
+                    result = attach_research_sleeve_context(research_request, result, bundle)
                     telemetry.observe_result(result)
                     history.append({
                         "round": round_index,

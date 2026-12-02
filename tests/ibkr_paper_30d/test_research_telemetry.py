@@ -19,6 +19,7 @@ from ibkr_paper_30d.research_telemetry import (
     ResearchTelemetryAccumulator,
     build_telemetry_summary_from_history,
     classify_research_depth,
+    attach_research_sleeve_context,
 )
 from ibkr_paper_30d.autonomous_runtime import run_autonomous_cycle
 from ibkr_paper_30d.persistence import Database
@@ -339,3 +340,38 @@ def test_telemetry_summary_is_canonical_serializable():
 
     encoded = json.dumps(summary, sort_keys=True, separators=(",", ":"))
     assert json.loads(encoded)["telemetry_source"] == "SYSTEM_GENERATED"
+
+
+@pytest.mark.parametrize("tool,success,data", [
+    (ResearchTool.QUOTE, False, {"contract": {"symbol": "SPY", "secType": "STK"}}),
+    (ResearchTool.MARKET_SCANNER, True, {"results": [{"contract": {"symbol": "SPY", "secType": "STK"}}]}),
+    (ResearchTool.RESOLVE_CONTRACT, True, {"contracts": [{"symbol": "SPY", "secType": "STK"}]}),
+    (ResearchTool.HISTORICAL_BARS, True, {"contract": {"symbol": "SPY", "secType": "STK"}, "bars": []}),
+])
+def test_reliability_search_mentions_and_failed_results_are_not_candidates(tool, success, data):
+    accumulator = ResearchTelemetryAccumulator()
+    accumulator.observe_result(ResearchResult(
+        request_id="search", tool=tool, success=success, data=data,
+    ))
+    assert accumulator.summary()["candidates_generated"] == 0
+
+
+def test_reliability_usable_candidates_are_deduplicated_and_scoped_by_sleeve():
+    from test_economic_feedback import _v4_bundle
+
+    accumulator = ResearchTelemetryAccumulator()
+    history = []
+    for index, (symbol, sec_type) in enumerate((("SPY", "STK"), ("SPY", "STK"), ("BTC", "CRYPTO"))):
+        result = ResearchResult(
+            request_id=f"history-{index}", tool=ResearchTool.HISTORICAL_BARS, success=True,
+            data={"contract": {"conId": 1 if symbol == "SPY" else 2, "symbol": symbol, "secType": sec_type, "exchange": "SMART" if symbol == "SPY" else "PAXOS"},
+                  "bars": [{"date": "2026-11-27", "close": 100}]},
+        )
+        request = ResearchRequest(request_id=result.request_id, tool=result.tool, arguments={"symbol": symbol}, purpose="Analyze history")
+        result = attach_research_sleeve_context(request, result, _v4_bundle())
+        accumulator.observe_result(result)
+        history.append({"type": "research_result", "payload": result.model_dump(mode="json")})
+    summary = accumulator.summary()
+    assert summary["candidates_generated"] == 2
+    assert summary.get("candidates_generated_by_sleeve") == {"REGULAR_SLEEVE": 1, "CONTINUOUS_SLEEVE": 1}
+    assert build_telemetry_summary_from_history(history).get("candidates_generated_by_sleeve") == summary["candidates_generated_by_sleeve"]

@@ -1633,11 +1633,21 @@ def _persist_completed_cycle(
     feasibility_checks=0,
     economic_accountability=None,
     final_hash_override=None,
+    candidate_counts=None,
+    eligible_sleeves=None,
+    candidate_progress_scope="USABLE_EVIDENCE_BY_SLEEVE_V1",
+    candidate_progress_status=None,
 ):
     cycle_id = f"cycle-observation-{index}"
     invocation_id = f"invocation-observation-{index}"
     bundle_id = f"bundle-observation-{index}"
     bundle_payload = {"decision_cycle_id": cycle_id}
+    if eligible_sleeves is not None:
+        bundle_payload["multi_sleeve_portfolio"] = {
+            "schema": "MULTI_SLEEVE_PORTFOLIO_V4",
+            "entry_eligibility": {name: {"status": "PASS" if name in eligible_sleeves else "BLOCK"}
+                                  for name in ("REGULAR_SLEEVE", "CONTINUOUS_SLEEVE")},
+        }
     invocation_payload = {
         "decision_cycle_id": cycle_id,
         "invocation_id": invocation_id,
@@ -1665,6 +1675,11 @@ def _persist_completed_cycle(
         "feasibility_checks": feasibility_checks,
         "blocked_requests": 0,
     }
+    if candidate_counts is not None:
+        telemetry["candidate_progress_scope"] = candidate_progress_scope
+        telemetry["candidates_generated_by_sleeve"] = candidate_counts
+        if candidate_progress_status is not None:
+            telemetry["candidate_progress_status_by_sleeve"] = candidate_progress_status
     db.execute(
         "INSERT INTO trader_input_bundles(bundle_id,decision_cycle_id,payload_json,"
         "payload_sha256,created_at_utc) VALUES(?,?,?,?,?)",
@@ -1844,6 +1859,37 @@ def _quality_accountability_payload(
         ],
         "aggregate_assessment": "Independent sleeve assessment.",
     }
+
+
+def test_reliability_progress_of_other_sleeve_does_not_mask_stagnation(tmp_path):
+    with Database.open(tmp_path / "independent-stagnation.sqlite3") as db:
+        for index in range(1, 8):
+            _persist_completed_cycle(
+                db, index=index, trigger="SCHEDULED_SCAN", decision="NO_TRADE", accepted=True,
+                symbols=["BTC"], tools=["HISTORICAL_BARS"],
+                candidate_counts={"REGULAR_SLEEVE": 0, "CONTINUOUS_SLEEVE": 1},
+                candidate_progress_scope="USABLE_EVIDENCE_BY_HOST_SLEEVE_V2",
+                candidate_progress_status={"REGULAR_SLEEVE": "KNOWN", "CONTINUOUS_SLEEVE": "KNOWN"},
+                eligible_sleeves=["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"] if index != 4 else ["CONTINUOUS_SLEEVE"],
+            )
+        observation = builder(db, FakeToolbox())._process_observation(
+            positions_snapshot=[], equity=Decimal("1000"),
+        )
+    assert observation.get("consecutive_cycles_with_no_candidates_by_sleeve") == {
+        "REGULAR_SLEEVE": 6, "CONTINUOUS_SLEEVE": 0,
+    }
+
+
+def test_reliability_durable_gap_keeps_original_need_on_legacy_restatement(tmp_path):
+    original = _quality_accountability_payload(regular_gap="fresh-chain")
+    changed = _quality_accountability_payload(regular_gap="fresh-chain")
+    changed["sleeves"][0]["information_gaps"][0]["required_information"] = "Current positions"
+    with Database.open(tmp_path / "gap-contract.sqlite3") as db:
+        for index, payload in enumerate((original, changed), 1):
+            _persist_completed_cycle(db, index=index, trigger="SCHEDULED_SCAN", decision="NO_TRADE",
+                                     accepted=True, symbols=[], tools=[], economic_accountability=payload)
+        state = builder(db, FakeToolbox())._durable_information_quality_obligations()
+    assert state["REGULAR_SLEEVE"]["unresolved_gaps"][0]["required_information"] == "Current executable evidence for fresh-chain."
 
 
 def test_process_observation_projects_repeated_information_gaps_by_sleeve(tmp_path):
@@ -2482,7 +2528,8 @@ def test_authorized_bag_leg_fill_remains_deduplicated_in_ledger(tmp_path):
         assert subject.ledger.project().event_count == 1
 
 
-def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_path):
+@pytest.mark.parametrize("initial_commission,late_commission", [("1.75", None), (None, "1.75"), (None, "0")])
+def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_path, initial_commission, late_commission):
     from ibkr_paper_30d.continuity_schema import install_continuity_schema_v3
     from ibkr_paper_30d.contract_ownership import (
         ContractOwnershipStore,
@@ -2629,7 +2676,7 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
                 "quantity": "4.7",
                 "cumQty": "4.7",
                 "price": "102.22",
-                "commission": "1.75",
+                "commission": initial_commission,
                 "contract": {
                     "conId": contract.con_id,
                     "symbol": "SOL",
@@ -2645,12 +2692,24 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
         subject.contract_ownership_store = ownership
 
         assert subject._import_durable_sleeve_fills() == []
+        initial_import = next(event for event in ledger._events() if event["event_type"] == "MODEL_FILL_IMPORTED")
+        if late_commission is not None:
+            legacy.record_fill({**legacy.canonical_fill_events()[0], "commission": late_commission})
+            assert subject._import_durable_sleeve_fills() == []
+            assert ledger.model_fill_commission_recorded("e" * 64) is True
+            imported = [event for event in ledger._events() if event["event_type"] == "MODEL_FILL_IMPORTED"]
+            assert len(imported) == 1
+            assert imported[0]["fill_sha256"] == initial_import["fill_sha256"]
+            adjustments = [event for event in ledger._events() if event["event_type"] == "MODEL_FILL_COMMISSION_ADJUSTED"]
+            assert len(adjustments) == 1
+            assert adjustments[0]["evidence_sha256"] == sha256_json(legacy._events()[0][-1])
         event_count = ledger.project(sleeve).event_count
         assert subject._import_durable_sleeve_fills() == []
         state = ledger.project(sleeve)
 
-        assert state.balance("USD") == Decimal("17.816")
-        assert state.fees_usd == Decimal("1.75")
+        expected_fee = Decimal(late_commission if late_commission is not None else initial_commission)
+        assert state.balance("USD") == Decimal("19.566") - expected_fee
+        assert state.fees_usd == expected_fee
         assert state.reserved_liability_usd == Decimal("482.60")
         assert state.event_count == event_count
 
@@ -2661,7 +2720,7 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
             {
                 "contract_identity_sha256": contract.sha256,
                 "execution_id_hash": "e" * 64,
-                "commission": "1.75",
+                "commission": str(expected_fee),
             }
         ]
 
@@ -2669,7 +2728,7 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
             {
                 "orderRef": order_ref,
                 "execution_id_hash": "e" * 64,
-                "commission": "1.75",
+                "commission": str(expected_fee),
             }
         ]
         deduplicated = subject._reconciliation_executions(
@@ -2677,6 +2736,9 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
         )
 
         assert deduplicated == recovered
+
+        if late_commission is not None:
+            return
 
         ledger.adjust_model_fill_commission(
             sleeve,

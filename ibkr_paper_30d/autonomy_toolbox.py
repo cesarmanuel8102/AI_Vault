@@ -48,7 +48,7 @@ RESEARCH_INPUT_DIRECTORY = "datasets/research_inputs"
 SANDBOX_WORKSPACE_ROOT = "/workspace"
 NON_RETRYABLE_REPEAT_WINDOW_SECONDS = 6 * 60 * 60
 
-WORKSPACE_OPERATIONS = ("list", "read", "write", "delete", "write_from_research_result")
+WORKSPACE_OPERATIONS = ("list", "read", "read_version", "write", "delete", "write_from_research_result")
 _WORKSPACE_OPERATION_ALIASES = {
     "create": "write",
     "update": "write",
@@ -62,6 +62,7 @@ _WORKSPACE_OPERATION_ALIASES = {
 _WORKSPACE_FIELDS = {
     "list": {"path"},
     "read": {"path", "artifact_id"},
+    "read_version": {"path", "sha256"},
     "write": {"path", "content", "cycle_id"},
     "delete": {"path", "artifact_id", "cycle_id"},
     "write_from_research_result": {"path", "source_request_id", "json_pointer", "cycle_id"},
@@ -702,6 +703,8 @@ class AutonomyToolbox:
                 }
             elif operation == "read":
                 data = dict(self.workspace.read_artifact(str(arguments["path"])))
+            elif operation == "read_version":
+                data = dict(self.workspace.read_artifact_version(str(arguments["path"]), str(arguments["sha256"])))
             elif operation == "write":
                 if "content" not in arguments or not arguments.get("path"):
                     return self._result(

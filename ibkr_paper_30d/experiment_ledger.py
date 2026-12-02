@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from .canonical import canonical_bytes, sha256_json
+from .economic_fills import effective_broker_fills
 from .persistence import Database
 from .repositories import utc_now
 from .types import new_uuid7
@@ -197,8 +198,9 @@ class AutonomousExperimentLedger:
         *,
         execution_hash: str,
         execution_fingerprint: str,
-    ) -> tuple[str, Decimal] | None:
+    ) -> tuple[str, Decimal, bool] | None:
         events, _ = self._events()
+        effective_fills = {str(event["execution_id_hash"]): event for event in effective_broker_fills(events)}
         for event in events:
             if event.get("event_type") != "BROKER_FILL":
                 continue
@@ -206,9 +208,10 @@ class AutonomousExperimentLedger:
             stored_fingerprint = str(event.get("execution_fingerprint") or "")
             if not stored_fingerprint:
                 stored_fingerprint = self._execution_fingerprint(event)
-            if stored_hash == execution_hash or stored_fingerprint == execution_fingerprint:
-                effective = self._effective_commission_for_execution(stored_hash)
-                return stored_hash, effective or Decimal("0")
+            fallback_identity = stored_hash == stored_fingerprint or execution_hash == execution_fingerprint
+            if stored_hash == execution_hash or (fallback_identity and stored_fingerprint == execution_fingerprint):
+                effective = effective_fills[stored_hash]
+                return stored_hash, _d(effective["commission"]), effective["commission_status"] == "KNOWN"
         return None
 
     def record_fill(self, fill: dict[str, Any]) -> str:
@@ -226,8 +229,8 @@ class AutonomousExperimentLedger:
             execution_fingerprint=execution_fingerprint,
         )
         if existing is not None:
-            canonical_execution_hash, existing_commission = existing
-            if commission_known and incoming_commission != existing_commission:
+            canonical_execution_hash, existing_commission, existing_known = existing
+            if commission_known and (incoming_commission != existing_commission or not existing_known):
                 delta = incoming_commission - existing_commission
                 return self.append(
                     "BROKER_COMMISSION_ADJUSTMENT",
@@ -264,6 +267,7 @@ class AutonomousExperimentLedger:
                 "quantity": str(quantity),
                 "price": str(price),
                 "commission": str(commission),
+                "commission_known": commission_known,
                 "execution_id_hash": execution_hash,
                 "execution_fingerprint": execution_fingerprint,
                 "orderRef": str(fill.get("orderRef") or ""),
@@ -303,7 +307,11 @@ class AutonomousExperimentLedger:
         return ids
 
     def canonical_fill_events(self) -> list[dict[str, Any]]:
-        """Return validated BROKER_FILL events in canonical ledger order."""
+        """Return verified fills with effective fees, in original execution order.
+
+        The underlying BROKER_FILL and adjustment events remain unchanged.
+        Missing historical zero fees stay explicitly pending until confirmed.
+        """
 
         events, integrity_reasons = self._events()
         if integrity_reasons:
@@ -311,11 +319,7 @@ class AutonomousExperimentLedger:
                 "AUTONOMOUS_LEDGER_INTEGRITY_ERROR:"
                 + ",".join(integrity_reasons)
             )
-        return [
-            dict(event)
-            for event in events
-            if event.get("event_type") == "BROKER_FILL"
-        ]
+        return effective_broker_fills(events)
 
     def project(self) -> ExperimentLedgerState:
         cash = self.allocation
