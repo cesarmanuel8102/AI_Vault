@@ -75,6 +75,7 @@ class RecoverableProviderInvocationError(RuntimeError):
 def _is_recoverable_provider_failure(
     exc: Exception,
     failure_code: str | None,
+    failure_detail: str | None = None,
 ) -> bool:
     code = str(failure_code or "")
     if code == "TIMEOUT":
@@ -96,6 +97,12 @@ def _is_recoverable_provider_failure(
     if code == "ATTESTATION_PROTOCOL_INCOMPLETE":
         return isinstance(exc, RuntimeError) and str(exc).endswith(
             (":invalid_jsonl", ":actual_model_missing")
+        )
+    if code == "ECONOMIC_ACCOUNTABILITY_INVALID":
+        return (
+            isinstance(exc, RuntimeError)
+            and bool(failure_detail)
+            and str(exc) == str(failure_detail)
         )
     return False
 
@@ -921,10 +928,12 @@ class AutonomousExperimentService:
             )
         except Exception as exc:
             provider_failure_code = getattr(self.provider, "last_failure_code", None)
-            if _is_recoverable_provider_failure(exc, provider_failure_code):
-                provider_failure_detail = getattr(
-                    self.provider, "last_failure_detail", None
-                )
+            provider_failure_detail = getattr(
+                self.provider, "last_failure_detail", None
+            )
+            if _is_recoverable_provider_failure(
+                exc, provider_failure_code, provider_failure_detail
+            ):
                 if provider_failure_code != self._last_recoverable_provider_failure_code:
                     _append_alert(
                         self.db,
@@ -1335,7 +1344,9 @@ class AutonomousExperimentService:
             ):
                 self._start_provider_cooldown(code)
             if not isinstance(exc, RecoverableProviderInvocationError) and (
-                _is_recoverable_provider_failure(exc, code)
+                _is_recoverable_provider_failure(
+                    exc, code, getattr(self.provider, "last_failure_detail", None)
+                )
             ):
                 if code != self._last_recoverable_provider_failure_code:
                     _append_alert(

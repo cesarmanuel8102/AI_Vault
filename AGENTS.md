@@ -4,7 +4,7 @@ These instructions apply to work on `ibkr_paper_30d/`, its tests and Day1 deploy
 
 ## Start here when resuming Day1
 
-Read `docs/superpowers/runbooks/2026-12-01-day1-learning-reliability.md`, then the relevant section of its linked design and plan. Inspect the current branch, HEAD, worktree status and the actual local deployment receipts. Resume from committed evidence and any task ledger; do not repeat completed implementation because a conversation was compacted.
+Read `docs/superpowers/runbooks/2026-12-02-day1-local-learning-integration.md`, then `docs/superpowers/runbooks/2026-12-01-day1-learning-reliability.md` and only the relevant linked design/plan sections. Inspect the current branch, HEAD, worktree status and the actual local deployment receipts. Resume from committed evidence and any task ledger; do not repeat completed implementation because a conversation was compacted.
 
 ## Owner decision that must survive context loss
 

@@ -47,6 +47,7 @@ _SAFE_INPUT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 RESEARCH_INPUT_DIRECTORY = "datasets/research_inputs"
 SANDBOX_WORKSPACE_ROOT = "/workspace"
 NON_RETRYABLE_REPEAT_WINDOW_SECONDS = 6 * 60 * 60
+MAX_WORKSPACE_LIST_ARTIFACTS = 40
 
 WORKSPACE_OPERATIONS = ("list", "read", "read_version", "write", "delete", "write_from_research_result")
 _WORKSPACE_OPERATION_ALIASES = {
@@ -697,9 +698,29 @@ class AutonomyToolbox:
                     )
                 arguments["path"] = match
             if operation == "list":
+                artifacts = self.workspace.list_artifacts()
+                requested_path = str(arguments.get("path") or "").replace("\\", "/")
+                requested_path = requested_path.strip("/")
+                if requested_path:
+                    directory_prefix = requested_path + "/"
+                    artifacts = [
+                        item
+                        for item in artifacts
+                        if item["path"] == requested_path
+                        or item["path"].startswith(directory_prefix)
+                    ]
+                matching_artifact_count = len(artifacts)
+                artifacts = artifacts[-MAX_WORKSPACE_LIST_ARTIFACTS:]
+                summary = self.workspace.summary()
+                summary["artifact_count"] = matching_artifact_count
+                summary["returned_artifact_count"] = len(artifacts)
+                summary["result_truncated"] = (
+                    matching_artifact_count > len(artifacts)
+                )
+                summary["recent_artifacts"] = artifacts
                 data = {
-                    "artifacts": self.workspace.list_artifacts(),
-                    "summary": self.workspace.summary(),
+                    "artifacts": artifacts,
+                    "summary": summary,
                 }
             elif operation == "read":
                 data = dict(self.workspace.read_artifact(str(arguments["path"])))
