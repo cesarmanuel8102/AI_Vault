@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -108,6 +109,7 @@ def research_sleeve_context(data: Mapping[str, Any], bundle: Any) -> dict[str, A
     context: dict[str, Any] = {
         "schema": HOST_SLEEVE_CONTEXT_SCHEMA, "status": "UNKNOWN", "capital_sleeve": None,
         "eligible_sleeves": [], "family_sha256": [], "contract_sha256": sha256_json(dict(contract)),
+        "decision_cycle_id": bundle.get("decision_cycle_id") if isinstance(bundle, Mapping) else getattr(bundle, "decision_cycle_id", None),
     }
     if not identifiable_contract(contract):
         return context
@@ -153,6 +155,52 @@ def research_sleeve_context(data: Mapping[str, Any], bundle: Any) -> dict[str, A
     elif sleeves:
         context["status"] = "AMBIGUOUS"
     return context
+
+
+def script_stdout_status(data: Mapping[str, Any]) -> str:
+    stdout = str(data.get("stdout") or "").strip()
+    try:
+        output = json.loads(stdout)
+    except (ValueError, TypeError):
+        return stdout.upper() if len(stdout) <= 32 else ""
+    if isinstance(output, Mapping):
+        return str(output.get("status") or "").strip().upper()
+    return ""
+
+
+def usable_script_output(data: Mapping[str, Any]) -> bool:
+    if data.get("status") != "COMPLETED" or data.get("returncode") != 0:
+        return False
+    if script_stdout_status(data) in {"NO_DATA", "INCONCLUSIVE", "FAILED", "ERROR", "BLOCKED"}:
+        return False
+    if str(data.get("stdout") or "").strip():
+        return True
+    return any(
+        isinstance(item, Mapping) and item.get("kind") == "file"
+        and item.get("operation") in {"CREATED", "MODIFIED"}
+        and isinstance(item.get("size_bytes"), int) and item["size_bytes"] > 0
+        for item in data.get("generated_artifacts") or ()
+    )
+
+
+def common_input_contract(results: list[Mapping[str, Any]], bundle: Any) -> Mapping[str, Any] | None:
+    """Recover a shared contract only from host-attributed inputs of this cycle."""
+    common = None
+    for result in results:
+        document = result.get("data")
+        if result.get("success") is not True or not isinstance(document, Mapping):
+            return None
+        if result.get("tool") == "RUN_RESEARCH_SCRIPT" and not usable_script_output(document):
+            return None
+        contract = evidence_contract(document)
+        current = research_sleeve_context(document, bundle)
+        if (not current["decision_cycle_id"] or current["status"] != "RESOLVED"
+                or current != document.get("host_sleeve_context") or not contract.get("symbol")):
+            return None
+        if common is not None and common != contract:
+            return None
+        common = contract
+    return common
 
 
 def attach_research_sleeve_context(request: Any, result: Any, bundle: Any) -> Any:

@@ -37,6 +37,7 @@ from .autonomous_research import (
 from .autonomy_workspace import AutonomyWorkspace
 from .source_provenance import tolerant_sha256
 from .redaction import redact_text
+from .research_telemetry import common_input_contract
 from .trader_invocation import TraderDecision, TraderInputBundle
 
 QUANTCONNECT_TIMEOUT_SECONDS = 120.0
@@ -123,16 +124,19 @@ def _canonical_arguments(
     return canonical, None
 
 
-def _research_result_data(history: list[dict[str, Any]] | None, request_id: str) -> Any:
-    for event in reversed(history or ()):
+def _successful_research_result(history: list[dict[str, Any]] | None, request_id: str) -> dict[str, Any]:
+    matches = []
+    for event in history or ():
         if event.get("type") != "research_result":
             continue
         payload = event.get("payload") or {}
         if isinstance(payload.get("result"), dict):
             payload = payload["result"]
-        if str(payload.get("request_id") or "") == request_id and payload.get("success"):
-            return payload.get("data")
-    raise LookupError(request_id)
+        if str(payload.get("request_id") or "") == request_id:
+            matches.append(payload)
+    if len(matches) != 1 or matches[0].get("success") is not True:
+        raise LookupError(request_id)
+    return matches[0]
 
 
 def _json_pointer(document: Any, pointer: str) -> Any:
@@ -605,7 +609,7 @@ class AutonomyToolbox:
         if request.tool == ResearchTool.WORKSPACE:
             result = self._workspace(request, history)
         elif request.tool == ResearchTool.RUN_RESEARCH_SCRIPT:
-            result = self._run_script(request, history)
+            result = self._run_script(request, bundle, history)
         else:
             data = self.quantconnect.execute(dict(request.arguments or {}))
             data.setdefault("available", data.get("status") == "RUNTIME_AVAILABLE")
@@ -757,7 +761,7 @@ class AutonomyToolbox:
                         success=False,
                     )
                 try:
-                    document = _research_result_data(history, source)
+                    document = _successful_research_result(history, source).get("data")
                 except LookupError:
                     return self._result(request, self._input_not_found(tool, operation, [source]), success=False)
                 try:
@@ -804,7 +808,7 @@ class AutonomyToolbox:
         )
 
     def _run_script(
-        self, request: ResearchRequest, history: list[dict[str, Any]] | None
+        self, request: ResearchRequest, bundle: Any, history: list[dict[str, Any]] | None
     ) -> ResearchResult:
         tool = ResearchTool.RUN_RESEARCH_SCRIPT
         arguments, conflict = _canonical_arguments(
@@ -847,19 +851,21 @@ class AutonomyToolbox:
         input_request_ids = [str(item) for item in raw_inputs]
         cycle_id = str(arguments.get("cycle_id", ""))
         missing = []
-        documents = []
+        input_results = []
         for request_id in input_request_ids:
             if not _SAFE_INPUT_ID.fullmatch(request_id):
                 missing.append(request_id)
                 continue
             try:
-                documents.append((request_id, _research_result_data(history, request_id)))
+                input_results.append(_successful_research_result(history, request_id))
             except LookupError:
                 missing.append(request_id)
         if missing:
             return self._result(request, self._input_not_found(tool, "RUN", missing), success=False)
         try:
-            for request_id, document in documents:
+            for result in input_results:
+                request_id = result["request_id"]
+                document = result.get("data")
                 relative = f"{RESEARCH_INPUT_DIRECTORY}/{request_id}.json"
                 self.workspace.write_artifact(
                     relative, json.dumps(document, sort_keys=True, default=str), cycle_id=cycle_id
@@ -882,7 +888,12 @@ class AutonomyToolbox:
             )
         data = dict(run)
         success = run.get("status") == "COMPLETED"
-        if not success:
+        if success:
+            data["input_request_ids"] = input_request_ids
+            contract = common_input_contract(input_results, bundle)
+            if contract is not None:
+                data["contract"] = dict(contract)
+        else:
             data.update(
                 {
                     "tool": tool.value,

@@ -7,12 +7,17 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 import ibkr_paper_30d.autonomous_service as service_module
+from ibkr_paper_30d.autonomous_research import (
+    CodexAutonomousCLIProvider,
+    ProviderOutputContractError,
+)
 from ibkr_paper_30d.autonomous_service import (
     AutonomousExperimentService,
     AutonomousServiceError,
@@ -1238,12 +1243,23 @@ def test_exhausted_economic_accountability_repair_is_recoverable():
     )
 
     assert _is_recoverable_provider_failure(
-        RuntimeError(message), "ECONOMIC_ACCOUNTABILITY_INVALID", message
+        ProviderOutputContractError(message), "ECONOMIC_ACCOUNTABILITY_INVALID", message
     ) is True
     assert _is_recoverable_provider_failure(
         sqlite3.DatabaseError("structural persistence failure"),
         "ECONOMIC_ACCOUNTABILITY_INVALID",
         message,
+    ) is False
+
+
+def test_unrelated_runtime_error_with_matching_contract_metadata_is_fatal():
+    detail = "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH; ECONOMIC_ACCOUNTABILITY_REQUIRED"
+
+    assert _is_recoverable_provider_failure(
+        RuntimeError(detail), "CONTINUITY_OUTPUT_INVALID", detail,
+    ) is False
+    assert _is_recoverable_provider_failure(
+        ProviderOutputContractError(detail), "CONTINUITY_OUTPUT_INVALID", "different detail",
     ) is False
 
 
@@ -2679,6 +2695,81 @@ def test_run_forever_survives_recoverable_provider_failure(tmp_path, monkeypatch
 
     assert completed == 3
     assert failure_count[0] == 0
+
+
+def test_run_forever_recovers_after_both_output_contracts_are_rejected(
+    tmp_path, monkeypatch, continuity_plan_factory
+):
+    from test_autonomous_codex_provider import _consumption_response
+    from test_economic_feedback import _accountability, _v4_bundle
+
+    monkeypatch.setenv("IBKR_AUTONOMY_WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    malformed_cycle = _v4_bundle().model_copy(update={
+        "decision_cycle_id": "cycle-malformed",
+        "open_orders_snapshot": [{
+            "orderRef": "order-78", "orderId": 78, "permId": 225256222, "clientId": 17,
+        }],
+    })
+    valid_cycle = malformed_cycle.model_copy(update={"decision_cycle_id": "cycle-valid"})
+    bundles = iter((malformed_cycle, valid_cycle))
+    clock = Clock()
+
+    def runner(command, **kwargs):
+        request = json.loads(kwargs["input"])["request"]
+        response = _consumption_response(command)
+        output = Path(command[command.index("--output-last-message") + 1])
+        raw = json.loads(output.read_text(encoding="utf-8"))
+        if request["decision_cycle_id"] == "cycle-malformed":
+            raw["continuity_plan"] = continuity_plan_factory(
+                decision_cycle_id=request["decision_cycle_id"],
+                invocation_id=request["invocation_id"],
+                input_bundle_sha256=request["input_bundle_sha256"],
+                created_by_model=request["actual_model"],
+                model_attestation_sha256="f" * 64,
+            ).model_dump(mode="json")
+        else:
+            raw["economic_accountability"] = _accountability().model_dump(mode="json")
+            service.stop()
+        output.write_text(json.dumps(raw), encoding="utf-8")
+        return response
+
+    with Database.open(tmp_path / "combined-provider-contracts.sqlite3") as db:
+        service = AutonomousExperimentService(
+            db,
+            experiment_start_utc=datetime(2026, 11, 27, tzinfo=timezone.utc),
+            execute_paper=False,
+            toolbox=SimpleNamespace(manifest=lambda: []),
+            provider=CodexAutonomousCLIProvider(runner=runner, codex_executable="offline-codex"),
+            executor=StubExecutor(),
+            runtime_market_gate=PassGate(),
+            runtime_auditor_gate=PassGate(),
+            sleep=clock.sleep,
+            monotonic=clock.monotonic,
+        )
+        builder = SimpleNamespace(build=lambda trigger: next(bundles))
+        monkeypatch.setattr(service, "_builder", lambda: builder)
+
+        service.run_forever()
+
+        attempts = [tuple(row) for row in db.execute(
+            "SELECT decision_cycle_id, json_extract(payload_json, '$.outcome') "
+            "FROM autonomous_research_events WHERE event_type='provider_attempt' ORDER BY sequence"
+        )]
+        assert attempts == [("cycle-malformed", "REJECTED")] * 3 + [("cycle-valid", "VALIDATED")]
+        decisions = [tuple(row) for row in db.execute(
+            "SELECT decision_cycle_id, accepted, json_extract(payload_json, '$.decision') "
+            "FROM trader_results"
+        )]
+        assert decisions == [("cycle-valid", 1, "NO_TRADE")]
+        failure = json.loads(db.execute(
+            "SELECT payload_json FROM alerts WHERE event_type='AUTONOMOUS_PROVIDER_FAILURE_OBSERVATION'"
+        ).fetchone()[0])
+        assert failure["provider_failure_code"] == "CONTINUITY_OUTPUT_INVALID"
+        assert failure["provider_failure_detail"] == (
+            "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH; ECONOMIC_ACCOUNTABILITY_REQUIRED"
+        )
+        assert _alert_count(db, "RECOVERABLE_RUNTIME_ERROR") == 1
+        assert _alert_count(db, "FATAL_RUNTIME_ERROR") == 0
 
 
 def test_run_forever_deduplicates_recoverable_provider_failure_alerts(
