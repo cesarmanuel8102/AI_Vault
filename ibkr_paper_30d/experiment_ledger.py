@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from .canonical import canonical_bytes, sha256_json
-from .economic_fills import effective_broker_fills
+from .economic_fills import broker_events_with_fee_deltas, effective_broker_fills
 from .persistence import Database
 from .repositories import utc_now
 from .types import new_uuid7
@@ -156,17 +156,10 @@ class AutonomousExperimentLedger:
 
     def _effective_commission_for_execution(self, execution_hash: str) -> Decimal | None:
         events, _ = self._events()
-        found = False
-        total = Decimal("0")
-        for event in events:
-            if str(event.get("execution_id_hash") or "") != execution_hash:
-                continue
-            if event.get("event_type") == "BROKER_FILL":
-                found = True
-                total += max(_d(event.get("commission")), Decimal("0"))
-            elif event.get("event_type") == "BROKER_COMMISSION_ADJUSTMENT":
-                total += _d(event.get("commission_delta"))
-        return total if found else None
+        for fill in effective_broker_fills(events):
+            if fill["execution_id_hash"] == execution_hash:
+                return _d(fill["commission"])
+        return None
 
     @staticmethod
     def _execution_fingerprint(fill: dict[str, Any]) -> str:
@@ -198,7 +191,7 @@ class AutonomousExperimentLedger:
         *,
         execution_hash: str,
         execution_fingerprint: str,
-    ) -> tuple[str, Decimal, bool] | None:
+    ) -> tuple[str, Decimal, bool, Decimal] | None:
         events, _ = self._events()
         effective_fills = {str(event["execution_id_hash"]): event for event in effective_broker_fills(events)}
         for event in events:
@@ -211,7 +204,16 @@ class AutonomousExperimentLedger:
             fallback_identity = stored_hash == stored_fingerprint or execution_hash == execution_fingerprint
             if stored_hash == execution_hash or (fallback_identity and stored_fingerprint == execution_fingerprint):
                 effective = effective_fills[stored_hash]
-                return stored_hash, _d(effective["commission"]), effective["commission_status"] == "KNOWN"
+                recorded = next((
+                    adjustment["effective_commission"]
+                    for adjustment in reversed(events)
+                    if adjustment.get("event_type") == "BROKER_COMMISSION_ADJUSTMENT"
+                    and adjustment.get("execution_id_hash") == stored_hash
+                ), event.get("commission"))
+                return (
+                    stored_hash, _d(effective["commission"]),
+                    effective["commission_status"] == "KNOWN", _d(recorded),
+                )
         return None
 
     def record_fill(self, fill: dict[str, Any]) -> str:
@@ -229,15 +231,19 @@ class AutonomousExperimentLedger:
             execution_fingerprint=execution_fingerprint,
         )
         if existing is not None:
-            canonical_execution_hash, existing_commission, existing_known = existing
+            canonical_execution_hash, existing_commission, existing_known, recorded_commission = existing
+            currency = str(fill.get("commission_currency") or "").upper()
+            if incoming_commission == 0 and existing_commission > 0 and currency != "USD":
+                return f"duplicate:{canonical_execution_hash}"
             if commission_known and (incoming_commission != existing_commission or not existing_known):
-                delta = incoming_commission - existing_commission
+                delta = incoming_commission - recorded_commission
                 return self.append(
                     "BROKER_COMMISSION_ADJUSTMENT",
                     {
                         "execution_id_hash": canonical_execution_hash,
                         "commission_delta": str(delta),
                         "effective_commission": str(incoming_commission),
+                        **({"commission_currency": currency} if currency == "USD" else {}),
                     },
                 )
             return f"duplicate:{canonical_execution_hash}"
@@ -338,7 +344,7 @@ class AutonomousExperimentLedger:
 
         events, integrity_reasons = self._events()
         reasons.extend(integrity_reasons)
-        for event in events:
+        for event, fee_delta in broker_events_with_fee_deltas(events):
             event_type = event.get("event_type")
             if event_type == "BROKER_FILL":
                 contract_id = int(event.get("contract_id") or 0)
@@ -393,10 +399,9 @@ class AutonomousExperimentLedger:
                 if slot["quantity"] == 0:
                     positions.pop(contract_id, None)
                     marks.pop(contract_id, None)
-            elif event_type == "BROKER_COMMISSION_ADJUSTMENT":
-                delta = _d(event.get("commission_delta"))
-                cash -= delta
-                fees += delta
+            elif fee_delta is not None:
+                cash -= fee_delta
+                fees += fee_delta
                 if fees < 0:
                     reasons.append("INVALID_COMMISSION_ADJUSTMENT")
             elif event_type == "MARK":

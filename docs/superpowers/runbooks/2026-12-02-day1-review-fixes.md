@@ -82,3 +82,9 @@ Before reactivation, use the adoption checklist for the final corrected SHA. Ver
 The sleeve streak query used to load all historical joined input bundles before applying its stopping conditions. On the verified Windows backup containing 5,262 final outcomes, the buffered query exceeded a 12-second measurement limit. The streaming implementation ran the same streak calculation on that backup in 0.016 seconds. It preserves newest-first ordering, the existing hash checks, and each sleeve's completion conditions. It makes no database schema or policy changes.
 
 The Windows regression uses SQLite's progress handler to expose eager loading deterministically. The focused state, learning and kernel tests passed 97 cases. Operational adoption requires the same exact-commit sync and release checks described above. Confirm a completed cycle and a terminal provider outcome after launch before reporting agent readiness.
+
+## Follow-up for replay of historical commission reports
+
+The historical execution reader could serialize an empty commission report as zero. A legacy zero adjustment without validated USD commission provenance now leaves the previous positive fee in effect. The original events remain intact and their recorded arithmetic is checked separately from the applied cash delta. An authenticated zero correction and a zero confirmation for a previously missing fee retain their own behavior. Existing fresh reconciliation and sleeve fee conflict checks remain in force.
+
+The Windows regression reproduced the positive-to-zero legacy conflict in both the ledger projection and the sleeve import. In a verified December 2 rehearsal copy, the two SOL fills retained their USD 1.75 fees, the import returned no reasons, and the sleeve event count remained 5,847. Focused Windows validation passed 101 tests with zero failures or skips. The latency fix is an ancestor of this revision.

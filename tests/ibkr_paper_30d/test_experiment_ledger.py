@@ -90,6 +90,27 @@ def test_learning_reliability_zero_fee_confirmation_resolves_missing_fee(tmp_pat
         assert ledger.project().fees == Decimal("0")
 
 
+def test_legacy_unbound_zero_cannot_replace_paid_fee(tmp_path):
+    with Database.open(tmp_path / "ledger.sqlite3") as db:
+        ledger = AutonomousExperimentLedger(db)
+        entry = fill("paper-fee", "BUY", "100", multiplier="1", commission="1.75")
+        ledger.record_fill(entry)
+        ledger.append("BROKER_COMMISSION_ADJUSTMENT", {
+            "execution_id_hash": "paper-fee",
+            "commission_delta": "-1.75",
+            "effective_commission": "0.0",
+        })
+        assert ledger.canonical_fill_events()[0]["commission"] == "1.75"
+        assert ledger.project().fees == Decimal("1.75")
+        assert ledger.project().event_count == 2
+        assert ledger.record_fill({**entry, "commission": "0"}).startswith("duplicate:")
+
+        ledger.record_fill({**entry, "commission": "0", "commission_currency": "USD"})
+        assert Decimal(ledger.canonical_fill_events()[0]["commission"]) == 0
+        assert ledger.project().fees == 0
+        assert ledger.project().event_count == 3
+
+
 def test_execution_hash_deduplicates_delayed_fill_reconciliation(tmp_path):
     with Database.open(tmp_path / "ledger.sqlite3") as db:
         ledger = AutonomousExperimentLedger(db)

@@ -2560,8 +2560,13 @@ def test_authorized_bag_leg_fill_remains_deduplicated_in_ledger(tmp_path):
         assert subject.ledger.project().event_count == 1
 
 
-@pytest.mark.parametrize("initial_commission,late_commission", [("1.75", None), (None, "1.75"), (None, "0")])
-def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_path, initial_commission, late_commission):
+@pytest.mark.parametrize(
+    ("initial_commission", "late_commission", "legacy_zero"),
+    [("1.75", None, False), (None, "1.75", False), (None, "0", False), ("1.75", None, True)],
+)
+def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(
+    tmp_path, initial_commission, late_commission, legacy_zero,
+):
     from ibkr_paper_30d.continuity_schema import install_continuity_schema_v3
     from ibkr_paper_30d.contract_ownership import (
         ContractOwnershipStore,
@@ -2735,6 +2740,12 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(tmp_pat
             adjustments = [event for event in ledger._events() if event["event_type"] == "MODEL_FILL_COMMISSION_ADJUSTED"]
             assert len(adjustments) == 1
             assert adjustments[0]["evidence_sha256"] == sha256_json(legacy._events()[0][-1])
+        if legacy_zero:
+            legacy.append("BROKER_COMMISSION_ADJUSTMENT", {
+                "execution_id_hash": "e" * 64,
+                "commission_delta": "-1.75",
+                "effective_commission": "0.0",
+            })
         event_count = ledger.project(sleeve).event_count
         assert subject._import_durable_sleeve_fills() == []
         state = ledger.project(sleeve)
