@@ -7,6 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from ibkr_paper_30d import economic_feedback
 from ibkr_paper_30d.autonomous_research import (
     AutonomousPositionAction,
     AutonomousTradeProposal,
@@ -1252,6 +1253,63 @@ def test_active_v4_enforces_quality_when_learning_projection_is_unavailable():
     assert validate_economic_feedback_turn(
         turn, policy, bundle=_v4_bundle()
     ) == "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
+
+
+@pytest.mark.parametrize("has_matching_attempt", [True, False])
+def test_no_trade_uses_host_closed_gate_and_keeps_context_out_of_acquisition(has_matching_attempt):
+    bundle = _v4_bundle(regular_status="BLOCK")
+    base = _accountability()
+    market = "bundle:market_data_snapshot"
+    entry = "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+    gap = _gap("TEMPORARILY_UNAVAILABLE")
+    regular = base.sleeves[0].model_copy(update={
+        "availability": "CLOSED",
+        "decision_scope": "SESSION_UNAVAILABLE",
+        "primary_sources_used": [market],
+        "information_gaps": [gap.model_copy(update={
+            "acquisition_attempt_refs": [market],
+            "observed_failure_codes": ["MARKET_SESSION_NOT_REGULAR", "MARKET_SESSION_AFTER_HOURS"],
+        })],
+    })
+    continuous = base.sleeves[1].model_copy(update={
+        "primary_sources_used": ["current-news"],
+        "information_gaps": [gap.model_copy(update={
+            "gap_id": "btc-history",
+            "required_information": "Independent BTC observations.",
+            "expected_source": "IBKR.",
+            "instrument_scope": "BTC",
+            "history_depth": "Several independent episodes.",
+            "resolution": "Chronological study.",
+            "acquisition_attempt_refs": ["btc-bars", "current-news"] if has_matching_attempt else ["current-news"],
+        })],
+    })
+    news = _host_scope_result("current-news", symbol="BTC", sleeve=CapitalSleeve.CONTINUOUS_SLEEVE)
+    news["payload"]["tool"] = "NEWS_SEARCH"
+    history = [news, _host_scope_result("btc-bars", symbol="BTC", sleeve=CapitalSleeve.CONTINUOUS_SLEEVE)]
+    turn = _no_trade(base.model_copy(update={"sleeves": [regular, continuous]}))
+    policy = {"prior_information_obligations": {"sleeves": {"CONTINUOUS_SLEEVE": {"unresolved_gaps": [{
+        "gap_id": "btc-history", "classification": "TEMPORARILY_UNAVAILABLE",
+        "required_information": "Recent BTC historical bars.", "instrument_scope": "BTC",
+        "expected_source": "IBKR historical bars.", "resolution": "Hourly bars",
+    }]}}}}
+    normalized = economic_feedback.normalize_no_trade_gap_evidence(
+        turn, history=history, bundle=bundle, policy=policy
+    )
+
+    closed, active = normalized.economic_accountability.sleeves
+    assert closed.information_gaps[0].acquisition_attempt_refs == [entry]
+    assert closed.information_gaps[0].observed_failure_codes == ["FAMILY_SESSION_CLOSED"]
+    assert active.primary_sources_used == ["current-news"]
+    assert active.information_gaps[0].required_information == "Recent BTC historical bars."
+    if has_matching_attempt:
+        assert active.information_gaps[0].acquisition_attempt_refs == ["btc-bars"]
+        assert validate_economic_feedback_turn(normalized, policy, history=history, bundle=bundle) is None
+    else:
+        assert active.information_gaps[0].acquisition_attempt_refs == ["current-news"]
+        assert validate_economic_feedback_turn(normalized, policy, history=history, bundle=bundle) == (
+            "INFORMATION_GAP_EVIDENCE_UNRELATED:CONTINUOUS_SLEEVE:current-news"
+        )
+    assert normalized.decision is turn.decision
 
 
 def test_method_assessment_requires_nonempty_host_evidence_refs():

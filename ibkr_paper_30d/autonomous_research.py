@@ -39,6 +39,7 @@ from .continuity_models import (
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import (
     downgrade_unsupported_no_trade_after_cost_claims,
+    normalize_no_trade_gap_evidence,
     validate_economic_feedback_turn,
 )
 from .repositories import utc_now
@@ -1701,12 +1702,16 @@ class CodexAutonomousCLIProvider:
                     request=request,
                     bundle=bundle,
                 )
+                feedback_policy = _economic_feedback_context(self)
+                turn = normalize_no_trade_gap_evidence(
+                    turn, history=history, bundle=bundle, policy=feedback_policy
+                )
                 accountability_error = (
                     AutonomousResearchLoop._validate_economic_accountability_turn(
                         turn,
                         bundle=bundle,
                         history=history,
-                        feedback_policy=_economic_feedback_context(self),
+                        feedback_policy=feedback_policy,
                     )
                 )
                 if accountability_error is not None:
@@ -1722,7 +1727,7 @@ class CodexAutonomousCLIProvider:
                                 turn,
                                 bundle=bundle,
                                 history=history,
-                                feedback_policy=_economic_feedback_context(self),
+                                feedback_policy=feedback_policy,
                             )
                         )
                 contract_errors = [

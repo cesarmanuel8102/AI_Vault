@@ -95,6 +95,12 @@ On December 3 the debit-vertical cycle resolved exact legs, then reached its las
 
 The technical BAG directive now sequences option-chain discovery, quotes that qualify the exact legs, the full-order what-if, and the final decision. The repair instructions distinguish proof of a claim from a recorded acquisition attempt and require failure codes from the cited source. The ordinary economic objective, writer, eligibility, evidence checks, time budgets and risk limits remain unchanged.
 
+### Replay of rejected no-action decisions
+
+The November 29 7:04 p.m. ET decision passed the previous economic validator and fails the current one because a passing sleeve eligibility snapshot was cited as an acquisition of market evidence. That rejection remains required. A separate December 3 6:08 p.m. ET cycle cited the combined market snapshot for the regular closure, put correctly scoped news context alongside direct historical retrieval, and paraphrased a durable gap in a way that dropped its original acquisition requirements.
+
+The no-action response now uses the host's own same-sleeve closure receipt, carries forward a paraphrased open gap's original requirements, and keeps recorded news or cost context out of the acquisition list when direct matching retrieval exists. The result still goes through the full validator. Replay of the December 3 6:08 p.m. ET response passed with its recorded input, research transcript and durable obligations. The December 3 5:13 p.m. ET response still failed because no matching acquisition was attempted for a different open gap. No trade decision, broker check or order authority is altered.
+
 Resume via the exact-HEAD Windows sync and runtime release. Reconcile PAPER before stopping or resuming the writer. A stale `REQUESTED` directive can be superseded only after confirming there was no broker transmission or exposure. Append a terminal event and a new directive bound to the released SHA, retaining the prior history. Verify the next broker-bound event and terminal outcome before requesting another capability.
 
 ### Session routing and final response repair

@@ -441,6 +441,116 @@ def canonical_method_identity(value: str) -> str:
     return normalized
 
 
+def normalize_no_trade_gap_evidence(
+    turn: Any, *, history: Sequence[Mapping[str, Any]], bundle: Any,
+    policy: Mapping[str, Any] | None = None,
+) -> Any:
+    """Bind closed-session facts and retain the meaning of open evidence gaps."""
+    accountability = getattr(turn, "economic_accountability", None)
+    if _enum_value(getattr(turn, "decision", None)) != "NO_TRADE" or accountability is None:
+        return turn
+    results, ambiguous = _research_result_index(history)
+    prior_sleeves = ((policy or {}).get("prior_information_obligations") or {}).get("sleeves") or {}
+    sleeves = []
+    for sleeve in accountability.sleeves:
+        name = _enum_value(sleeve.capital_sleeve)
+        prior_gaps = {
+            item["gap_id"]: item
+            for item in (prior_sleeves.get(name) or {}).get("unresolved_gaps", ())
+            if isinstance(item, Mapping) and item.get("gap_id")
+        }
+        entry_ref = f"bundle:multi_sleeve_portfolio.entry_eligibility.{name}"
+        closure = _bundle_evidence_failure_codes(entry_ref, bundle, sleeve_name=name)
+        sources = list(sleeve.primary_sources_used)
+        gaps = []
+        for gap in sleeve.information_gaps:
+            if gap.classification != "TEMPORARILY_UNAVAILABLE":
+                gaps.append(gap)
+                continue
+            prior = prior_gaps.get(gap.gap_id)
+            if (
+                prior is not None
+                and prior.get("classification") == gap.classification
+                and not _gap_tools(prior).issubset(_gap_tools(gap))
+            ):
+                # Carry forward the original requirements, never mark the gap resolved.
+                definition_fields = (
+                    "required_information", "instrument_scope", "timeframe", "history_depth",
+                    "resolution", "freshness_requirement", "expected_source",
+                )
+                gap = gap.model_copy(update={
+                    key: prior[key] for key in definition_fields
+                    if isinstance(prior.get(key), str) and prior[key].strip()
+                })
+            refs = gap.acquisition_attempt_refs
+            if (
+                sleeve.availability == "CLOSED"
+                and sleeve.decision_scope == "SESSION_UNAVAILABLE"
+                and "FAMILY_SESSION_CLOSED" in closure
+                and refs == ["bundle:market_data_snapshot"]
+                and set(gap.observed_failure_codes) <= closure | {
+                    "MARKET_SESSION_CLOSED", "MARKET_SESSION_NOT_REGULAR",
+                    "MARKET_SESSION_AFTER_HOURS",
+                }
+            ):
+                gap = gap.model_copy(update={
+                    "acquisition_attempt_refs": [entry_ref],
+                    "observed_failure_codes": sorted(closure),
+                })
+                sources = list(dict.fromkeys([*sources, entry_ref]))
+            elif sleeve.availability == "AVAILABLE" and len(refs) > 1:
+                # A current matching acquisition must survive. Unknown and failed
+                # evidence remains visible to the strict validator.
+                matching = {
+                    ref for ref in refs
+                    if _canonical_evidence_ref(ref) not in ambiguous
+                    and _gap_evidence_matches(
+                        gap, ref, results, history, bundle, resolving=False, sleeve_name=name
+                    )
+                }
+                if matching:
+                    retained = [
+                        ref for ref in refs if ref in matching or ref not in sources
+                        or not _is_gap_context_ref(
+                            _canonical_evidence_ref(ref), gap, results, ambiguous, bundle, name
+                        )
+                    ]
+                    if retained != refs:
+                        gap = gap.model_copy(update={"acquisition_attempt_refs": retained})
+            gaps.append(gap)
+        if gaps != sleeve.information_gaps or sources != sleeve.primary_sources_used:
+            sleeve = sleeve.model_copy(update={
+                "information_gaps": gaps, "primary_sources_used": sources,
+            })
+        sleeves.append(sleeve)
+    if sleeves == accountability.sleeves:
+        return turn
+    return turn.model_copy(update={
+        "economic_accountability": accountability.model_copy(update={"sleeves": sleeves}),
+        "reason_codes": list(dict.fromkeys([
+            *turn.reason_codes, "HOST_NORMALIZED_NO_TRADE_GAP_EVIDENCE",
+        ])),
+    })
+
+
+def _is_gap_context_ref(
+    ref: str, gap: Any, results: Mapping[str, Mapping[str, Any]], ambiguous: set[str],
+    bundle: Any, sleeve_name: str,
+) -> bool:
+    if ref == "bundle:multi_sleeve_portfolio.execution_economics":
+        return _bundle_evidence_ref_available(ref, bundle)
+    result = results.get(ref, {})
+    return (
+        ref not in ambiguous
+        and result.get("success") is True
+        and result.get("tool") == "NEWS_SEARCH"
+        and _evidence_matches_sleeve_and_symbols(
+            result, expected_sleeve=sleeve_name, expected_symbols=_gap_scope_symbols(gap),
+            bundle=bundle,
+        )
+    )
+
+
 def _validate_information_quality(
     turn: Any,
     *,
