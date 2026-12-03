@@ -1074,6 +1074,21 @@ def test_combo_canary_prioritizes_quote_and_what_if_before_the_final_turn():
     assert "do not invent a provider failure" in plan[4]
 
 
+def test_continuity_prompt_explains_interim_actions_and_nonempty_contingencies():
+    value = bundle()
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value), value, [], FakeToolbox().manifest()
+    )
+    instruction = payload["output_contract"]["continuity_instruction"]
+    assert "REQUIRES_AGENT" in instruction and "interim_action" in instruction
+    assert "contingencies must contain at least one" in instruction
+    assert "expectations" in instruction and "maximum_execution_count" in instruction
+    assert payload["continuity_contract"]["required_state_actions"] == [
+        "UNFILLED", "PARTIALLY_FILLED", "FILLED", "PENDING_CANCEL",
+        "CANCELLED", "REJECTED", "ABSENT",
+    ]
+
+
 def test_physical_canary_rejects_a_proposal_for_the_other_sleeve():
     value = _v4_bundle(
         legacy_equity="500.00",

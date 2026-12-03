@@ -31,6 +31,7 @@ from .global_opportunity_policy import global_opportunity_policy
 from .hive_research_prior import hive_research_prior
 from .continuity_models import (
     CodexOrderContinuityPlan,
+    ContinuityOrderState,
     ContinuityReview,
     OrderBindingType,
     TimeInForce,
@@ -1533,21 +1534,6 @@ class CodexAutonomousCLIProvider:
                     if self._uses_default_runner
                     else "codex"
                 )
-            command = [executable]
-            if native_search_enabled_for_phase(decision_phase.phase):
-                command.append("--search")
-            command.extend([
-                "exec", "--ephemeral", "--ignore-rules",
-                "--ignore-user-config", "--skip-git-repo-check",
-                "--sandbox", "read-only", "--json",
-                "--model", request.requested_model,
-                "-c", (
-                    "model_reasoning_effort="
-                    f'"{reasoning_effort_for_phase(decision_phase.phase, request.reasoning_effort)}"'
-                ),
-                "--output-schema", str(schema_path),
-                "--output-last-message", str(output_path), "-",
-            ])
             base_payload = self._prompt_payload(
                 request,
                 bundle,
@@ -1562,6 +1548,24 @@ class CodexAutonomousCLIProvider:
             maximum_repairs = 2
             evidence_repair_attempted = False
             for semantic_attempt in range(maximum_repairs + 1):
+                # A repair corrects the existing response against existing evidence.
+                repair = repair_context is not None
+                effort = reasoning_effort_for_phase(
+                    ResearchPhase.FAST_ACTIVATION if repair else decision_phase.phase,
+                    request.reasoning_effort,
+                )
+                command = [executable]
+                if not repair and native_search_enabled_for_phase(decision_phase.phase):
+                    command.append("--search")
+                command.extend([
+                    "exec", "--ephemeral", "--ignore-rules",
+                    "--ignore-user-config", "--skip-git-repo-check",
+                    "--sandbox", "read-only", "--json",
+                    "--model", request.requested_model,
+                    "-c", f'model_reasoning_effort="{effort}"',
+                    "--output-schema", str(schema_path),
+                    "--output-last-message", str(output_path), "-",
+                ])
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
                     payload["semantic_repair"] = repair_context
@@ -1573,7 +1577,7 @@ class CodexAutonomousCLIProvider:
                         completed = self._run_recorded_attempt(
                             command,
                             request=request, payload=payload, phase=decision_phase.phase.value,
-                            reasoning_effort=reasoning_effort_for_phase(decision_phase.phase, request.reasoning_effort),
+                            reasoning_effort=effort,
                             semantic_attempt=semantic_attempt + 1, process_attempt=attempt + 1,
                             text=True,
                             capture_output=True,
@@ -2636,7 +2640,14 @@ class CodexAutonomousCLIProvider:
                     "When continuity authority is required, every final PROPOSE_TRADE or "
                     "MODIFY_ORDER must include a complete continuity_plan. Author its "
                     "activation, expiry, finite conditions, exact actions, unavailable-evidence "
-                    "behavior, and terminal disposition. Copy host_provenance_bindings exactly; "
+                    "behavior, and terminal disposition. The contingencies must contain at least one "
+                    "item. Each item requires a positive maximum_execution_count, nonempty expectations, "
+                    "every state_actions entry listed in continuity_contract.required_state_actions, "
+                    "and a separate unavailable_data_action. Whenever you choose "
+                    "REQUIRES_AGENT, supply an exact executable interim_action you authorize for that "
+                    "state. Its action_type cannot be REQUIRES_AGENT. Choose each action yourself. For "
+                    "a new proposal, broker order IDs are null until the broker assigns them. "
+                    "Copy host_provenance_bindings exactly; "
                     "do not calculate, infer, or invent those values. The host independently "
                     "verifies every binding. For a NEW_PROPOSAL, set order_binding."
                     "proposal_sha256 and order_binding.original_intent_sha256 to the "
@@ -2664,6 +2675,11 @@ class CodexAutonomousCLIProvider:
                     context.get("authority_contract_required", False)
                 ),
                 "plan_required_for": ["PROPOSE_TRADE", "MODIFY_ORDER"],
+                "required_state_actions": [
+                    state.value
+                    for state in ContinuityOrderState
+                    if state is not ContinuityOrderState.EVIDENCE_UNAVAILABLE
+                ],
                 "host_provenance_bindings": host_provenance_bindings,
                 "host_new_proposal_bindings": host_new_proposal_bindings,
                 "host_verifies_bindings": True,
@@ -2731,6 +2747,12 @@ class CodexAutonomousCLIProvider:
                     "leg prices or an order what-if. If a tool was never called, report the limitation "
                     "and next step in the assessment text and do not invent a provider failure.",
                 ]
+            if capability_target == "BAG_CREDIT_VERTICAL":
+                payload["technical_e2e_canary"]["credit_order_convention"] = (
+                    "Use the supported SELL BAG representation with a positive credit limit. "
+                    "Account for the overall SELL direction when defining the contract leg actions. "
+                    "Keep the exact validated contract and order terms in the final proposal."
+                )
         return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod

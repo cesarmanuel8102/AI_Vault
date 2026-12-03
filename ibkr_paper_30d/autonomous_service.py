@@ -1096,6 +1096,15 @@ class AutonomousExperimentService:
         ):
             return bundle
         directive = projection.directive
+        portfolio = bundle.multi_sleeve_portfolio or {}
+        eligibility = (portfolio.get("entry_eligibility") or {}).get(
+            directive.capital_sleeve.value, {}
+        )
+        if (
+            eligibility.get("status") == "BLOCK"
+            and "FAMILY_SESSION_CLOSED" in (eligibility.get("reason_codes") or ())
+        ):
+            return bundle
         return bundle.model_copy(
             update={
                 "physical_canary_directive": {

@@ -1724,8 +1724,10 @@ def test_owner_exception_retries_incomplete_success_before_accepting_turn():
 def test_semantically_invalid_turn_is_returned_to_codex_for_bounded_repair():
     value = bundle()
     prompts = []
+    commands = []
 
     def runner(command, **kwargs):
+        commands.append(command)
         prompts.append(json.loads(kwargs["input"]))
         output_path = command[command.index("--output-last-message") + 1]
         decision = None if len(prompts) == 1 else "NO_TRADE"
@@ -1766,6 +1768,11 @@ def test_semantically_invalid_turn_is_returned_to_codex_for_bounded_repair():
 
     assert turn.decision.value == "NO_TRADE"
     assert len(prompts) == 2
+    assert "--search" in commands[0]
+    assert "--search" not in commands[1]
+    assert 'model_reasoning_effort="medium"' in commands[1]
+    assert provider.last_attempt_receipts[1]["native_search_enabled"] is False
+    assert provider.last_attempt_receipts[1]["reasoning_effort"] == "medium"
     assert "semantic_repair" not in prompts[0]
     repair = prompts[1]["semantic_repair"]
     assert repair["attempt"] == 1

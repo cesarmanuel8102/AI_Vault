@@ -817,6 +817,31 @@ def test_physical_canary_directive_survives_service_restart(tmp_path):
     assert bundle.physical_canary_directive["state"] == "REQUESTED"
 
 
+def test_closed_regular_canary_does_not_restrict_continuous_sleeve(tmp_path):
+    with Database.open(tmp_path / "physical-canary-session.sqlite3") as db:
+        service = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(service)
+        closed = _physical_canary_bundle().model_copy(update={
+            "multi_sleeve_portfolio": {"entry_eligibility": {
+                "REGULAR_SLEEVE": {"status": "BLOCK", "reason_codes": ["FAMILY_SESSION_CLOSED"]},
+                "CONTINUOUS_SLEEVE": {"status": "PASS", "reason_codes": []},
+            }},
+        })
+        visible = service._with_physical_canary_directive(closed)
+        assert visible is closed
+        assert visible.physical_canary_directive is None
+        assert service.physical_canary_store.active().state is PhysicalCanaryState.REQUESTED
+
+        opened = closed.model_copy(update={"multi_sleeve_portfolio": {
+            "entry_eligibility": {
+                "REGULAR_SLEEVE": {"status": "PASS", "reason_codes": []},
+                "CONTINUOUS_SLEEVE": {"status": "PASS", "reason_codes": []},
+            },
+        }})
+        visible = service._with_physical_canary_directive(opened)
+        assert visible.physical_canary_directive["canary_id"] == directive.canary_id
+
+
 @pytest.mark.parametrize(
     ("result", "expected_state"),
     [
