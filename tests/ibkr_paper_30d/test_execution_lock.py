@@ -5,8 +5,11 @@ import socket
 import threading
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
+import psutil
 import pytest
+import win32ts
 
 if os.name != "nt":
     pytest.skip(
@@ -19,6 +22,7 @@ from ibkr_paper_30d.execution_lock import (
     LockIntegrityError,
     LockOwner,
     ObservedProcess,
+    WindowsProcessObserver,
 )
 from ibkr_paper_30d.canonical import canonical_bytes, sha256_json
 from ibkr_paper_30d.persistence import Database
@@ -276,6 +280,90 @@ def test_recovery_blocks_when_execution_authority_scan_is_positive_or_ambiguous(
 
         assert receipt.acquired is False
         assert receipt.reason == "LOCK_STATE_AMBIGUOUS"
+
+
+@pytest.mark.parametrize(
+    ("processes", "terminal_image_name", "inspection_reason"),
+    [
+        ([("python.exe", None)], None, "EXECUTION_AUTHORITY_LIVENESS_AMBIGUOUS"),
+        ([("PowerShell.EXE", [])], None, "EXECUTION_AUTHORITY_LIVENESS_AMBIGUOUS"),
+        ([(None, None)], None, "EXECUTION_AUTHORITY_LIVENESS_AMBIGUOUS"),
+        ([(None, None)], "Python.exe", "EXECUTION_AUTHORITY_LIVENESS_AMBIGUOUS"),
+        ([(None, None)], "Secure System", "RECORDED_PROCESS_DEAD"),
+        (
+            [
+                ("python.exe", None),
+                ("python.exe", ["python", "-m", "ibkr_paper_30d.day1_launch"]),
+            ],
+            None,
+            "OTHER_EXECUTION_AUTHORITY_ACTIVE",
+        ),
+        (
+            [("lsass.exe", None), ("python.exe", ["python", "-m", "unrelated"])],
+            None,
+            "RECORDED_PROCESS_DEAD",
+        ),
+    ],
+)
+def test_windows_process_scan_protects_stale_lock_recovery(
+    tmp_path, monkeypatch, processes, terminal_image_name, inspection_reason
+) -> None:
+    contender = owner(750, "new", "new")
+    stale = owner(999999, "old", "stale")
+
+    def process(pid):
+        if pid == stale.pid:
+            raise psutil.NoSuchProcess(pid)
+        assert pid == contender.pid
+        return SimpleNamespace(parents=lambda: [SimpleNamespace(pid=700)])
+
+    def process_iter(attrs):
+        rows = [(700, "powershell.exe", None), (contender.pid, "python.exe", None)]
+        rows.extend(
+            (800 + offset, name, cmdline)
+            for offset, (name, cmdline) in enumerate(processes)
+        )
+        return iter(
+            SimpleNamespace(info=dict(zip(("pid", "name", "cmdline"), row)))
+            for row in rows
+        )
+
+    monkeypatch.setattr(psutil, "Process", process)
+    monkeypatch.setattr(psutil, "process_iter", process_iter)
+    monkeypatch.setattr(
+        win32ts,
+        "WTSEnumerateProcesses",
+        lambda server: [(0, 800, terminal_image_name, None)] if terminal_image_name else [],
+    )
+    monkeypatch.setattr(
+        WindowsProcessObserver, "current_boot_session_id", lambda self: "boot-test"
+    )
+    with Database.open(tmp_path / "lock.sqlite3") as db:
+        seed_active_lock(db, stale_owner=stale, heartbeat_at=NOW - timedelta(minutes=10))
+        lock = ExecutionLock(db, mutex_name=rf"Local\Test-{new_uuid7()}", now_utc=lambda: NOW)
+
+        receipt = lock.acquire(contender)
+        try:
+            rows = db.execute(
+                "SELECT event_type, payload_json FROM execution_lock_events ORDER BY sequence"
+            ).fetchall()
+            allowed = inspection_reason == "RECORDED_PROCESS_DEAD"
+            assert receipt.acquired is allowed
+            if allowed:
+                assert receipt.reason == "RECOVERED_AND_ACQUIRED"
+                assert receipt.generation == 12
+                assert [row[0] for row in rows] == ["STALE_OWNER_RECOVERED", "ACQUIRED"]
+            else:
+                assert receipt.reason == "LOCK_STATE_AMBIGUOUS"
+                assert receipt.generation == 11
+                assert [row[0] for row in rows] == ["LOCK_RECOVERY_BLOCKED"]
+
+            event = json.loads(rows[0][1])
+            assert event["inspection"]["reason"] == inspection_reason
+            assert event["order_authority"] is False
+        finally:
+            if receipt.acquired:
+                lock.release(receipt)
 
 
 def test_reboot_identity_allows_stale_dead_owner_recovery(tmp_path) -> None:

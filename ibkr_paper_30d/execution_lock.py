@@ -7,8 +7,10 @@ import socket
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
+import pywintypes
 import win32api
 import win32event
+import win32ts
 from pydantic import BaseModel, ConfigDict
 
 from .canonical import canonical_bytes, sha256_json
@@ -136,19 +138,47 @@ class WindowsProcessObserver:
             excluded.update(parent.pid for parent in psutil.Process(excluding_pid).parents())
         except (psutil.AccessDenied, psutil.NoSuchProcess):
             return None
+        launcher_names = {
+            "python",
+            "python.exe",
+            "pythonw",
+            "pythonw.exe",
+            "powershell",
+            "powershell.exe",
+            "powershell_ise.exe",
+            "pwsh",
+            "pwsh.exe",
+        }
+        terminal_image_names: dict[int, str] | None = None
+        ambiguous = False
         for process in psutil.process_iter(("pid", "name", "cmdline")):
-            if process.info["pid"] in excluded:
+            pid = process.info["pid"]
+            if pid in excluded:
                 continue
-            try:
-                command = " ".join(process.info.get("cmdline") or ()).lower()
-            except (psutil.AccessDenied, psutil.NoSuchProcess):
-                name = str(process.info.get("name") or "").lower()
-                if name in {"python.exe", "python", "powershell.exe", "pwsh.exe"}:
-                    return None
+            args = process.info["cmdline"]
+            if not args:
+                # process_iter substitutes None for attributes denied by Windows.
+                name = process.info["name"]
+                if not name:
+                    # WTS can identify protected system images without reading cmdline.
+                    if terminal_image_names is None:
+                        try:
+                            terminal_image_names = {
+                                process_id: image
+                                for _, process_id, image, _ in win32ts.WTSEnumerateProcesses(
+                                    win32ts.WTS_CURRENT_SERVER_HANDLE
+                                )
+                            }
+                        except pywintypes.error:
+                            terminal_image_names = {}
+                    name = terminal_image_names.get(pid)
+                if not name or name.lower() in launcher_names:
+                    ambiguous = True
                 continue
+            command = " ".join(args).lower()
             if any(marker in command for marker in markers):
                 return True
-        return False
+        return None if ambiguous else False
 
     def current_boot_session_id(self) -> str:
         return _boot_session_id()
