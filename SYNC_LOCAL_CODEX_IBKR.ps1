@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$RepoRoot = "C:\AI_VAULT_IBKR",
-    [string]$Branch = "codex/day1-local-learning-integration",
+    [string]$Branch = "codex/day1-review-fixes",
     [Parameter(Mandatory = $true)]
     [ValidatePattern("^[0-9a-fA-F]{40}$")]
     [string]$ExpectedHead,
@@ -49,6 +49,16 @@ function Invoke-Git {
         throw "GIT_FAILED:EXIT_CODE=$($Result.ExitCode):git $($Arguments -join ' '):$($Result.Output -join ' | ')"
     }
     return @($Result.Output)
+}
+
+function Assert-VisibleGitIndex {
+    # ls-files -v lowercases assume-unchanged tags and uses S for skip-worktree.
+    $HiddenEntries = @(Invoke-Git -Arguments @("ls-files", "-v") | Where-Object {
+        $_ -cmatch '^(?:[a-z]|S) '
+    })
+    if ($HiddenEntries.Count -ne 0) {
+        throw "LOCAL_SYNC_BLOCKED_HIDDEN_INDEX_STATE:COUNT=$($HiddenEntries.Count):FIRST=$($HiddenEntries[0])"
+    }
 }
 
 function Resolve-ApprovedRepoRoot {
@@ -223,7 +233,7 @@ def feed(digest, value):
 def identity(path, *, integrity=False, immutable=False):
     target = Path(path).resolve()
     suffix = "&immutable=1" if immutable else ""
-    connection = sqlite3.connect(f"file:{target.as_posix()}?mode=ro{suffix}", uri=True)
+    connection = sqlite3.connect(f"{target.as_uri()}?mode=ro{suffix}", uri=True)
     try:
         connection.execute("BEGIN")
         check = connection.execute("PRAGMA integrity_check").fetchone()[0] if integrity else None
@@ -231,7 +241,8 @@ def identity(path, *, integrity=False, immutable=False):
             "SELECT type,name,tbl_name,COALESCE(sql,'') FROM sqlite_schema ORDER BY type,name"
         ).fetchall()
         tables = [row[0] for row in connection.execute(
-            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            "SELECT name FROM sqlite_schema WHERE type='table' "
+            "AND (name = 'sqlite_sequence' OR name NOT GLOB 'sqlite_*') ORDER BY name"
         )]
         digest = hashlib.sha256()
         feed(digest, json.dumps(schema, separators=(",", ":"), default=str))
@@ -268,8 +279,11 @@ def identity(path, *, integrity=False, immutable=False):
     finally:
         connection.close()
 
-source_sha, _ = identity(sys.argv[1])
-backup_sha, integrity = identity(sys.argv[2], integrity=True, immutable=True)
+source, backup = map(Path, sys.argv[1:3])
+if source.samefile(backup):
+    raise ValueError("SQLITE_BACKUP_ALIASES_SOURCE")
+source_sha, _ = identity(source)
+backup_sha, integrity = identity(backup, integrity=True, immutable=True)
 Path(sys.argv[3]).write_text(
     json.dumps({"source_identity_sha256": source_sha,
                 "backup_identity_sha256": backup_sha,
@@ -304,6 +318,50 @@ Path(sys.argv[3]).write_text(
             Remove-Item -LiteralPath $ScriptPath -Force
         }
     }
+}
+
+function Invoke-SourceProvenanceVerification {
+    param([string]$VerifierRoot, [string]$TargetRoot, [string]$Head)
+    $VerificationCode = @'
+import json, subprocess, sys
+from pathlib import Path
+
+verifier_root = Path.cwd().resolve()
+sys.path.insert(0, str(verifier_root))
+from ibkr_paper_30d.kernel_manifest import verify_kernel_manifest
+from ibkr_paper_30d.runtime_provenance import build_approved_runtime_material, verify_runtime_provenance
+
+head = sys.argv[1]
+root = Path(sys.argv[2]).resolve()
+manifest_name = "IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json"
+manifest_bytes = subprocess.check_output(["git", "show", f"{head}:{manifest_name}"])
+if (root / manifest_name).read_bytes() != manifest_bytes:
+    raise ValueError("KERNEL_MANIFEST_BYTES_DO_NOT_MATCH_APPROVED_TARGET")
+kernel = verify_kernel_manifest(root, json.loads(manifest_bytes))
+material = build_approved_runtime_material(verifier_root, head)
+runtime = verify_runtime_provenance(root, material, loaded_module_files=[])
+for report in (kernel, runtime):
+    report["verified_repo_root"] = str(root)
+print(json.dumps({"kernel": kernel, "runtime": runtime}, sort_keys=True))
+raise SystemExit(0 if kernel.get("verified") and runtime.get("gate_status") == "PASS" else 1)
+'@
+    # Windows PowerShell 5.1 can strip embedded double quotes from native argv.
+    $VerificationBytes = [Text.Encoding]::UTF8.GetBytes($VerificationCode)
+    $EncodedVerification = [Convert]::ToBase64String($VerificationBytes)
+    $VerificationBootstrap = "exec(__import__('base64').b64decode('$EncodedVerification'))"
+    Push-Location -LiteralPath $VerifierRoot
+    try {
+        $Verification = Invoke-NativeCommand -FilePath "python" -Arguments @(
+            "-I", "-B", "-c", $VerificationBootstrap, $Head, $TargetRoot
+        )
+    }
+    finally {
+        Pop-Location
+    }
+    if ($Verification.ExitCode -ne 0) {
+        throw "LOCAL_PROVENANCE_VALIDATION_FAILED:ROOT=${TargetRoot}:EXIT_CODE=$($Verification.ExitCode):$($Verification.Output -join ' | ')"
+    }
+    return (($Verification.Output | Select-Object -Last 1) | ConvertFrom-Json)
 }
 
 function Get-ReparseInventory {
@@ -369,6 +427,7 @@ $RequiredFiles = @(
 
 Write-Host "[1/8] Verifying tracked state, material fingerprints, and backup evidence"
 $OriginalHead = ([string](Invoke-Git -Arguments @("rev-parse", "HEAD") | Select-Object -First 1)).Trim()
+Assert-VisibleGitIndex
 $TrackedStatus = @(Invoke-Git -Arguments @("status", "--porcelain=v1", "--untracked-files=no") | Where-Object { $_ })
 if ($TrackedStatus.Count -ne 0) {
     throw "LOCAL_SYNC_BLOCKED_TRACKED_TREE:$($TrackedStatus -join ';')"
@@ -510,8 +569,7 @@ $ValidationExitCode = $null
 $ValidationRoot = Join-Path ([IO.Path]::GetTempPath()) (
     "codex-day1-sync-validation-{0}-{1}" -f $PID, ([Guid]::NewGuid().ToString("N"))
 )
-$ManifestVerification = $null
-$RuntimeProvenance = $null
+# Keep the isolated verifier available through canonical receipt publication.
 try {
     [void](Invoke-Git -Arguments @("worktree", "add", "--detach", $ValidationRoot, $ExpectedHead))
     $Missing = @($RequiredFiles | Where-Object {
@@ -530,65 +588,12 @@ try {
                 throw "LOCAL_VALIDATION_FAILED:EXIT_CODE=$($Validation.ExitCode):$($Validation.Output -join ' | ')"
             }
         }
-        if ($TestMode) {
-            $ManifestVerification = [pscustomobject]@{
-                verified = $true
-                test_mode = $true
-                expected_sha256 = "TEST_MODE"
-                actual_sha256 = "TEST_MODE"
-                file_count = 0
-            }
-            $RuntimeProvenance = [pscustomobject]@{
-                gate_status = "PASS"
-                test_mode = $true
-                approved_commit = $ExpectedHead.ToLowerInvariant()
-                approved_tree = "TEST_MODE"
-                material_sha256 = "TEST_MODE"
-                file_count = 0
-            }
-        }
-        else {
-            $VerificationCode = @'
-import json, sys
-from pathlib import Path
-from ibkr_paper_30d.kernel_manifest import verify_kernel_manifest
-from ibkr_paper_30d.runtime_provenance import build_approved_runtime_material, verify_runtime_provenance
-root = Path.cwd()
-head = sys.argv[1]
-manifest = json.loads((root / "IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json").read_text(encoding="utf-8"))
-kernel = verify_kernel_manifest(root, manifest)
-material = build_approved_runtime_material(root, head)
-runtime = verify_runtime_provenance(root, material, loaded_module_files=[])
-print(json.dumps({"kernel": kernel, "runtime": runtime}, sort_keys=True))
-raise SystemExit(0 if kernel.get("verified") and runtime.get("gate_status") == "PASS" else 1)
-'@
-            # Windows PowerShell 5.1 can strip embedded double quotes from native argv.
-            $VerificationBytes = [Text.Encoding]::UTF8.GetBytes($VerificationCode)
-            $EncodedVerification = [Convert]::ToBase64String($VerificationBytes)
-            $VerificationBootstrap = "exec(__import__('base64').b64decode('$EncodedVerification'))"
-            $Verification = Invoke-NativeCommand -FilePath "python" -Arguments @(
-                "-c", $VerificationBootstrap, $ExpectedHead
-            )
-            if ($Verification.ExitCode -ne 0) {
-                throw "LOCAL_PROVENANCE_VALIDATION_FAILED:EXIT_CODE=$($Verification.ExitCode):$($Verification.Output -join ' | ')"
-            }
-            $VerificationPayload = ($Verification.Output | Select-Object -Last 1) | ConvertFrom-Json
-            $ManifestVerification = $VerificationPayload.kernel
-            $RuntimeProvenance = $VerificationPayload.runtime
-        }
     }
     finally {
         Pop-Location
     }
-}
-finally {
-    $Cleanup = Invoke-NativeCommand -FilePath "git" -Arguments @(
-        "-C", $script:ResolvedRepoRoot, "worktree", "remove", "--force", $ValidationRoot
-    )
-    if ($Cleanup.ExitCode -ne 0 -and (Test-Path -LiteralPath $ValidationRoot)) {
-        Write-Warning "TEMPORARY_VALIDATION_WORKTREE_CLEANUP_FAILED:$($Cleanup.Output -join ' | ')"
-    }
-}
+    $CandidateVerification = Invoke-SourceProvenanceVerification `
+        -VerifierRoot $ValidationRoot -TargetRoot $ValidationRoot -Head $ExpectedHead
 
 Write-Host "[5/8] Preflighting receipt storage and ACL policy"
 $ReceiptRootPresentBefore = Test-Path -LiteralPath $ReceiptRoot
@@ -619,6 +624,7 @@ if (-not $TestMode) {
 if (([string](Invoke-Git -Arguments @("rev-parse", "HEAD") | Select-Object -First 1)).Trim() -ine $OriginalHead) {
     throw "CANONICAL_HEAD_CHANGED_DURING_VALIDATION"
 }
+Assert-VisibleGitIndex
 $TrackedBeforeAdvance = @(Invoke-Git -Arguments @("status", "--porcelain=v1", "--untracked-files=no") | Where-Object { $_ })
 if ($TrackedBeforeAdvance.Count -ne 0) {
     throw "CANONICAL_TRACKED_STATE_CHANGED_DURING_VALIDATION:$($TrackedBeforeAdvance -join ';')"
@@ -672,15 +678,14 @@ foreach ($Relative in $RequiredFiles) {
         Join-Path $script:ResolvedRepoRoot $Relative
     )
 }
-$CompletedAt = [DateTime]::UtcNow.ToString("o").Replace("+00:00", "Z")
 $Stamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssfffZ")
 $VersionedReceipt = Join-Path $ReceiptRoot "local_repository_sync_receipt-$Stamp-$($LocalHead.Substring(0, 12)).json"
 $LatestReceipt = Join-Path $ReceiptRoot "local_repository_sync_receipt.json"
 $AclEvidenceReceipt = Join-Path $ReceiptRoot "local_repository_sync_acl-$Stamp-$($LocalHead.Substring(0, 12)).json"
 $Receipt = [ordered]@{
     schema = "AI_VAULT_LOCAL_SYNC_RECEIPT_V3"
-    status = "PASS"
-    completed_at_utc = $CompletedAt
+    status = "PENDING_CANONICAL_COMMIT"
+    completed_at_utc = $null
     repo_root = $script:ResolvedRepoRoot
     branch = $Branch
     origin_url = $OriginUrl
@@ -716,8 +721,10 @@ $Receipt = [ordered]@{
     collision_count = $Collisions.Count
     executing_script_blob = $ExecutingBlob
     target_script_blob = $TargetBlob
-    kernel_manifest_verification = $ManifestVerification
-    runtime_provenance = $RuntimeProvenance
+    kernel_manifest_verification = $null
+    runtime_provenance = $null
+    candidate_kernel_manifest_verification = $CandidateVerification.kernel
+    candidate_runtime_provenance = $CandidateVerification.runtime
     required_files_sha256 = $RequiredHashes
     local_validation_executed = -not $SkipTests
     local_validation_command = "python -m pytest -q tests/ibkr_paper_30d"
@@ -732,19 +739,13 @@ $Receipt = [ordered]@{
     canonical_receipt_published_last = $true
     paper_execution_armed = ([string]$env:IBKR_AUTONOMOUS_PAPER_ARMED).ToLowerInvariant() -eq "true"
 }
-$Json = $Receipt | ConvertTo-Json -Depth 10
-$PreparedReceipt = [ordered]@{}
-foreach ($Key in $Receipt.Keys) {
-    $PreparedReceipt[$Key] = $Receipt[$Key]
-}
-$PreparedReceipt.status = "PENDING_CANONICAL_COMMIT"
-$PreparedJson = $PreparedReceipt | ConvertTo-Json -Depth 10
+$PreparedJson = $Receipt | ConvertTo-Json -Depth 10
 $Encoding = New-Object Text.UTF8Encoding($false)
 $VersionedTemp = "$VersionedReceipt.tmp-$PID"
 $LatestTemp = "$LatestReceipt.tmp-$PID"
 [IO.File]::WriteAllText($VersionedTemp, $PreparedJson, $Encoding)
 [void]$PendingReceiptFiles.Add($VersionedTemp)
-[IO.File]::WriteAllText($LatestTemp, $Json, $Encoding)
+[IO.File]::WriteAllText($LatestTemp, $PreparedJson, $Encoding)
 [void]$PendingReceiptFiles.Add($LatestTemp)
 if (-not $TestMode) {
     [void](Protect-ReceiptFile -Path $VersionedTemp)
@@ -785,6 +786,27 @@ if (-not $TestMode) {
 Move-Item -LiteralPath $AclEvidenceTemp -Destination $AclEvidenceReceipt
 [void]$CreatedPassReceipts.Add($AclEvidenceReceipt)
 if ($TestFailAfterReceipt) { throw "TEST_INJECTED_POST_RECEIPT_FAILURE" }
+# Use the validated checkout's verifier while measuring the canonical checkout.
+$CanonicalVerification = Invoke-SourceProvenanceVerification `
+    -VerifierRoot $ValidationRoot -TargetRoot $script:ResolvedRepoRoot -Head $ExpectedHead
+if (
+    $CanonicalVerification.kernel.actual_sha256 -cne $CandidateVerification.kernel.actual_sha256 -or
+    $CanonicalVerification.runtime.material_sha256 -cne $CandidateVerification.runtime.material_sha256
+) {
+    throw "CANONICAL_PROVENANCE_DIFFERS_FROM_VALIDATED_TARGET"
+}
+Assert-VisibleGitIndex
+$FinalHead = ([string](Invoke-Git -Arguments @("rev-parse", "HEAD") | Select-Object -First 1)).Trim()
+$FinalTrackedStatus = @(Invoke-Git -Arguments @("status", "--porcelain=v1", "--untracked-files=no") | Where-Object { $_ })
+if ($FinalHead -ine $ExpectedHead -or $FinalTrackedStatus.Count -ne 0) {
+    throw "CANONICAL_TRACKED_STATE_CHANGED_BEFORE_RECEIPT_COMMIT"
+}
+$Receipt.kernel_manifest_verification = $CanonicalVerification.kernel
+$Receipt.runtime_provenance = $CanonicalVerification.runtime
+$Receipt.completed_at_utc = [DateTime]::UtcNow.ToString("o").Replace("+00:00", "Z")
+$Receipt.status = "PASS"
+$Json = $Receipt | ConvertTo-Json -Depth 10
+[IO.File]::WriteAllText($LatestTemp, $Json, $Encoding)
 Move-Item -LiteralPath $LatestTemp -Destination $LatestReceipt -Force
 [void]$CreatedPassReceipts.Add($LatestReceipt)
 $SyncCommitted = $true
@@ -883,8 +905,16 @@ catch {
         $ObservedTracked = Invoke-NativeCommand -FilePath "git" -Arguments @(
             "-C", $script:ResolvedRepoRoot, "status", "--porcelain=v1", "--untracked-files=no"
         )
+        $ObservedIndexVisible = $true
+        try {
+            Assert-VisibleGitIndex
+        }
+        catch {
+            $ObservedIndexVisible = $false
+        }
         if (
             $ObservedHead -ieq $ExpectedHead -and
+            $ObservedIndexVisible -and
             $ObservedTracked.ExitCode -eq 0 -and
             @($ObservedTracked.Output | Where-Object { $_ }).Count -eq 0
         ) {
@@ -938,4 +968,13 @@ catch {
         throw "LOCAL_SYNC_ROLLED_BACK_AFTER_FAILURE:$Failure"
     }
     throw "LOCAL_SYNC_INCOMPLETE_REQUIRES_MANUAL_RECOVERY:ROLLBACK=${RollbackStatus}:$Failure"
+}
+}
+finally {
+    $Cleanup = Invoke-NativeCommand -FilePath "git" -Arguments @(
+        "-C", $script:ResolvedRepoRoot, "worktree", "remove", "--force", $ValidationRoot
+    )
+    if ($Cleanup.ExitCode -ne 0 -and (Test-Path -LiteralPath $ValidationRoot)) {
+        Write-Warning "TEMPORARY_VALIDATION_WORKTREE_CLEANUP_FAILED:$($Cleanup.Output -join ' | ')"
+    }
 }

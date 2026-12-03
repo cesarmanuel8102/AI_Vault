@@ -13,9 +13,20 @@ import subprocess
 
 import pytest
 
+from ibkr_paper_30d.kernel_manifest import (
+    DYNAMIC_ROOT_ROLES,
+    POWERSHELL_ROOT_ROLES,
+    PYTHON_ROOT_ROLES,
+    build_kernel_manifest,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SYNC_SCRIPT = REPO_ROOT / "SYNC_LOCAL_CODEX_IBKR.ps1"
+pytestmark = pytest.mark.skipif(
+    os.name != "nt" or not shutil.which("powershell.exe"),
+    reason="requires Windows PowerShell 5.1",
+)
 REQUIRED_FILES = (
     "CODEX_HANDOFF_AUTONOMOUS_IBKR_V1.md",
     "CODEX_IBKR_AUTONOMOUS_RESEARCH_V1.md",
@@ -69,7 +80,7 @@ def _git(repo: Path, *arguments: str) -> str:
 
 def _write(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(value, encoding="utf-8")
+    path.write_text(value, encoding="utf-8", newline="\n")
 
 
 def _sqlite_logical_identity(path: Path) -> str:
@@ -89,7 +100,7 @@ def _sqlite_logical_identity(path: Path) -> str:
         digest.update(len(data).to_bytes(8, "big"))
         digest.update(data)
 
-    with sqlite3.connect(f"file:{path.as_posix()}?mode=ro&immutable=1", uri=True) as connection:
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as connection:
         schema = connection.execute(
             "SELECT type,name,tbl_name,COALESCE(sql,'') "
             "FROM sqlite_schema ORDER BY type,name"
@@ -98,7 +109,7 @@ def _sqlite_logical_identity(path: Path) -> str:
             row[0]
             for row in connection.execute(
                 "SELECT name FROM sqlite_schema WHERE type='table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                "AND (name = 'sqlite_sequence' OR name NOT GLOB 'sqlite_*') ORDER BY name"
             )
         ]
         feed(json.dumps(schema, separators=(",", ":"), default=str))
@@ -125,20 +136,31 @@ def sync_repository(tmp_path: Path) -> dict[str, Path | str]:
     assert _run(["git", "init", "-b", "main", str(seed)]).returncode == 0
     _git(seed, "config", "user.email", "day1-sync-test@example.invalid")
     _git(seed, "config", "user.name", "Day1 Sync Test")
+    _git(seed, "config", "core.autocrlf", "false")
     _write(seed / ".gitignore", "ignored/\n")
     shutil.copyfile(SYNC_SCRIPT, seed / SYNC_SCRIPT.name)
-    for relative in REQUIRED_FILES:
+    for relative in (
+        *REQUIRED_FILES, *PYTHON_ROOT_ROLES, *DYNAMIC_ROOT_ROLES, *POWERSHELL_ROOT_ROLES
+    ):
         path = seed / relative
         if not path.exists():
-            _write(path, f"fixture:{relative}\n")
+            _write(path, f"# fixture:{relative}\n")
+    for name in ("__init__.py", "canonical.py", "kernel_manifest.py", "runtime_provenance.py"):
+        relative = Path("ibkr_paper_30d") / name
+        shutil.copyfile(REPO_ROOT / relative, seed / relative)
     _write(seed / "tracked.txt", "base\n")
     _git(seed, "add", ".")
+    manifest_path = seed / "IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json"
+    _write(manifest_path, json.dumps(build_kernel_manifest(seed)) + "\n")
+    _git(seed, "add", manifest_path.name)
     _git(seed, "commit", "-m", "base")
     base = _git(seed, "rev-parse", "HEAD")
     _git(seed, "remote", "add", "origin", str(origin))
     _git(seed, "push", "-u", "origin", "main")
     _git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
-    assert _run(["git", "clone", str(origin), str(canonical)]).returncode == 0
+    assert _run([
+        "git", "clone", "-c", "core.autocrlf=false", str(origin), str(canonical)
+    ]).returncode == 0
 
     _git(seed, "switch", "-c", "integration")
     _write(seed / "tracked.txt", "target\n")
@@ -206,6 +228,7 @@ def _backup_manifest(
     fixture: dict[str, Path | str],
     *,
     backup_is_source: bool = False,
+    backup_filename: str = "autonomous-backup.sqlite3",
     created_at_utc: str = "2000-01-01T00:00:00Z",
     wal: bool = False,
 ) -> Path:
@@ -216,9 +239,11 @@ def _backup_manifest(
     with closing(sqlite3.connect(source)) as connection, connection:
         if wal:
             assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        connection.execute("CREATE TABLE evidence(value TEXT NOT NULL)")
-        connection.execute("INSERT INTO evidence VALUES ('preserve')")
-    backup = source if backup_is_source else canonical.parent / "autonomous-backup.sqlite3"
+        connection.execute(
+            "CREATE TABLE evidence(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO evidence(value) VALUES ('preserve')")
+    backup = source if backup_is_source else canonical.parent / backup_filename
     if not backup_is_source:
         shutil.copyfile(source, backup)
     backup_sha256 = hashlib.sha256(backup.read_bytes()).hexdigest()
@@ -285,6 +310,60 @@ def test_sync_preflight_allows_unrelated_untracked_and_ignored_operational_files
         "sqlite_material_metadata_sha256_after"
     ]
     assert receipt["collision_count"] == 0
+    assert receipt["runtime_provenance"]["approved_commit"] == sync_repository["target"]
+    assert Path(receipt["runtime_provenance"]["verified_repo_root"]).resolve() == canonical.resolve()
+    assert Path(receipt["kernel_manifest_verification"]["verified_repo_root"]).resolve() == canonical.resolve()
+    assert receipt["runtime_provenance"]["material_sha256"] == receipt[
+        "candidate_runtime_provenance"
+    ]["material_sha256"]
+    assert receipt["kernel_manifest_verification"]["actual_sha256"] == receipt[
+        "candidate_kernel_manifest_verification"
+    ]["actual_sha256"]
+    assert receipt["candidate_kernel_manifest_verification"]["verified_repo_root"] == receipt[
+        "candidate_runtime_provenance"
+    ]["verified_repo_root"]
+    assert receipt["candidate_runtime_provenance"]["verified_repo_root"] != str(canonical)
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_sync_rejects_hidden_runtime_edit_before_advancing(sync_repository, flag):
+    canonical = Path(sync_repository["canonical"])
+    seed = Path(sync_repository["seed"])
+    relative = "ibkr_paper_30d/autonomous_research.py"
+    assert _git(seed, "rev-parse", f"{sync_repository['base']}:{relative}") == _git(
+        seed, "rev-parse", f"{sync_repository['target']}:{relative}"
+    )
+    _git(canonical, "update-index", flag, relative)
+    _write(canonical / relative, "# unapproved local edit\n")
+    assert _git(canonical, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+    completed = _sync(sync_repository)
+
+    assert completed.returncode != 0
+    assert "LOCAL_SYNC_BLOCKED_HIDDEN_INDEX_STATE" in completed.stdout
+    assert _git(canonical, "rev-parse", "HEAD") == sync_repository["base"]
+    assert (canonical / relative).read_text(encoding="utf-8") == "# unapproved local edit\n"
+    assert not (Path(sync_repository["receipts"]) / "local_repository_sync_receipt.json").exists()
+
+
+def test_sync_rolls_back_when_canonical_runtime_has_an_unapproved_source(sync_repository):
+    canonical = Path(sync_repository["canonical"])
+    receipts = Path(sync_repository["receipts"])
+    unexpected = canonical / "ibkr_paper_30d" / "unapproved_local.py"
+    _write(unexpected, "# preserved local source\n")
+    assert _git(canonical, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+    completed = _sync(sync_repository)
+
+    assert completed.returncode != 0
+    assert "LOCAL_SYNC_ROLLED_BACK_AFTER_FAILURE" in completed.stdout
+    assert _git(canonical, "rev-parse", "HEAD") == sync_repository["base"]
+    assert unexpected.read_text(encoding="utf-8") == "# preserved local source\n"
+    assert not (receipts / "local_repository_sync_receipt.json").exists()
+    failure, = receipts.glob("local_repository_sync_incomplete-*.json")
+    evidence = json.loads(failure.read_text(encoding="utf-8-sig"))
+    assert evidence["status"] == "ROLLED_BACK"
+    assert "unapproved runtime source: ibkr_paper_30d/unapproved_local.py" in evidence["failure"]
 
 
 @pytest.mark.parametrize("staged", [False, True])
@@ -450,6 +529,25 @@ def test_sync_rejects_backup_manifest_that_points_to_canonical_database(
     assert _git(canonical, "rev-parse", "HEAD") == original
 
 
+def test_sync_rejects_backup_manifest_whose_backup_is_a_hardlink(sync_repository):
+    canonical = Path(sync_repository["canonical"])
+    manifest = _backup_manifest(
+        sync_repository,
+        created_at_utc=datetime.now(timezone.utc).isoformat(),
+    )
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    backup = Path(payload["backup"])
+    backup.unlink()
+    os.link(payload["source"], backup)
+
+    completed = _sync(sync_repository, backup_manifest=manifest)
+
+    assert completed.returncode != 0
+    assert "SQLITE_BACKUP_ALIASES_SOURCE" in completed.stdout
+    assert _git(canonical, "rev-parse", "HEAD") == sync_repository["base"]
+    assert not (Path(sync_repository["receipts"]) / "local_repository_sync_receipt.json").exists()
+
+
 def test_sync_rejects_stale_backup_manifest(sync_repository):
     canonical = sync_repository["canonical"]
     assert isinstance(canonical, Path)
@@ -469,6 +567,7 @@ def test_sync_accepts_fresh_independently_verified_backup(sync_repository, wal):
     assert isinstance(canonical, Path)
     manifest = _backup_manifest(
         sync_repository,
+        backup_filename="autonomous-backup#state%23.sqlite3",
         created_at_utc=datetime.now(timezone.utc).isoformat(),
         wal=wal,
     )

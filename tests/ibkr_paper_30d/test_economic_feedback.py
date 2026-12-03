@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 
 import pytest
 from pydantic import ValidationError
@@ -15,8 +17,14 @@ from ibkr_paper_30d.autonomous_research import (
     InformationGapAcquisition,
     InformationGapResolution,
     MethodFamilyResearchAssessment,
+    ResearchRequest,
+    ResearchResult,
+    ResearchTool,
     SleeveEconomicAccountability,
 )
+from ibkr_paper_30d.autonomy_toolbox import AutonomyToolbox
+from ibkr_paper_30d.autonomy_workspace import AutonomyWorkspace
+from ibkr_paper_30d.research_telemetry import attach_research_sleeve_context
 from ibkr_paper_30d.canonical import sha256_json
 from ibkr_paper_30d.economic_feedback import (
     build_economic_feedback_policy,
@@ -24,6 +32,7 @@ from ibkr_paper_30d.economic_feedback import (
     validate_economic_feedback_turn,
 )
 from ibkr_paper_30d.multi_universe_models import CapitalSleeve
+from ibkr_paper_30d.source_provenance import research_source_provenance
 from ibkr_paper_30d.trader_invocation import (
     TraderDecision,
     TraderInputBundle,
@@ -755,15 +764,25 @@ def test_failed_acquisition_requires_exact_tool_failure_code():
     ) is None
 
 
+def _workspace_script_gap(gap_id, codes):
+    return _gap("OBTAINABLE_NOW", gap_id=gap_id).model_copy(update={
+        "required_information": "Run the research script tools/model.py for the registered methodology.",
+        "instrument_scope": "local methodology", "history_depth": "latest run", "resolution": "per run",
+        "expected_source": "Registered workspace script and sandbox result",
+        "acquisition_attempt_refs": ["script-read", "script-run"], "observed_failure_codes": codes,
+    })
+
+
+def _script_read():
+    item = _research_result("script-read", tool="WORKSPACE")
+    item["payload"]["data"] = {"path": "tools/model.py", "content": "print('ok')"}
+    return item
+
+
 def test_failed_script_acquisition_uses_specific_host_failure_codes():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
-    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
-        update={
-            "acquisition_attempt_refs": ["script-read", "script-run"],
-            "observed_failure_codes": ["SANDBOX_TIMEOUT", "returncode:124"],
-        }
-    )
-    script_read = _research_result("script-read", tool="WORKSPACE")
+    gap = _workspace_script_gap("bounded-script-run", ["SANDBOX_TIMEOUT", "returncode:124"])
+    script_read = _script_read()
     script_run = _research_result(
         "script-run",
         tool="RUN_RESEARCH_SCRIPT",
@@ -772,6 +791,7 @@ def test_failed_script_acquisition_uses_specific_host_failure_codes():
     )
     script_run["payload"]["data"] = {
         "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "script_path": "tools/model.py",
         "status": "TIMEOUT",
         "error": "run_failed",
         "error_type": "SANDBOX_TIMEOUT",
@@ -795,13 +815,8 @@ def test_failed_script_acquisition_uses_specific_host_failure_codes():
 
 def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
-    gap = _gap("OBTAINABLE_NOW", gap_id="bounded-script-run").model_copy(
-        update={
-            "acquisition_attempt_refs": ["script-read", "script-run"],
-            "observed_failure_codes": ["SANDBOX_TIMEOUT"],
-        }
-    )
-    script_read = _research_result("script-read", tool="WORKSPACE")
+    gap = _workspace_script_gap("bounded-script-run", ["SANDBOX_TIMEOUT"])
+    script_read = _script_read()
     script_run = _research_result(
         "script-run",
         tool="RUN_RESEARCH_SCRIPT",
@@ -810,6 +825,7 @@ def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
     )
     script_run["payload"]["data"] = {
         "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "script_path": "tools/model.py",
         "status": "TIMEOUT",
         "error_type": "SANDBOX_TIMEOUT",
         "failure_reason": "SANDBOX_TIMEOUT",
@@ -831,18 +847,14 @@ def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
 
 def test_completed_script_no_data_is_a_host_observed_gap_outcome():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
-    gap = _gap("OBTAINABLE_NOW", gap_id="script-ingestion").model_copy(
-        update={
-            "acquisition_attempt_refs": ["script-read", "script-run"],
-            "observed_failure_codes": ["RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"],
-        }
-    )
-    script_read = _research_result("script-read", tool="WORKSPACE")
+    gap = _workspace_script_gap("script-ingestion", ["RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"])
+    script_read = _script_read()
     script_run = _research_result(
         "script-run", tool="RUN_RESEARCH_SCRIPT", success=True
     )
     script_run["payload"]["data"] = {
         "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1",
+        "script_path": "tools/model.py",
         "status": "COMPLETED",
         "returncode": 0,
         "stdout": '{"status": "NO_DATA"}\n',
@@ -2028,3 +2040,234 @@ def test_reliability_resolution_covers_explicit_scope_and_history_depth(required
     assert validate_economic_feedback_turn(
         turn, build_economic_feedback_policy(_projection(), observation), history=[result], bundle=_v4_bundle(),
     ) == "INFORMATION_GAP_RESOLUTION_UNSUPPORTED:REGULAR_SLEEVE:fresh-chain"
+
+
+@pytest.mark.parametrize(("case", "scope", "supports_modeled"), [
+    ("current", "RESOLVED", True),
+    ("wrong_symbol_in_stdout", "RESOLVED", False),
+    ("missing", "UNKNOWN", False),
+    ("failed", "UNKNOWN", False),
+    ("duplicate_result", "UNKNOWN", False),
+    ("unscoped", "UNKNOWN", False),
+    ("mixed_sleeves", "UNKNOWN", False),
+    ("mixed_symbols", "UNKNOWN", False),
+    ("previous_cycle", "UNKNOWN", False),
+    ("stdout_only", "UNKNOWN", False),
+    ("no_data", "RESOLVED", False),
+])
+def test_script_modeled_scope_from_current_inputs(tmp_path, case, scope, supports_modeled):
+    bundle = _v4_bundle()
+    spy = {"conId": 1, "symbol": "SPY", "secType": "STK", "exchange": "SMART"}
+    qqq = {**spy, "conId": 2, "symbol": "QQQ"}
+    btc = {"conId": 3, "symbol": "BTC", "secType": "CRYPTO", "exchange": "PAXOS"}
+
+    def bars(request_id, contract, source_bundle):
+        request = ResearchRequest(request_id=request_id, tool=ResearchTool.HISTORICAL_BARS,
+                                  purpose="Get daily bars", arguments={"contract": contract})
+        result = ResearchResult(request_id=request_id, tool=request.tool, success=case != "failed",
+                                data={"contract": contract, "bars": [{"date": "20261127", "close": 100}]})
+        attached = attach_research_sleeve_context(request, result, source_bundle)
+        return {"type": "research_result", "payload": attached.model_dump(mode="json")}
+
+    source_bundle = bundle.model_copy(update={"decision_cycle_id": "prior"}) if case == "previous_cycle" else bundle
+    history = [bars("bars", qqq if case == "wrong_symbol_in_stdout" else spy, source_bundle)]
+    input_ids = ["bars"]
+    if case == "missing":
+        input_ids.append("missing")
+    elif case == "stdout_only":
+        input_ids = []
+    elif case == "unscoped":
+        del history[0]["payload"]["data"]["host_sleeve_context"]
+    elif case == "duplicate_result":
+        history.append(bars("bars", spy, bundle))
+    elif case in {"mixed_sleeves", "mixed_symbols"}:
+        input_ids.append("other")
+        history.append(bars("other", btc if case == "mixed_sleeves" else qqq, bundle))
+
+    class Sandbox:
+        def run(self, **kwargs):
+            return {"status": "COMPLETED", "returncode": 0, "stderr": "", "generated_artifacts": [],
+                    "stdout": json.dumps({"status": "NO_DATA" if case == "no_data" else "OK",
+                                          "contract": spy, "symbols": ["SPY"], "net_expected_value": 5,
+                                          "capital_sleeve": "REGULAR_SLEEVE", "input_request_ids": ["bars"]})}
+
+    workspace = AutonomyWorkspace(tmp_path / "workspace", sandbox=Sandbox())
+    workspace.write_artifact("tools/model.py", "# tested with an offline sandbox receipt")
+    request = ResearchRequest(request_id="model", tool=ResearchTool.RUN_RESEARCH_SCRIPT,
+                              purpose="Calculate expected value", arguments={"path": "tools/model.py",
+                              "arguments": ["SPY"], "input_request_ids": input_ids})
+    toolbox = AutonomyToolbox(object(), workspace)
+    run = attach_research_sleeve_context(request, toolbox.execute_with_history(request, bundle, history), bundle)
+    history.append({"type": "research_result", "payload": run.model_dump(mode="json")})
+    assert run.data["host_sleeve_context"]["status"] == scope
+    if scope == "RESOLVED":
+        assert run.data["input_request_ids"] == ["bars"]
+        assert run.data["host_sleeve_context"]["decision_cycle_id"] == bundle.decision_cycle_id
+        assert run.data["host_sleeve_context"]["capital_sleeve"] == "REGULAR_SLEEVE"
+    regular = _quality_accountability(evidence_refs=("model",), method_after_cost_evidence="MODELED").sleeves[0]
+    base = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    turn = _no_trade(base.model_copy(update={"sleeves": [regular, base.sleeves[1]]}))
+    error = validate_economic_feedback_turn(turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+                                            history=history, bundle=bundle)
+    assert error == (None if supports_modeled else "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:model")
+    if run.success:
+        normalized = downgrade_unsupported_no_trade_after_cost_claims(turn, history=history, bundle=bundle)
+        assert normalized.economic_accountability.sleeves[0].after_cost_evidence == ("MODELED" if supports_modeled else "NONE")
+
+
+@pytest.mark.parametrize("case", ["workspace_list", "other_sleeve", "passing_gate", "script_timeout"])
+def test_market_acquisition_requires_a_relevant_attempt(case):
+    bundle = _v4_bundle(continuous_status="BLOCK")
+    ref, history, failure_codes = "attempt", [], []
+    if case == "workspace_list":
+        item = _research_result(ref, tool="WORKSPACE")
+        item["payload"]["data"] = {"artifacts": [], "summary": {"artifact_count": 0}}
+        history = [item, {"type": "source_provenance", "payload": {
+            "request_id": ref, "tool": "WORKSPACE", "query": {"operation": "list", "path": "research"},
+        }}]
+    elif case == "other_sleeve":
+        ref = "bundle:multi_sleeve_portfolio.entry_eligibility.CONTINUOUS_SLEEVE"
+        failure_codes = ["FAMILY_SESSION_CLOSED"]
+    elif case == "passing_gate":
+        ref = "bundle:market_data_snapshot"
+    else:
+        history = [_research_result(ref, tool="RUN_RESEARCH_SCRIPT", success=False, error="SANDBOX_TIMEOUT")]
+        failure_codes = ["SANDBOX_TIMEOUT"]
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED" if failure_codes else "OBTAINABLE_NOW").model_copy(update={
+        "acquisition_attempt_refs": [ref], "observed_failure_codes": failure_codes,
+    })
+    base = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    regular = base.sleeves[0].model_copy(update={"information_gaps": [gap]})
+    turn = _no_trade(base.model_copy(update={"sleeves": [regular, base.sleeves[1]]}))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)), history=history, bundle=bundle,
+    ) == f"INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:{ref}"
+
+@pytest.mark.parametrize(("path", "matches"), [
+    ("datasets/SPY.csv", True),
+    ("datasets/QQQ.csv", False),
+])
+@pytest.mark.parametrize("source", ["Workspace dataset", "Workspace dataset datasets/SPY.csv"])
+def test_workspace_dataset_attempt_matches_requested_artifact(tmp_path, path, matches, source):
+    workspace = AutonomyWorkspace(tmp_path / "workspace")
+    workspace.write_artifact(path, "date,close")
+    toolbox = AutonomyToolbox(object(), workspace)
+    request = ResearchRequest(request_id="read", tool=ResearchTool.WORKSPACE,
+                              purpose="Retrieve saved dataset", arguments={"operation": "read", "path": path})
+    bundle = _v4_bundle()
+    result = toolbox.execute(request, bundle)
+    gap = _gap("OBTAINABLE_NOW").model_copy(update={
+        "required_information": "Retrieve the registered historical dataset.",
+        "expected_source": source, "acquisition_attempt_refs": ["read"],
+    })
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    error = validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=[{"type": "research_result", "payload": result.model_dump(mode="json")}], bundle=bundle,
+    )
+    assert error == (None if matches else "INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:read")
+
+
+@pytest.mark.parametrize("gate", ["entry", "snapshot"])
+def test_passing_gate_reason_is_not_an_observed_market_acquisition_failure(gate):
+    bundle = _v4_bundle()
+    if gate == "entry":
+        ref = "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+        bundle.multi_sleeve_portfolio["entry_eligibility"]["REGULAR_SLEEVE"]["reason_codes"] = ["VERIFIED"]
+    else:
+        ref = "bundle:market_data_snapshot"
+        bundle.market_data_snapshot["reason_codes"] = ["VERIFIED"]
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED").model_copy(update={
+        "acquisition_attempt_refs": [ref], "observed_failure_codes": ["VERIFIED"],
+    })
+    base = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    regular = base.sleeves[0].model_copy(update={"information_gaps": [gap]})
+    turn = _no_trade(base.model_copy(update={"sleeves": [regular, base.sleeves[1]]}))
+    assert validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)), bundle=bundle,
+    ) == f"INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:{ref}"
+
+
+@pytest.mark.parametrize(("first_output", "artifact", "first_supports", "second_supports"), [
+    ('{"status":"NO_DATA"}', False, False, False),
+    ('{"status":"INCONCLUSIVE"}', False, False, False),
+    ("", False, False, False),
+    ("", True, True, True),
+    ('{"net_expected_value":5}', False, True, True),
+])
+def test_script_chain_needs_computed_output(tmp_path, first_output, artifact, first_supports, second_supports):
+    class Sandbox:
+        def run(self, *, workspace_root, script_relative, **kwargs):
+            first = script_relative == "tools/first.py"
+            changes = []
+            if first and artifact:
+                path = "research/value.json"
+                content = b'{"net_expected_value":5}'
+                (workspace_root / path).write_bytes(content)
+                changes.append({"path": path, "kind": "file", "operation": "CREATED",
+                                "sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)})
+            return {"status": "COMPLETED", "returncode": 0, "generated_artifacts": changes,
+                    "stdout": first_output if first else '{"net_expected_value":5}', "stderr": ""}
+
+    workspace = AutonomyWorkspace(tmp_path / "workspace", sandbox=Sandbox())
+    toolbox = AutonomyToolbox(object(), workspace)
+    bundle = _v4_bundle()
+    contract = {"conId": 1, "symbol": "SPY", "secType": "STK", "exchange": "SMART"}
+    request = ResearchRequest(request_id="bars", tool=ResearchTool.HISTORICAL_BARS,
+                              arguments={"contract": contract}, purpose="Acquire bars")
+    bars = ResearchResult(request_id="bars", tool=request.tool, success=True,
+                          data={"contract": contract, "bars": [{"date": "20261127", "close": 100}]})
+    history = [{"type": "research_result", "payload": attach_research_sleeve_context(
+        request, bars, bundle).model_dump(mode="json")}]
+    observed_support = []
+    for name, source in (("first", "bars"), ("second", "first")):
+        path = f"tools/{name}.py"
+        workspace.write_artifact(path, "# test simulation")
+        request = ResearchRequest(request_id=name, tool=ResearchTool.RUN_RESEARCH_SCRIPT,
+                                  arguments={"path": path, "input_request_ids": [source]}, purpose="Compute result")
+        run = attach_research_sleeve_context(request, toolbox.execute_with_history(request, bundle, history), bundle)
+        assert run.success, run.error
+        history.append({"type": "research_result", "payload": run.model_dump(mode="json")})
+        base = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+        regular = _quality_accountability(evidence_refs=(name,), method_after_cost_evidence="MODELED").sleeves[0]
+        turn = _no_trade(base.model_copy(update={"sleeves": [regular, base.sleeves[1]]}))
+        error = validate_economic_feedback_turn(turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+                                                history=history, bundle=bundle)
+        observed_support.append(error is None)
+    assert observed_support == [first_supports, second_supports]
+    assert run.data["host_sleeve_context"]["status"] == ("RESOLVED" if second_supports else "UNKNOWN")
+
+
+@pytest.mark.parametrize(("operation", "path", "matches"), [
+    ("RUN", "tools/unrelated.py", False), ("RUN", "tools/model.py", True),
+    ("read", "tools/model.py", True), ("read", "tools/unrelated.py", False),
+    ("delete", "tools/model.py", False), ("read", ["tools/model.py"], False),
+])
+def test_failed_acquisition_matches_requested_workspace_script(tmp_path, operation, path, matches):
+    class TimeoutSandbox:
+        def run(self, **kwargs):
+            return {"status": "TIMEOUT", "returncode": 124, "failure_reason": "SANDBOX_TIMEOUT"}
+
+    workspace = AutonomyWorkspace(tmp_path / "workspace", sandbox=TimeoutSandbox())
+    toolbox = AutonomyToolbox(object(), workspace)
+    bundle = _v4_bundle()
+    if operation == "RUN":
+        workspace.write_artifact(path, "# test script")
+        request = ResearchRequest(request_id="attempt", tool=ResearchTool.RUN_RESEARCH_SCRIPT,
+                                  arguments={"path": path}, purpose="Estimate method")
+        code = "SANDBOX_TIMEOUT"
+    else:
+        request = ResearchRequest(request_id="attempt", tool=ResearchTool.WORKSPACE,
+                                  arguments={"path": path, "operation": operation}, purpose="Read method")
+        code = "WorkspaceViolation"
+    run = toolbox.execute(request, bundle)
+    assert run.success is False
+    provenance = research_source_provenance(request, run, requested_at_utc=bundle.utc_timestamp,
+                                            received_at_utc=bundle.utc_timestamp)
+    history = [{"type": "research_result", "payload": run.model_dump(mode="json")},
+               {"type": "source_provenance", "payload": provenance}]
+    gap = _workspace_script_gap("artifact-acquire", [code]).model_copy(update={"acquisition_attempt_refs": ["attempt"]})
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    error = validate_economic_feedback_turn(turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+                                            history=history, bundle=bundle)
+    assert error == (None if matches else "INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:attempt")

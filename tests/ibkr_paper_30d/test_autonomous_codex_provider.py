@@ -545,8 +545,14 @@ def test_final_contract_rejection_receipt_describes_the_current_attempt(
             assert outcome.validation == "BLOCK"
             assert "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH" in outcome.reason_codes
         else:
-            with pytest.raises(RuntimeError, match="ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"):
+            with pytest.raises(
+                RuntimeError, match="ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED",
+            ) as failure:
                 loop.run(invocation, value)
+            expected_detail = "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"
+            if final_error == "both":
+                expected_detail = "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH; " + expected_detail
+            assert str(failure.value) == provider.last_failure_detail == expected_detail
         rows = [json.loads(row[0]) for row in db.execute(
             "SELECT payload_json FROM autonomous_research_events "
             "WHERE event_type='provider_attempt' ORDER BY sequence"

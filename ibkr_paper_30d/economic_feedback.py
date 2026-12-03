@@ -10,7 +10,7 @@ from .canonical import sha256_json
 from .learning_contracts import observed_method_artifacts, parse_method_definition, validate_methodology_revision
 from .research_telemetry import (
     SLEEVES, build_telemetry_summary_from_history, evidence_contract, evidence_sleeve, evidence_time,
-    finite_decimal, usable_feasibility_evidence, usable_quote_evidence,
+    finite_decimal, script_stdout_status, usable_feasibility_evidence, usable_quote_evidence, usable_script_output,
 )
 
 
@@ -666,7 +666,7 @@ def _validate_information_quality(
             if classification == "OWNER_OR_PROVIDER_REQUIRED" and not observed_failure_codes:
                 return f"INFORMATION_GAP_OWNER_FAILURE_REQUIRED:{sleeve_name}:{gap_id}"
             for ref in attempts:
-                if not _gap_evidence_matches(prior_gap or gap, str(ref), results, history, bundle, resolving=False):
+                if not _gap_evidence_matches(prior_gap or gap, str(ref), results, history, bundle, resolving=False, sleeve_name=sleeve_name):
                     return f"INFORMATION_GAP_EVIDENCE_UNRELATED:{sleeve_name}:{ref}"
 
         for resolution in getattr(sleeve, "resolved_information_gaps", ()) or ():
@@ -875,17 +875,7 @@ def _research_result_gap_codes(payload: Mapping[str, Any]) -> set[str]:
     data = payload.get("data")
     if not isinstance(data, Mapping):
         return set()
-    stdout = str(data.get("stdout") or "").strip()
-    if not stdout:
-        return set()
-    try:
-        script_result = json.loads(stdout)
-    except (TypeError, ValueError):
-        return set()
-    if not isinstance(script_result, Mapping):
-        return set()
-    status = str(script_result.get("status") or "").strip().upper()
-    if status == "NO_DATA":
+    if script_stdout_status(data) == "NO_DATA":
         return {"RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"}
     return set()
 
@@ -1002,9 +992,40 @@ def _evidence_request_context(ref: str, history: Sequence[Mapping[str, Any]]) ->
     return {}
 
 
+def _required_workspace_paths(gap: Any) -> set[str]:
+    text = " ".join(str(_gap_value(gap, key) or "") for key in ("required_information", "expected_source"))
+    return {path.rstrip(".") for path in re.findall(r"(?:tools|datasets|research|memory|experiments)/[\w./-]+", text)}
+
+
+def _workspace_acquisition_matches(
+    gap: Any, result: Mapping[str, Any], context: Mapping[str, Any],
+) -> bool:
+    need = str(_gap_value(gap, "required_information") or "")
+    source = str(_gap_value(gap, "expected_source") or "")
+    if not re.search(r"workspace|registered artifact", f"{need} {source}", re.I):
+        return False
+    data = result.get("data") or {}
+    named_paths = _required_workspace_paths(gap)
+    if result.get("success") is not True:
+        query = context.get("query") or {}
+        return (context.get("tool") == "WORKSPACE" and isinstance(query, Mapping)
+                and data.get("operation") in {"read", "read_version"}
+                and isinstance(query.get("path"), str) and query["path"] in named_paths)
+    paths = [str(data["path"])] if data.get("path") and "content" in data else []
+    paths.extend(str(item["path"]) for item in data.get("artifacts") or ()
+                 if isinstance(item, Mapping) and item.get("path"))
+    if named_paths:
+        return any(path in paths for path in named_paths)
+    symbols = _gap_scope_symbols(gap)
+    if symbols:
+        return any(re.search(rf"(?<![A-Z0-9]){re.escape(symbol)}(?![A-Z0-9])", path.upper())
+                   for symbol in symbols for path in paths)
+    return bool(paths) or ("artifacts" in data and bool(re.search(r"inventory|listing|list of", need, re.I)))
+
+
 def _gap_evidence_matches(
     gap: Any, ref: str, results: Mapping[str, Mapping[str, Any]],
-    history: Sequence[Mapping[str, Any]], bundle: Any | None, *, resolving: bool,
+    history: Sequence[Mapping[str, Any]], bundle: Any | None, *, resolving: bool, sleeve_name: str = "",
 ) -> bool:
     ref = _canonical_evidence_ref(ref)
     tools = _gap_tools(gap)
@@ -1019,21 +1040,31 @@ def _gap_evidence_matches(
             return True
         # Gate snapshots can prove why an acquisition could not proceed, but
         # never resolve the underlying information gap.
-        return not resolving and (
-            ref == "bundle:market_data_snapshot"
-            or ref.startswith("bundle:multi_sleeve_portfolio.entry_eligibility.")
-        )
+        if resolving or not tools.intersection({"OPTION_CHAIN", "QUOTE", "HISTORICAL_BARS", "BROKER_FEASIBILITY"}):
+            return False
+        if ref not in {"bundle:market_data_snapshot", f"bundle:multi_sleeve_portfolio.entry_eligibility.{sleeve_name}"}:
+            return False
+        return bool(_bundle_evidence_failure_codes(ref, bundle, sleeve_name=sleeve_name))
     result = results.get(ref)
     if result is None:
         return False
     tool = str(result.get("tool") or "")
-    # Workspace/script receipts prove that a bounded acquisition was attempted,
-    # not that the requested market fact was obtained. Resolution below remains
-    # subject to the stricter tool/source/symbol checks.
+    data = result.get("data") or {}
+    if not isinstance(data, Mapping):
+        return False
+    context = _evidence_request_context(ref, history)
+    query = context.get("query") or {}
+    query = query if isinstance(query, Mapping) else {}
     if not resolving and tool == "WORKSPACE":
-        return result.get("success") is True
-    if not resolving and tool == "RUN_RESEARCH_SCRIPT":
-        return bool(_research_result_gap_codes(result))
+        return _workspace_acquisition_matches(gap, result, context)
+    if tool == "RUN_RESEARCH_SCRIPT":
+        required_scripts = {path for path in _required_workspace_paths(gap)
+                            if path.startswith("tools/") and path.endswith(".py")}
+        path = data.get("script_path")
+        if path is None and context.get("tool") == tool:
+            path = query.get("path") or query.get("script_path") or query.get("script")
+        if required_scripts and (not isinstance(path, str) or path not in required_scripts):
+            return False
     if tools and tool not in tools:
         return False
     if resolving and not tools:
@@ -1041,12 +1072,6 @@ def _gap_evidence_matches(
     source = str(_gap_value(gap, "expected_source") or "").upper()
     if "IBKR" in source and tool in {"WORKSPACE", "RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}:
         return False
-    data = result.get("data") or {}
-    if not isinstance(data, Mapping):
-        return False
-    context = _evidence_request_context(ref, history)
-    query = context.get("query") or {}
-    query = query if isinstance(query, Mapping) else {}
     contract = evidence_contract(data) or (query.get("contract") or query)
     contract = contract if isinstance(contract, Mapping) else {}
     symbol = str(contract.get("symbol") or context.get("symbol") or "").upper()
@@ -1288,12 +1313,24 @@ def _research_evidence_symbols(data: Mapping[str, Any]) -> set[str]:
 
 
 def _evidence_matches_sleeve_and_symbols(
-    data: Mapping[str, Any],
+    payload: Mapping[str, Any],
     *,
     expected_sleeve: str,
     expected_symbols: set[str],
     bundle: Any | None,
 ) -> bool:
+    data = payload.get("data") or {}
+    if payload.get("tool") == "RUN_RESEARCH_SCRIPT":
+        # The host attaches only the common input contract. Stdout and argv
+        # describe model-controlled work and cannot extend its economic scope.
+        context = data.get("host_sleeve_context") or {}
+        cycle = getattr(bundle, "decision_cycle_id", None)
+        return bool(
+            data.get("input_request_ids") and usable_script_output(data)
+            and cycle and context.get("decision_cycle_id") == cycle
+            and evidence_sleeve(data, bundle=bundle) == expected_sleeve
+            and str(evidence_contract(data).get("symbol") or "").upper() in expected_symbols
+        )
     observed_sleeve = evidence_sleeve(data)
     if observed_sleeve is None and bundle is not None:
         observed_sleeve = evidence_sleeve(data, bundle=bundle)
@@ -1320,7 +1357,7 @@ def _modeled_evidence_ref_relevant(
         if str(value).strip()
     }
     return _evidence_matches_sleeve_and_symbols(
-        data,
+        payload,
         expected_sleeve=_enum_value(getattr(sleeve, "capital_sleeve", None)),
         expected_symbols=expected_symbols,
         bundle=bundle,
@@ -1343,7 +1380,7 @@ def _candidate_evidence_ref_relevant(
         return False
     expected_symbol = str(getattr(candidate, "symbol", "") or "").strip().upper()
     return _evidence_matches_sleeve_and_symbols(
-        data,
+        payload,
         expected_sleeve=_enum_value(getattr(sleeve, "capital_sleeve", None)),
         expected_symbols={expected_symbol} if expected_symbol else set(),
         bundle=bundle,
@@ -1432,7 +1469,7 @@ def _bundle_evidence_failure_codes(
             if isinstance(portfolio, Mapping)
             else None
         )
-        if isinstance(entry, Mapping):
+        if isinstance(entry, Mapping) and entry.get("status") == "BLOCK":
             codes.update(str(code) for code in entry.get("reason_codes") or ())
         return codes
     if ref != "bundle:market_data_snapshot":
@@ -1440,13 +1477,16 @@ def _bundle_evidence_failure_codes(
     snapshot = getattr(bundle, "market_data_snapshot", None)
     if not isinstance(snapshot, Mapping):
         return codes
-    codes.update(str(code) for code in snapshot.get("reason_codes") or ())
+    # V4 wraps the frozen REGULAR market gate. Its top-level reasons are
+    # not independent evidence about CONTINUOUS availability.
+    if snapshot.get("gate_status") == "BLOCK" and "regular_market_gate" not in snapshot:
+        codes.update(str(code) for code in snapshot.get("reason_codes") or ())
     sleeve_gate = (snapshot.get("sleeve_gate_status") or {}).get(sleeve_name)
-    if isinstance(sleeve_gate, Mapping):
+    if isinstance(sleeve_gate, Mapping) and sleeve_gate.get("status") == "BLOCK":
         codes.update(str(code) for code in sleeve_gate.get("reason_codes") or ())
     if sleeve_name == "REGULAR_SLEEVE":
         regular_gate = snapshot.get("regular_market_gate")
-        if isinstance(regular_gate, Mapping):
+        if isinstance(regular_gate, Mapping) and regular_gate.get("gate_status") == "BLOCK":
             codes.update(
                 str(code) for code in regular_gate.get("reason_codes") or ()
             )

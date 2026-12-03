@@ -1316,6 +1316,10 @@ class CanaryCandidateModelProvider(Protocol):
     ) -> CanaryDiscoveryTurn: ...
 
 
+class ProviderOutputContractError(RuntimeError):
+    """The provider exhausted semantic repairs for an invalid output contract."""
+
+
 def _record_provider_turn(method):
     @wraps(method)
     def recorded(self, request, bundle, history, toolbox_manifest):
@@ -1781,7 +1785,7 @@ class CodexAutonomousCLIProvider:
                     }
                     continue
                 if accountability_error is not None:
-                    raise RuntimeError(accountability_error)
+                    raise ProviderOutputContractError(self.last_failure_detail)
                 if not contract_errors:
                     self.last_failure_code = None
                     self.last_failure_detail = None

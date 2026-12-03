@@ -12,7 +12,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
-from .autonomous_research import CodexAutonomousCLIProvider
+from .autonomous_research import (
+    CodexAutonomousCLIProvider,
+    ProviderOutputContractError,
+)
 from .autonomous_runtime import run_autonomous_cycle
 from .autonomous_state import (
     AutonomousStateBuilder,
@@ -98,11 +101,11 @@ def _is_recoverable_provider_failure(
         return isinstance(exc, RuntimeError) and str(exc).endswith(
             (":invalid_jsonl", ":actual_model_missing")
         )
-    if code == "ECONOMIC_ACCOUNTABILITY_INVALID":
+    if code in {"ECONOMIC_ACCOUNTABILITY_INVALID", "CONTINUITY_OUTPUT_INVALID"}:
         return (
-            isinstance(exc, RuntimeError)
+            isinstance(exc, ProviderOutputContractError)
             and bool(failure_detail)
-            and str(exc) == str(failure_detail)
+            and str(exc) == failure_detail
         )
     return False
 
