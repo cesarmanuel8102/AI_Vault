@@ -76,3 +76,9 @@ The Windows regression uses a temporary SQLite database and a unique native mute
 The workstation rehearsal used the real process observer and copied only the canonical lock record into a disposable database. It recovered generation 319 and acquired generation 320 with `STALE_OWNER_RECOVERED`, `ACQUIRED` and inspection reason `RECORDED_PROCESS_DEAD`. Canonical generation 319 remained intact, and the rehearsal conferred no order authority. Local evidence is in `E:/AI_VAULT_IBKR_BACKUPS/day1-lock-observer-native-rehearsal.json`.
 
 Before reactivation, use the adoption checklist for the final corrected SHA. Verify the bound release, sync receipt and disabled launcher for that SHA. At the next authorized start, inspect the actual lock and its journal. Require the expected stale generation and reason, the new owner PID and generation, a fresh heartbeat and one writer. Retain the records for both events. An ambiguous scan remains a blocking condition. Canonical recovery evidence comes from that authorized start.
+
+## Follow-up for cycle startup latency
+
+The sleeve streak query used to load all historical joined input bundles before applying its stopping conditions. On the verified Windows backup containing 5,262 final outcomes, the buffered query exceeded a 12-second measurement limit. The streaming implementation ran the same streak calculation on that backup in 0.016 seconds. It preserves newest-first ordering, the existing hash checks, and each sleeve's completion conditions. It makes no database schema or policy changes.
+
+The Windows regression uses SQLite's progress handler to expose eager loading deterministically. The focused state, learning and kernel tests passed 97 cases. Operational adoption requires the same exact-commit sync and release checks described above. Confirm a completed cycle and a terminal provider outcome after launch before reporting agent readiness.

@@ -1880,6 +1880,38 @@ def test_reliability_progress_of_other_sleeve_does_not_mask_stagnation(tmp_path)
     }
 
 
+def test_durable_stagnation_stops_loading_history_when_both_sleeves_are_resolved(tmp_path):
+    names = ("REGULAR_SLEEVE", "CONTINUOUS_SLEEVE")
+    with Database.open(tmp_path / "stagnation-prefix.sqlite3") as db:
+        for index in range(1, 201):
+            _persist_completed_cycle(
+                db,
+                index=index,
+                trigger="SCHEDULED_SCAN",
+                decision="NO_TRADE",
+                accepted=True,
+                symbols=["BTC"],
+                tools=["HISTORICAL_BARS"],
+                candidate_counts={name: int(index == 199) for name in names},
+                candidate_progress_scope="USABLE_EVIDENCE_BY_HOST_SLEEVE_V2",
+                candidate_progress_status={name: "KNOWN" for name in names},
+                eligible_sleeves=list(names),
+            )
+        operations = 0
+
+        def bound_query():
+            nonlocal operations
+            operations += 100
+            return operations > 40_000
+
+        db.connection.set_progress_handler(bound_query, 100)
+        try:
+            counts = builder(db, FakeToolbox())._durable_candidate_stagnation()
+        finally:
+            db.connection.set_progress_handler(None, 0)
+        assert counts == dict.fromkeys(names, 1)
+
+
 def test_reliability_durable_gap_keeps_original_need_on_legacy_restatement(tmp_path):
     original = _quality_accountability_payload(regular_gap="fresh-chain")
     changed = _quality_accountability_payload(regular_gap="fresh-chain")

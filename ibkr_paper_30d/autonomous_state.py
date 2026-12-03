@@ -1589,7 +1589,8 @@ class AutonomousStateBuilder:
             "WHERE invocation_id=f.invocation_id AND decision_cycle_id=f.decision_cycle_id "
             "AND event_type='research_telemetry_summary') "
             "WHERE f.event_type='final_outcome' ORDER BY f.sequence DESC"
-        ).fetchall()
+        )
+        # Stream newest first so resolving both sleeve streaks stops the SQL scan.
         for final_json, final_hash, telemetry_json, telemetry_hash, bundle_json, bundle_hash in rows:
             final = self._json_mapping(final_json)
             telemetry_wrapper = self._json_mapping(telemetry_json)
