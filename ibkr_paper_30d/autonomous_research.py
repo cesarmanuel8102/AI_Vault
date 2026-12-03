@@ -1750,8 +1750,13 @@ class CodexAutonomousCLIProvider:
                             "maximum_attempts": maximum_repairs,
                             "instruction": (
                                 "Correct only the evidence-provenance contract error below. "
-                                "Use only successful request_ids present in the current "
-                                "research_history or exact allowed bundle evidence_refs. "
+                                "Use request_ids present in the current research_history "
+                                "or exact allowed bundle evidence_refs. Claims and resolutions "
+                                "require supporting successful results. For acquisition_attempt_refs, "
+                                "use only attempts matching the required data, instrument and sleeve, "
+                                "including matching recorded failed attempts. Copy observed_failure_codes "
+                                "from the cited tool outcome or relevant host gate. A skipped request "
+                                "or the model's remaining time is not a tool outcome. "
                                 "Do not invent or reuse a prior-cycle request_id. If the "
                                 "current evidence does not support a claim, downgrade or "
                                 "remove that claim without changing your independent trading "
@@ -2709,6 +2714,23 @@ class CodexAutonomousCLIProvider:
                     "does not impose an exit."
                 ),
             }
+            if capability_target.startswith("BAG_"):
+                payload["technical_e2e_canary"]["bounded_research_plan"] = [
+                    "On the first research turn, select one liquid underlying independently "
+                    "and request OPTION_CHAIN. Batch an underlying QUOTE if needed. Start "
+                    "with the inputs necessary for this technical test before broader discovery.",
+                    "On the next research turn, select the exact legs and batch their QUOTE "
+                    "requests. QUOTE qualifies a fully specified contract and returns its identity. "
+                    "Use a separate RESOLVE_CONTRACT only if qualification is ambiguous.",
+                    "Request BROKER_FEASIBILITY with the complete proposed combo and order before "
+                    "the final turn. Use the actual leg quotes and exact what-if economics.",
+                    "After feasibility, return FINAL for the same proposal with its host bindings, "
+                    "or record the precise block. Assess both sleeves from evidence actually obtained.",
+                    "For any information gap, cite only matching attempts in acquisition_attempt_refs "
+                    "and copy the recorded observed_failure_codes. A scanner does not obtain exact "
+                    "leg prices or an order what-if. If a tool was never called, report the limitation "
+                    "and next step in the assessment text and do not invent a provider failure.",
+                ]
         return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod

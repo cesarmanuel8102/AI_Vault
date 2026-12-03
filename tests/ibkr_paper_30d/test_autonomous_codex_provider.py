@@ -2308,6 +2308,10 @@ def test_invalid_evidence_ref_gets_one_bounded_provider_repair_before_host_block
         }
     ]
     assert "current research_history" in prompts[1]["semantic_repair"]["instruction"]
+    repair = prompts[1]["semantic_repair"]["instruction"]
+    provider_failures = "matching recorded failed attempts"
+    assert "acquisition_attempt_refs" in repair and provider_failures in repair
+    assert "observed_failure_codes" in repair and "tool outcome" in repair
     assert "Do not invent or reuse a prior-cycle request_id" in prompts[1][
         "semantic_repair"
     ]["instruction"]

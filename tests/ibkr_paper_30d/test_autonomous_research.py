@@ -1049,6 +1049,31 @@ def test_physical_canary_prompt_describes_calendar_topology_without_prescribing_
         assert prescribed not in instruction
 
 
+def test_combo_canary_prioritizes_quote_and_what_if_before_the_final_turn():
+    ordinary = bundle()
+    manifest = FakeToolbox().manifest()
+    ordinary_payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(ordinary), ordinary, [], manifest
+    )
+    canary_bundle = ordinary.model_copy(update={"physical_canary_directive": {
+        "canary_id": "regular-credit-test",
+        "capital_sleeve": "REGULAR_SLEEVE",
+        "capability_target": "BAG_CREDIT_VERTICAL",
+    }})
+    canary_payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(canary_bundle), canary_bundle, [], manifest
+    )
+    assert "technical_e2e_canary" not in ordinary_payload
+    assert ordinary_payload["output_contract"] == canary_payload["output_contract"]
+    plan = canary_payload["technical_e2e_canary"]["bounded_research_plan"]
+    assert "OPTION_CHAIN" in plan[0]
+    assert "QUOTE" in plan[1] and "qualifies" in plan[1]
+    assert "BROKER_FEASIBILITY" in plan[2] and "before the final turn" in plan[2]
+    assert "FINAL" in plan[3]
+    assert "acquisition_attempt_refs" in plan[4]
+    assert "do not invent a provider failure" in plan[4]
+
+
 def test_physical_canary_rejects_a_proposal_for_the_other_sleeve():
     value = _v4_bundle(
         legacy_equity="500.00",
