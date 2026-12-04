@@ -257,9 +257,11 @@ class FakePersistentSessionIB:
         self.connect_calls = 0
         self.clock_calls = 0
         self.fail_clock = fail_clock
+        self.readonly = None
 
-    def connect(self, host, port, *, clientId, timeout):
+    def connect(self, host, port, *, clientId, timeout, readonly=False):
         self.connect_calls += 1
+        self.readonly = readonly
         self.connected = True
 
     def isConnected(self):
@@ -273,6 +275,11 @@ class FakePersistentSessionIB:
         if self.fail_clock:
             raise TimeoutError("simulated transport timeout")
         return datetime(2026, 10, 15, 18, 0, tzinfo=timezone.utc)
+
+    def reqExecutions(self, execution_filter):
+        if not self.readonly:
+            raise TimeoutError("execution synchronization did not finish")
+        return []
 
     def disconnect(self):
         self.disconnected = True
@@ -325,6 +332,16 @@ def test_persistent_research_session_reconnects_after_transport_timeout():
     assert created[1].disconnected is False
 
 
+def test_research_execution_snapshot_uses_readonly_startup():
+    subject = IBKRResearchToolbox(
+        expected_account_hash=expected_identity_hash("DU1234567"),
+        persistent_session=True,
+    )
+    subject._new_ib = FakePersistentSessionIB
+
+    assert subject._executions({}) == {"success": True, "executions": []}
+
+
 def test_explicit_writer_client_bypasses_persistent_research_session():
     subject = IBKRResearchToolbox(
         expected_account_hash=expected_identity_hash("DU1234567"),
@@ -347,6 +364,7 @@ def test_explicit_writer_client_bypasses_persistent_research_session():
     assert len(created) == 2
     assert created[0].disconnected is False
     assert created[1].disconnected is True
+    assert created[1].readonly is False
 
 
 def test_open_orders_are_global_canonical_snapshots():

@@ -1018,7 +1018,7 @@ class IBKRResearchToolbox:
 
         return IB()
 
-    def _connect_authenticated(self, *, client_id: int):
+    def _connect_authenticated(self, *, client_id: int, readonly: bool):
         ib = self._new_ib()
         ib.RequestTimeout = self.timeout_seconds
         try:
@@ -1027,6 +1027,9 @@ class IBKRResearchToolbox:
                 self.port,
                 clientId=int(client_id),
                 timeout=self.timeout_seconds,
+                # Skip the library's order warm-up for research. State
+                # construction still explicitly queries all orders and fills.
+                readonly=readonly,
             )
             if not ib.isConnected():
                 raise ConnectionError("IBKR paper Gateway connection failed")
@@ -1067,7 +1070,10 @@ class IBKRResearchToolbox:
                 if client_id is None
                 else int(client_id)
             )
-            return self._connect_authenticated(client_id=selected_client_id)
+            return self._connect_authenticated(
+                client_id=selected_client_id,
+                readonly=client_id is None,
+            )
 
         self._persistent_session_lock.acquire()
         try:
@@ -1075,7 +1081,8 @@ class IBKRResearchToolbox:
                 self._invalidate_persistent_session(self._persistent_ib)
             if self._persistent_ib is None:
                 self._persistent_ib = self._connect_authenticated(
-                    client_id=random.randint(self.client_id_min, self.client_id_max)
+                    client_id=random.randint(self.client_id_min, self.client_id_max),
+                    readonly=True,
                 )
             return _PersistentIBLease(self, self._persistent_ib)
         except Exception:
