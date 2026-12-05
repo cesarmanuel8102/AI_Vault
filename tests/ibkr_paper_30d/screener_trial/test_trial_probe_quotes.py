@@ -129,6 +129,13 @@ def test_raw_ticks_survive_real_ib_insync_shapes():
     assert record["classification"] == "TICKS_RECEIVED"
 
 
+def test_max_ticks_bounds_the_sample():
+    ib = FakeIB(ticks=list(range(1765000000, 1765000010)))
+    (record,) = run_probe(ib, [_spec()], seconds=0.01, max_ticks=3)
+    assert len(record["tick_by_tick"]) == 3
+    assert record["ticks_seen_total"] == 10
+
+
 def test_permission_error_is_classified():
     ib = FakeIB(errors=[(354, "Requested market data is not subscribed")])
     (record,) = run_probe(ib, [_spec()], seconds=0.01)

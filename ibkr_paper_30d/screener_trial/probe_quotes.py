@@ -83,6 +83,7 @@ def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
     records: list[dict] = []
     for spec in specs:
         raw_ticks: list[dict] = []
+        seen = [0]
         rt_volume: list[dict] = []
         errors: list[dict] = []
         original_tbt = ib.wrapper.tickByTickBidAsk
@@ -90,6 +91,7 @@ def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
 
         def tbt(reqId, time, bidPrice, askPrice, bidSize, askSize, attrib, *rest):
             receipt = now()
+            seen[0] += 1
             entry = None
             if len(raw_ticks) < max_ticks:
                 entry = {
@@ -167,9 +169,10 @@ def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
                 "rtTime": _utc(getattr(ticker, "rtTime", None)) if isinstance(getattr(ticker, "rtTime", None), datetime) else getattr(ticker, "rtTime", None),
             },
             "tick_by_tick": raw_ticks,
+            "ticks_seen_total": seen[0],
             "rt_volume": rt_volume,
             "errors": errors,
-            "classification": classify(error_codes=[e["code"] for e in errors], ticks=len(raw_ticks),
+            "classification": classify(error_codes=[e["code"] for e in errors], ticks=seen[0],
                                        session_expected_open=spec.session_expected_open),
         })
         records.append(record)
@@ -196,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument("--client-id", type=int, default=19950)
     parser.add_argument("--regular-open", action="store_true")
+    parser.add_argument("--max-ticks", type=int, default=50)
     parser.add_argument("--extra-spec", action="append", default=[],
                         help="JSON ProbeSpec (family,label,contract,session_expected_open,combo_legs)")
     args = parser.parse_args(argv)
@@ -214,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     started = _time.monotonic()
     ib = toolbox._connect_authenticated(client_id=args.client_id, readonly=True)
     try:
-        records = run_probe(ib, specs, seconds=args.seconds)
+        records = run_probe(ib, specs, seconds=args.seconds, max_ticks=args.max_ticks)
     finally:
         ib.disconnect()
     out = Path(args.out)
@@ -231,3 +235,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
