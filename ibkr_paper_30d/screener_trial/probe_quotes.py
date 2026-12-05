@@ -90,21 +90,23 @@ def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
 
         def tbt(reqId, time, bidPrice, askPrice, bidSize, askSize, attrib, *rest):
             receipt = now()
-            original_tbt(reqId, time, bidPrice, askPrice, bidSize, askSize, attrib, *rest)
+            entry = None
             if len(raw_ticks) < max_ticks:
-                stored = None
-                ticker = getattr(ib, "tickers", {}).get(reqId) if hasattr(ib, "tickers") else None
-                tick_list = getattr(ticker, "tickByTicks", None) if ticker is not None else None
-                if tick_list:
-                    stored = _utc(getattr(tick_list[-1], "time", None))
-                elif getattr(ib.wrapper, "lastTime", None) is not None:
-                    stored = _utc(ib.wrapper.lastTime)
-                raw_ticks.append({
+                entry = {
                     "raw_callback_time_epoch": int(time),
-                    "wrapper_stored_time": stored,
+                    "wrapper_stored_time": None,
                     "local_receipt_utc": _utc(receipt),
                     "bid": bidPrice, "ask": askPrice, "bid_size": bidSize, "ask_size": askSize,
-                })
+                }
+                raw_ticks.append(entry)
+            original_tbt(reqId, time, bidPrice, askPrice, bidSize, askSize, attrib, *rest)
+            if entry is not None:
+                ticker = getattr(ib.wrapper, "reqId2Ticker", {}).get(reqId)
+                tick_list = getattr(ticker, "tickByTicks", None) if ticker is not None else None
+                if tick_list:
+                    entry["wrapper_stored_time"] = _utc(getattr(tick_list[-1], "time", None))
+                elif getattr(ib.wrapper, "lastTime", None) is not None:
+                    entry["wrapper_stored_time"] = _utc(ib.wrapper.lastTime)
 
         def ts(reqId, tickType, value, *rest):
             if original_ts is not None:

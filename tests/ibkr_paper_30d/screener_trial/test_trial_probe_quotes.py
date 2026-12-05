@@ -36,7 +36,8 @@ class _Wrapper:
         self.lastTime = None
 
     def tickByTickBidAsk(self, reqId, time, bidPrice, askPrice, bidSize, askSize, attrib):
-        ticker = self.ib.tickers[reqId]
+        source = getattr(self, "reqId2Ticker", None) or self.ib._tmap
+        ticker = source[reqId]
         ticker.bid, ticker.ask, ticker.bidSize, ticker.askSize = bidPrice, askPrice, bidSize, askSize
         ticker.tickByTicks.append(SimpleNamespace(time=self.lastTime, bidPrice=bidPrice, askPrice=askPrice))
 
@@ -48,7 +49,8 @@ class FakeIB:
     def __init__(self, *, ticks=(), errors=(), market_data_type=1):
         self.wrapper = _Wrapper(self)
         self.errorEvent = _Event()
-        self.tickers = {}
+        self._tmap = {}
+        self.tickers = self._tmap
         self._ticks = list(ticks)
         self._errors = list(errors)
         self._mdt = market_data_type
@@ -70,12 +72,12 @@ class FakeIB:
         self.calls.append(("reqMktData", genericTickList, snapshot))
         ticker = SimpleNamespace(contract=contract, bid=None, ask=None, bidSize=None, askSize=None,
                                  time=None, marketDataType=self._mdt, tickByTicks=[], rtTime=None)
-        self.tickers[1] = ticker
+        self._tmap[1] = ticker
         return ticker
 
     def reqTickByTickData(self, contract, tickType, numberOfTicks=0, ignoreSize=False):
         self.calls.append(("reqTickByTickData", tickType))
-        return self.tickers[1]
+        return self._tmap[1]
 
     def cancelTickByTickData(self, contract, tickType):
         self.calls.append(("cancelTickByTickData", tickType))
@@ -115,6 +117,18 @@ def test_raw_callback_time_is_kept_separately_from_wrapper_time():
     assert ("cancelTickByTickData", "BidAsk") in ib.calls
 
 
+def test_raw_ticks_survive_real_ib_insync_shapes():
+    """Real ib_insync: ``ib.tickers`` is a method and the map is ``wrapper.reqId2Ticker``."""
+    ib = FakeIB(ticks=[1765000001, 1765000002])
+    tickers_map = ib._tmap
+    ib.wrapper.reqId2Ticker = tickers_map
+    ib.tickers = lambda: list(tickers_map.values())  # method, like ib_insync.IB.tickers
+    (record,) = run_probe(ib, [_spec()], seconds=0.01)
+    assert [t["raw_callback_time_epoch"] for t in record["tick_by_tick"]] == [1765000001, 1765000002]
+    assert record["tick_by_tick"][0]["wrapper_stored_time"] == "2026-12-05T15:00:02+00:00"
+    assert record["classification"] == "TICKS_RECEIVED"
+
+
 def test_permission_error_is_classified():
     ib = FakeIB(errors=[(354, "Requested market data is not subscribed")])
     (record,) = run_probe(ib, [_spec()], seconds=0.01)
@@ -132,3 +146,4 @@ def test_no_ticks_with_open_session_vs_closed_session():
     assert classify(error_codes=[], ticks=0, session_expected_open=True) == "NO_TICKS_IN_SAMPLE"
     assert classify(error_codes=[], ticks=0, session_expected_open=False) == "SESSION_CLOSED"
     assert classify(error_codes=[10197], ticks=0, session_expected_open=True) == "CHANNEL_UNAVAILABLE"
+
