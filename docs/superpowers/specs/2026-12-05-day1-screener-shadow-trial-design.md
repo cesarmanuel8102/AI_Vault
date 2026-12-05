@@ -120,8 +120,9 @@ Evaluador ex post ──► métricas a horizonte ──► resumen reconstruibl
 ### 5.3 Brazo C
 
 - Toma los 3 primeros con `score > 0` (solo largos, instrumento directo). Las opciones quedan fuera de C v1: su precio ejecutable de estructura depende de la sonda (§6); se documenta como límite.
-- Tamaño: el mismo presupuesto de riesgo por operación que use el agente cuando propone; para C se fija 1/3 del capital disponible del sleeve por candidato.
-- Entrada: ask capturado (lado ejecutable). Salida: bid a 1 h, 4 h, 24 h y cierre de sesión (REGULAR). Comisiones: IBKR acciones `max(1, 0,005×qty)` con tope 1 % del valor; PAXOS `max(1,75, 0,18 % del nocional)` por lado.
+- Tamaño (corregido por el propietario): **nocional normalizado de 1.000 USD por entrada para A, B y C**, con las mismas comisiones, el mismo estándar de evidencia y las mismas reglas de puntuación. El tamaño propio de cada propuesta del agente se reporta como métrica secundaria.
+- Entrada y salida: lado ejecutable de una cotización con dato en vivo y hora de origen verificable (§6), al instante de decisión y a 1 h, 4 h, 24 h y cierre de sesión (REGULAR). El cierre de una barra solo sirve para sensibilidad (INFERENCIA); no acredita el precio de salida. Comisiones: IBKR acciones `max(1, 0,005×qty)` con tope 1 % del valor; PAXOS `max(1,75, 0,18 % del nocional)` por lado.
+- Comparación modelo frente a C: solo en el **universo común** de instrumentos directos (STK/ETF/CRYPTO). Las propuestas de opciones de A/B entran en A frente a B, no en A/B frente a C.
 - Evaluación determinista ex post; ninguna llamada al modelo.
 
 ## 6. Cotizaciones: sonda previa y estándar de "ejecutable"
@@ -194,3 +195,11 @@ SHA y diff de la rama; `trial/PROTOCOL_v1.json` (congelado, con hash); resultado
 - **Q3 — Contexto derivado de la base.** En producción el prompt incluye aprendizaje económico, evaluación, política de feedback económico (que un validador del loop sí aplica), priors y `first_process_bootstrap`, todo construido desde la base (algunos constructores escriben). Opciones: (a) una copia única y limitada de `autonomous.sqlite3` a D: con la API de backup (≈4,8 GB de lectura, una vez por día de piloto) y construir el contexto sobre la copia, igual para ambos brazos; (b) omitirlo en ambos brazos y etiquetar el ensayo como "A ≡ B, contexto no productivo".
 
 Las decisiones marcadas "mi decisión" quedan a su revisión.
+
+## 12. Decisiones del propietario (2026-12-05)
+
+- **Q1 What-if**: broker en solo lectura en este piloto; factibilidad de margen y comisiones = `NOT_EVALUATED`. El validador completo se prueba de punta a punta con FakeIB. Se registran por separado las propuestas que pasan las comprobaciones estructurales y de continuidad. `whatIfOrder` (ib_insync lo envía con `client.placeOrder`) requiere autorización explícita para una fase posterior.
+- **Q2 Concurrencia**: sonda acotada y smoke simulado ya. Con un bundle fresco y elegible tras ciclos aceptados de Day1, un solo par A/B secuencial con orden sorteado; verificar impacto en Day1 antes de ampliar. 14 invocaciones y 800 solicitudes son techos. Cuentan la sonda, las calificaciones de contratos, la verificación y las lecturas posteriores. Parada según §9.
+- **Q3 Contexto**: contexto efectivo de producción en ambos brazos, congelado con hash (incluida `economic_feedback_policy`). Resultado del intento de exportar solo lo necesario: los constructores escriben (`learning_cache.py:58,77`; `learning_evaluation.py:42-44`), exigen rowids, secuencias y metadatos de esquema preservados, y leen todos los resultados aceptados con sus bundles. Por eso se usa un respaldo consistente a D: por tanda y los constructores corren sobre la copia. Si solo se pudiera medir con contexto reducido, el resultado se etiqueta como prueba de instrumentación.
+- **Correcciones a 951df28**: P&L principal con bid/ask verificable al horizonte; el cierre de barra solo como sensibilidad. C con las mismas reglas de costes, evidencia y tamaño comparable; comparación del valor del modelo frente a C en el universo común de instrumentos directos. Las 25 acciones y 15 ETFs se registran como cobertura parcial frente al mandato de explorar las 50 de mayor capitalización e incluir ETFs.
+- **Hecho verificado para §6**: en ib_insync 0.9.86, `Wrapper.tickByTickBidAsk` recibe `time` (entero) pero guarda `self.lastTime` (hora local de recepción). La sonda debe capturar el valor crudo envolviendo el callback en su propia instancia.
