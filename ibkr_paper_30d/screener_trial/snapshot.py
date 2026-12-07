@@ -6,6 +6,7 @@ trial outputs in ``D:\AI_VAULT_IBKR_WORKTREES\trial_runs\``.
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import shutil
 import sqlite3
@@ -37,6 +38,8 @@ def latest_day1_bundle(live_db: str | Path) -> tuple[TraderInputBundle, dict[str
     if row is None:
         raise LookupError("no trader_input_bundles row in live database")
     bundle = TraderInputBundle.model_validate_json(row[2])
+    if bundle.sha256 != row[3] or bundle.decision_cycle_id != row[1]:
+        raise ValueError("DAY1_BUNDLE_IDENTITY_MISMATCH")
     return bundle, {
         "bundle_id": row[0],
         "decision_cycle_id": row[1],
@@ -49,19 +52,26 @@ def pair_eligibility(bundle: TraderInputBundle, now_utc: datetime, *, max_age_s:
     reasons: list[str] = []
     try:
         created = datetime.fromisoformat(bundle.utc_timestamp)
-    except Exception:
-        created = datetime.min.replace(tzinfo=timezone.utc)
-    age_s = (now_utc - created).total_seconds()
-    if age_s > max_age_s:
-        reasons.append("BUNDLE_TOO_OLD")
+        if created.tzinfo is None or now_utc.tzinfo is None:
+            raise ValueError("timezone required")
+        age_s = (now_utc - created).total_seconds()
+        if age_s < 0:
+            reasons.append("BUNDLE_FROM_FUTURE")
+        elif age_s > max_age_s:
+            reasons.append("BUNDLE_TOO_OLD")
+    except (TypeError, ValueError):
+        reasons.append("BUNDLE_TIMESTAMP_INVALID")
     if bundle.reconciliation_receipt.get("status") != "PASS":
         reasons.append("RECONCILIATION_NOT_PASS")
     if bundle.kill_switch_state != "KILL_SWITCH_CLEAR":
         reasons.append("KILL_SWITCH_NOT_CLEAR")
     if not bundle.market_context_available:
         reasons.append("MARKET_CONTEXT_NOT_AVAILABLE")
-    # Multi-sleeve v4 entry eligibility is folded into market_context_available; for
-    # non-v4 bundles we still allow research if gate_status is PASS.
+    if getattr(bundle, "multi_sleeve_v4_active", False):
+        entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+        if not any(entries.get(name, {}).get("status") == "PASS"
+                   for name in ("REGULAR_SLEEVE", "CONTINUOUS_SLEEVE")):
+            reasons.append("NO_ELIGIBLE_SLEEVE")
     return (len(reasons) == 0), reasons
 
 
@@ -80,7 +90,15 @@ def day1_acted_on(live_db: str | Path, decision_cycle_id: str) -> bool:
 def consistent_backup(live_db: str | Path, dest: str | Path, *, drive: str = "C:\\") -> dict[str, Any]:
     src_path = Path(live_db)
     dst_path = Path(dest)
+    # Never open an existing destination for writing, even if it is an alias.
+    for part in (dst_path.absolute(), *dst_path.absolute().parents):
+        if part.is_symlink() or (part.exists() and getattr(part.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024):
+            raise ValueError("TRIAL_DESTINATION_LINK_OR_REPARSE_POINT")
+    if dst_path.resolve() == src_path.resolve() or dst_path.exists():
+        raise ValueError("TRIAL_BACKUP_DESTINATION_EXISTS_OR_ALIASES_SOURCE")
     dst_path.parent.mkdir(parents=True, exist_ok=True)
+    with dst_path.open("xb"):
+        pass
     c_free_before = round(shutil.disk_usage(drive).free / 1e9, 2)
     started = _time.monotonic()
     src = open_live_ro(src_path)
@@ -89,6 +107,8 @@ def consistent_backup(live_db: str | Path, dest: str | Path, *, drive: str = "C:
         try:
             with dst:
                 src.backup(dst, pages=-1)
+            if dst.execute("pragma integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("TRIAL_BACKUP_INTEGRITY_FAILED")
             dst.execute("pragma query_only=ON")
         finally:
             dst.close()
@@ -185,16 +205,22 @@ def _workspace_sha256(path: Path) -> str:
     h = hashlib.sha256()
     if path.exists():
         for p in sorted(path.rglob("*")):
+            if p.is_symlink() or getattr(p.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024:
+                raise ValueError("TRIAL_WORKSPACE_LINK")
             if p.is_file():
-                h.update(p.read_bytes())
+                relative = p.relative_to(path).as_posix().encode("utf-8")
+                content = p.read_bytes()
+                h.update(len(relative).to_bytes(8, "big") + relative)
+                h.update(len(content).to_bytes(8, "big") + hashlib.sha256(content).digest())
     return h.hexdigest()
 
 
 def apply_frozen_context(provider: Any, frozen: FrozenContext, *, advisory: list[dict[str, Any]] | None = None) -> None:
-    context = dict(frozen.context)
+    context = copy.deepcopy(frozen.context)
+    context.pop("advisory_candidate_screen", None)
     if advisory is not None:
-        context["advisory_candidate_screen"] = list(advisory)
+        context["advisory_candidate_screen"] = copy.deepcopy(advisory)
     provider.workspace_context = context
-    provider.first_process_bootstrap = frozen.bootstrap
-    provider.learning_method_definitions = dict(frozen.learning_method_definitions)
+    provider.first_process_bootstrap = copy.deepcopy(frozen.bootstrap)
+    provider.learning_method_definitions = copy.deepcopy(frozen.learning_method_definitions)
     provider.learning_budget_refresher = None

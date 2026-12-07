@@ -9,6 +9,9 @@ Wraps the production ``AutonomyToolbox`` / ``IBKRResearchToolbox`` so that:
 from __future__ import annotations
 
 import json
+import copy
+import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -34,6 +37,10 @@ _NEVER_CACHEABLE = {
     ResearchTool.RUN_RESEARCH_SCRIPT,
     ResearchTool.QUANTCONNECT,
     ResearchTool.BROKER_FEASIBILITY,
+    ResearchTool.ACCOUNT_STATE,
+    ResearchTool.POSITIONS,
+    ResearchTool.OPEN_ORDERS,
+    ResearchTool.EXECUTIONS,
 }
 
 # Tools whose outputs are pure functions of market data for a given contract/query.
@@ -71,7 +78,7 @@ class RequestLedger:
             "data_age_s": data_age_s,
             "first_observed_arm": first_observed_arm,
             "note": note,
-            "utc": None,  # populated by runner with wall-clock time
+            "utc": datetime.now(timezone.utc).isoformat(),
         })
 
     def real_calls(self) -> int:
@@ -101,7 +108,8 @@ class PairMarketCache:
 
     def __init__(self, window_seconds: float, clock: Callable[[], float] | None = None):
         self.window = window_seconds
-        self.clock = clock if clock is not None else lambda: 0.0
+        self.clock = clock if clock is not None else time.monotonic
+        self.started_at = None
         self._store: dict[tuple[str, str], _CacheEntry] = {}
 
     @staticmethod
@@ -131,16 +139,23 @@ class PairMarketCache:
         if entry is None:
             return None, "MISS"
         now = self.clock()
-        if now - entry.observed_at > self.window:
+        if (self.started_at is None or now < entry.observed_at
+                or now - self.started_at > self.window
+                or now - entry.observed_at > self.window):
             del self._store[key]
             return None, "EXPIRED"
         return entry, "HIT"
 
     def put(self, request: ResearchRequest, result: ResearchResult, arm: str) -> None:
-        if request.tool in _NEVER_CACHEABLE:
+        if request.tool not in _MARKET_TOOLS or request.tool in _NEVER_CACHEABLE or not result.success:
+            return
+        now = self.clock()
+        if self.started_at is None:
+            self.started_at = now
+        if now - self.started_at > self.window:
             return
         key = self._normalize_key(request)
-        self._store[key] = _CacheEntry(result, self.clock(), arm)
+        self._store[key] = _CacheEntry(result.model_copy(deep=True), now, arm)
 
 
 class ReadOnlyIBGuard:
@@ -151,7 +166,7 @@ class ReadOnlyIBGuard:
     remains blocked.
     """
 
-    _FORBIDDEN = {"placeOrder", "placeOrderAsync", "cancelOrder", "cancelOrderAsync"}
+    _FORBIDDEN = {"placeOrder", "placeOrderAsync", "cancelOrder", "cancelOrderAsync", "reqGlobalCancel", "exerciseOptions", "modifyOrder", "send", "sendMsg", "connect", "connectAsync"}
     _WHAT_IF = {"whatIfOrder", "whatIfOrderAsync"}
 
     def __init__(self, raw: Any, *, allow_whatif: bool = False):
@@ -184,7 +199,7 @@ class _ReadOnlyClientGuard:
         self._raw = raw_client
 
     def __getattr__(self, name: str) -> Any:
-        if name in {"placeOrder", "cancelOrder", "placeOrderAsync", "cancelOrderAsync"}:
+        if name in ReadOnlyIBGuard._FORBIDDEN | ReadOnlyIBGuard._WHAT_IF:
             def _fn(*args, **kwargs):
                 raise TransmissionBlocked(f"client.{name} blocked in read-only trial mode")
             return _fn
@@ -267,7 +282,7 @@ class ShadowToolbox:
                 request_id=request.request_id,
                 tool=request.tool,
                 success=cached.success,
-                data=cached.data,
+                data=copy.deepcopy(cached.data),
                 error=cached.error,
             )
             self.ledger.record(
@@ -296,13 +311,13 @@ class ShadowToolbox:
     def validate_proposal(
         self, proposal: AutonomousTradeProposal, bundle: TraderInputBundle, *, ib: Any | None = None
     ) -> ProposalValidation:
-        ib = ib or self._validation_ib()
+        ib = self._validation_ib(ib)
         try:
             validation = self.inner.validate_proposal(proposal, bundle, ib=ib)
         except TransmissionBlocked:
-            return self._not_evaluated_validation(ProposalValidation(passed=False, reason_codes=(), broker_evidence={}))
+            return self._not_evaluated_validation(ProposalValidation(passed=False, reason_codes=(), broker_evidence={}), structural="UNKNOWN")
         if self.feasibility == "NOT_EVALUATED" and self._blocked_what_if(validation):
-            return self._not_evaluated_validation(validation)
+            return self._not_evaluated_validation(validation, structural="PASS")
         return validation
 
     def validate_position_action(
@@ -313,7 +328,7 @@ class ShadowToolbox:
         *,
         ib: Any | None = None,
     ) -> ProposalValidation:
-        ib = ib or self._validation_ib()
+        ib = self._validation_ib(ib)
         validation = self.inner.validate_position_action(action, bundle, decision, ib=ib)
         if self.feasibility == "NOT_EVALUATED" and self._blocked_what_if(validation):
             return self._not_evaluated_validation(validation)
@@ -327,16 +342,18 @@ class ShadowToolbox:
         *,
         ib: Any | None = None,
     ) -> ProposalValidation:
-        ib = ib or self._validation_ib()
+        ib = self._validation_ib(ib)
         validation = self.inner.validate_open_order_action(action, bundle, decision, ib=ib)
         if self.feasibility == "NOT_EVALUATED" and self._blocked_what_if(validation):
             return self._not_evaluated_validation(validation)
         return validation
 
-    def _validation_ib(self) -> Any:
-        raw = self.ib_provider()
-        if self.feasibility == "FULL_TEST_ONLY" and isinstance(raw, IB):
-            raise TransmissionBlocked("real ib_insync.IB instances are not allowed in FULL_TEST_ONLY shadow validation")
+    def _validation_ib(self, supplied: Any | None = None) -> Any:
+        raw = supplied if supplied is not None else self.ib_provider()
+        while isinstance(raw, ReadOnlyIBGuard):
+            raw = raw._raw
+        if isinstance(raw, IB):
+            raise TransmissionBlocked("real ib_insync.IB instances are not allowed in the offline trial")
         return ReadOnlyIBGuard(raw, allow_whatif=(self.feasibility == "FULL_TEST_ONLY"))
 
     @staticmethod
@@ -359,13 +376,13 @@ class ShadowToolbox:
         return {k: v for k, v in evidence.items() if isinstance(v, (str, int, float, bool, type(None)))}
 
     @staticmethod
-    def _not_evaluated_validation(validation: ProposalValidation) -> ProposalValidation:
+    def _not_evaluated_validation(validation: ProposalValidation, *, structural: str = "UNKNOWN") -> ProposalValidation:
         return ProposalValidation(
             passed=False,
             reason_codes=(NOT_EVALUATED_CODE,),
             broker_evidence={
                 "broker_feasibility": "NOT_EVALUATED",
-                "structural_and_risk": "PASS",
+                "structural_and_risk": structural,
                 "underlying": ShadowToolbox._safe_evidence(validation.broker_evidence),
             },
         )

@@ -70,9 +70,9 @@ def test_latest_bundle_and_day1_acted_on(tmp_path):
     db = tmp_path / "live.sqlite3"
     con = _setup(db)
     for i, ts in enumerate(["2026-12-05T14:00:00Z", "2026-12-05T15:00:00Z", "2026-12-05T14:30:00Z"]):
-        d = _bundle_dict(cycle_id=f"cycle-{i}")
+        d = _bundle_dict(cycle_id=f"cycle-{i}", utc_timestamp=ts)
         con.execute("insert into trader_input_bundles values(?,?,?,?,?)",
-                    (f"b{i}", d["decision_cycle_id"], json.dumps(d), "sha", ts))
+                    (f"b{i}", d["decision_cycle_id"], json.dumps(d), TraderInputBundle.model_validate(d).sha256, ts))
     con.execute("insert into trader_invocations values(?,?,?,?,?,?)",
                 ("inv1", "cycle-1", "b1", "{}", "sha", "2026-12-05T15:01:00Z"))
     con.execute("insert into trader_results values(?,?,?,?,?,?,?,?)",
@@ -90,8 +90,8 @@ def test_pair_eligibility(tmp_path):
     db = tmp_path / "live.sqlite3"
     con = _setup(db)
     d = _bundle_dict()
-    con.execute("insert into trader_input_bundles values('b','cycle',?,?,?)",
-                (json.dumps(d), "sha", "2026-12-05T15:00:00Z"))
+    con.execute("insert into trader_input_bundles values('b','cycle-0001',?,?,?)",
+                (json.dumps(d), TraderInputBundle.model_validate(d).sha256, "2026-12-05T15:00:00Z"))
     con.commit(); con.close()
     bundle, _ = latest_day1_bundle(db)
     now = datetime(2026, 12, 5, 15, 10, tzinfo=timezone.utc)
