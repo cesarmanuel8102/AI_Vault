@@ -26,7 +26,7 @@ from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
 from ibkr_paper_30d.screener_trial.budget import BudgetLedger
 from ibkr_paper_30d.screener_trial.health import day1_health, fresh_accepted_cycle, stop_reasons
 from ibkr_paper_30d.screener_trial.mechanical import mechanical_entries
-from ibkr_paper_30d.screener_trial.protocol import load_protocol, protocol_sha256
+from ibkr_paper_30d.screener_trial.protocol import PROTOCOL_V2, ProtocolMismatch, load_protocol, protocol_sha256
 from ibkr_paper_30d.screener_trial.screener import build_ranking, json_safe, material_sha256
 from ibkr_paper_30d.screener_trial.shadow_toolbox import PairMarketCache, RequestLedger, ShadowToolbox
 from ibkr_paper_30d.screener_trial.snapshot import (
@@ -319,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--protocol", required=True)
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--summarize")
+    parser.add_argument("--inspect-context", action="store_true")
     # Keep old flags parseable, but refuse the former live route.
     parser.add_argument("--live-db")
     parser.add_argument("--out")
@@ -326,8 +327,37 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id")
     args = parser.parse_args(argv)
     protocol = load_protocol(args.protocol, screener_path=Path(__file__).with_name("screener.py"))
+    if protocol["schema"] != PROTOCOL_V2:
+        raise ProtocolMismatch("V2 protocol required for offline CLI")
     if args.verify_only:
         print(json.dumps({"protocol_sha256": protocol["protocol_sha256"], "live_enabled": False}))
+        return 0
+    if args.inspect_context:
+        if not (args.live_db and args.workspace_source and args.out):
+            parser.error("--inspect-context requires --live-db, --workspace-source and --out")
+        from .context import reconstruct_context
+        root, source, db_path = Path(args.out), Path(args.workspace_source), Path(args.live_db)
+        _safe_output(root, source, db_path)
+        root.mkdir(parents=True, exist_ok=False)
+        drive = str(db_path.resolve().anchor)
+        backup = root/"context.sqlite3"
+        backup_meta = consistent_backup(db_path, backup, drive=drive)
+        bundle, bundle_meta = latest_day1_bundle(backup)
+        workspace = root/"workspace"
+        _copy_workspace(source, workspace)
+        # The actual IBKR manifest is static; call the class method without
+        # constructing a broker adapter. Tool metadata is not claimed to be
+        # identical to the effective live provider prompt.
+        manifest = IBKRResearchToolbox.manifest(None)
+        reconstructed = reconstruct_context(backup,bundle,workspace,isolated_root=root,manifest=manifest)
+        info = {"mode":reconstructed["context_classification"],"bundle":bundle_meta,
+                "backup":backup_meta,"context_sha256":material_sha256(reconstructed),
+                "workspace_sha256":_workspace_sha256(workspace),
+                "context_keys":sorted(reconstructed["context"]),
+                "order_authority":reconstructed["bootstrap"]["permissions"]["order_authority"],
+                "model_calls":0,"broker_calls":0,"protocol_sha256":protocol["protocol_sha256"]}
+        (root/"context_receipt.json").write_text(json.dumps(info,indent=2),encoding="utf-8")
+        print(json.dumps(info,indent=2))
         return 0
     if args.summarize:
         from .evaluate import summarize

@@ -31,6 +31,8 @@ jobs:
           git rev-parse HEAD | Set-Content -Encoding ASCII trial-validation/head.txt
           python -m pytest -q -p no:cacheprovider tests/ibkr_paper_30d/screener_trial/ tests/ibkr_paper_30d/test_autonomous_research.py tests/ibkr_paper_30d/test_autonomy_toolbox.py tests/ibkr_paper_30d/test_broker_feasibility_runtime.py --junitxml=trial-validation/pytest.xml
           exit $LASTEXITCODE
+      - name: Verify V2 frozen protocol
+        run: python -m ibkr_paper_30d.screener_trial --protocol trial/PROTOCOL_v2.json --verify-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
