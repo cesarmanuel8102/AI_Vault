@@ -1,4 +1,5 @@
 """No paid call: verify the actual Day1 prompt serializer with frozen contexts."""
+import copy
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ import pytest
 
 from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
 from ibkr_paper_30d.autonomous_runtime import build_request
+from ibkr_paper_30d.canonical import canonical_bytes
 from ibkr_paper_30d.trader_invocation import TraderInputBundle
 from ibkr_paper_30d.screener_trial.snapshot import FrozenContext, apply_frozen_context
 from ibkr_paper_30d.screener_trial.probe_quotes import run_probe
@@ -35,9 +37,20 @@ def test_same_day1_serializer_preserves_mandate_and_advisory(deduplicate):
     assert pa["mandate"]["objective"] == "Maximize terminal experimental PAPER equity over the remaining experiment horizon."
     assert "advisory_candidate_screen" not in pa["workspace_context"]
     assert pb["workspace_context"]["advisory_candidate_screen"] == ranking
-    if not deduplicate:
-        del pb["workspace_context"]["advisory_candidate_screen"]
-        assert pa==pb
+    # Verify the actual byte receipt before normalizing the one derived field.
+    # An omission/compaction difference is NOT waived. This fixture is small
+    # enough that both arms must retain all their evidence.
+    for payload in (pa,pb):
+        receipt=payload["prompt_context_compaction"]
+        assert receipt["final_bytes"] == len(canonical_bytes(payload))
+        assert receipt["applied"] is False
+        assert receipt["omitted_payloads"] == 0
+    assert pb["prompt_context_compaction"]["final_bytes"] > pa["prompt_context_compaction"]["final_bytes"]
+    control, treatment = copy.deepcopy(pa), copy.deepcopy(pb)
+    del treatment["workspace_context"]["advisory_candidate_screen"]
+    for payload in (control,treatment):
+        del payload["prompt_context_compaction"]["final_bytes"]
+    assert control == treatment
 
 
 def test_real_probe_and_real_budget_cannot_be_enabled(tmp_path,monkeypatch):
