@@ -318,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.summarize:
         from .evaluate import summarize
-        report, digest = summarize(args.summarize)
+        report, digest = summarize(args.summarize, protocol)
         print(json.dumps({"summary": report, "sha256": digest}, default=str))
         return 0
     raise SystemExit("LIVE_TRIAL_DISABLED_OFFLINE_VALIDATION_ONLY")
