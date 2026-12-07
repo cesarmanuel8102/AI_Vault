@@ -297,17 +297,12 @@ class ShadowToolbox:
         self, proposal: AutonomousTradeProposal, bundle: TraderInputBundle, *, ib: Any | None = None
     ) -> ProposalValidation:
         ib = ib or self._validation_ib()
-        validation = self.inner.validate_proposal(proposal, bundle, ib=ib)
+        try:
+            validation = self.inner.validate_proposal(proposal, bundle, ib=ib)
+        except TransmissionBlocked:
+            return self._not_evaluated_validation(ProposalValidation(passed=False, reason_codes=(), broker_evidence={}))
         if self.feasibility == "NOT_EVALUATED" and self._blocked_what_if(validation):
-            return ProposalValidation(
-                passed=False,
-                reason_codes=(NOT_EVALUATED_CODE,),
-                broker_evidence={
-                    "broker_feasibility": "NOT_EVALUATED",
-                    "structural_and_risk": "PASS",
-                    "underlying": self._safe_evidence(validation.broker_evidence),
-                },
-            )
+            return self._not_evaluated_validation(validation)
         return validation
 
     def validate_position_action(

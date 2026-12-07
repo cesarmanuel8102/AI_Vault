@@ -40,12 +40,22 @@ def day1_health(live_db: str | Path, *, since: datetime, baseline_hours: float =
                 "select count(*) from state_events where event_type='AUTONOMOUS_CYCLE_STARTED' "
                 "and created_at_utc>=? and created_at_utc<?", (_iso(a), _iso(b))).fetchone()[0]
 
-        ks = con.execute("select state, created_at_utc from kill_switch_events order by sequence desc limit 1").fetchone()
-        last_acc = con.execute(
+        def _safe(query: str, params: tuple = ()) -> Any:
+            try:
+                return con.execute(query, params).fetchone()
+            except sqlite3.OperationalError:
+                return None
+
+        ks = _safe("select state, created_at_utc from kill_switch_events order by sequence desc limit 1")
+        last_acc = _safe(
             "select decision_cycle_id, created_at_utc, json_extract(payload_json,'$.decision') from trader_results "
-            "where accepted=1 order by created_at_utc desc limit 1").fetchone()
+            "where accepted=1 order by created_at_utc desc limit 1")
         base_f, win_f = failures(base_start, since), failures(since, now)
         base_s, win_s = started(base_start, since), started(since, now)
+    except sqlite3.OperationalError as exc:
+        return {"observed_utc": now.isoformat(), "window_start_utc": since.isoformat(),
+                "error": str(exc), "baseline": {}, "window": {}, "kill_switch": {}, "last_accepted": None,
+                "c_free_gb": round(shutil.disk_usage(drive).free / 1e9, 2)}
     finally:
         con.close()
 
