@@ -29,6 +29,8 @@ class BudgetLedger:
     def __init__(self, path: Path, ceilings: dict, *, simulation_only: bool = True):
         self.path = Path(path)
         self.ceilings = {k: int(v) for k, v in ceilings.items()}
+        if not simulation_only:
+            raise BudgetExceeded("LIVE_ACTIVITY_DISABLED")
         self.simulation_only = simulation_only
         if any(v < 0 for v in self.ceilings.values()):
             raise ValueError("invalid budget ceiling")

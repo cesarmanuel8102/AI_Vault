@@ -111,11 +111,13 @@ class FakeInnerToolbox:
         self.calls.append(request)
         if request.tool is ResearchTool.MARKET_SCANNER:
             return ResearchResult(request_id=request.request_id, tool=request.tool, success=True,
-                                  data={"scan": self.scan_rows})
+                                  data={"results": [{"rank": i, "contract": {"conId": i+1, "symbol": row["symbol"], "secType": row["secType"], "exchange": "SMART", "currency": "USD"}} for i,row in enumerate(self.scan_rows) if row["stockType"] == request.arguments["stock_type_filter"]]})
         if request.tool is ResearchTool.QUOTE:
-            sym = request.arguments.get("symbol", "").upper()
+            contract = request.arguments.get("contract", {})
+            sym = contract.get("symbol", "").upper()
             q = self.quotes.get(sym, {"bid": 189.0, "ask": 190.0, "close": 188.0})
-            return ResearchResult(request_id=request.request_id, tool=request.tool, success=True, data=q)
+            return ResearchResult(request_id=request.request_id, tool=request.tool, success=True, data={**q, "contract":contract, "market_data_type":1,
+                                  "captured_at_utc":bundle.utc_timestamp})
         return ResearchResult(request_id=request.request_id, tool=request.tool, success=False, error="unsupported")
 
     def validate_proposal(self, proposal, bundle, *, ib=None):
@@ -175,7 +177,12 @@ def test_run_pair_smoke(tmp_path):
     assert a["outcome"]["validation"] == "BLOCK"
     assert NOT_EVALUATED_CODE in a["outcome"]["reason_codes"]
     # B received the advisory ranking
-    assert "advisory_candidate_screen" in b["context"]
+    assert b["context"]["advisory_candidate_screen"]
+    assert a["context"] == {k:v for k,v in b["context"].items() if k!="advisory_candidate_screen"}
+    assert a["context_sha256"] == b["context_sha256"]
+    assert a["invocation_id"] != b["invocation_id"]
+    assert record["budget"]["real_model_invocations"] == 0
+    assert record["budget"]["real_ibkr_requests"] == 0
     # C has mechanical entries
     assert len(record["arms"]["C"]["mechanical_entries"]) > 0
 

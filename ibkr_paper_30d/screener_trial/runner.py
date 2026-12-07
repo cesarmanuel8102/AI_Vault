@@ -9,6 +9,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import shutil
 import sys
 import time
@@ -49,6 +50,8 @@ class PairConfig:
     reasoning_effort: str = "max"
     experiment_id: str = "day1-screener-shadow-trial"
     timeout_seconds: int = 600
+    # A common parent is a simulation campaign, with a durable shared ledger.
+    # Use a separate parent for an independent campaign.
 
 
 def _sha256(text: str) -> str:
@@ -166,10 +169,17 @@ def run_pair(
         with temp.open("x", encoding="utf-8") as f:
             json.dump(json_safe(record), f, sort_keys=True, indent=1, default=str, allow_nan=False)
             f.flush()
+            os.fsync(f.fileno())
         temp.replace(cfg.out_root / "pair_record.json")
 
     drive = str(Path(live_db_path).resolve().anchor)
-    budget = BudgetLedger(cfg.out_root / "simulation_budget.sqlite3", cfg.protocol["ceilings"])
+    budget_path = cfg.out_root.parent / "trial_simulation_budget.sqlite3"
+    if budget_path.resolve() in {Path(live_db_path).resolve(), cfg.workspace_source.resolve()} or cfg.workspace_source.resolve() in budget_path.resolve().parents:
+        raise ValueError("TRIAL_BUDGET_OVERLAPS_PROTECTED_PATH")
+    for protected in (Path(r"C:\AI_VAULT_IBKR").resolve(), Path(r"C:\ProgramData\CodexIBKR").resolve()):
+        if protected in budget_path.resolve().parents:
+            raise ValueError("TRIAL_BUDGET_OVERLAPS_PROTECTED_PATH")
+    budget = BudgetLedger(budget_path, cfg.protocol["ceilings"])
     ledger = RequestLedger()
     cache = PairMarketCache(cfg.protocol["pairing"]["cache_window_s"])
 
@@ -216,6 +226,7 @@ def run_pair(
         screen = make_toolbox("SCREENER", screener_ws)
         # Snapshot time is the replay cut-off, not a fabricated live source time.
         frozen = freeze_context(backup_path, bundle, frozen_ws, screen, builder=context_builder)
+        record["context_builder"] = "INJECTED" if context_builder is not None else "REDUCED_INSTRUMENTATION_ONLY"
         if _workspace_sha256(frozen_ws) != initial_ws_hash:
             raise RuntimeError("FROZEN_WORKSPACE_CHANGED")
         record["context_sha256"] = frozen.sha256
@@ -294,6 +305,8 @@ def run_pair(
         record["stop_reasons"].append(str(exc)[:400])
     finally:
         record["budget"]["simulated"] = budget.counts(cfg.run_id)
+        record["budget"]["simulation_campaign_totals"] = budget.counts()
+        record["budget"]["simulation_ledger"] = str(budget.path)
         record["budget"]["research_tool_executions"] = ledger.real_calls()
         record["request_ledger"] = ledger.events
         record["finished_utc"] = _utc()

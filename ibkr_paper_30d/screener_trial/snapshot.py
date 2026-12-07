@@ -1,4 +1,4 @@
-"""Read-only Day1 snapshot source and frozen production-context builder.
+r"""Read-only Day1 snapshot source and frozen production-context builder.
 
 All access to the live database uses URI ``mode=ro``. Writes happen only to
 trial outputs in ``D:\AI_VAULT_IBKR_WORKTREES\trial_runs\``.
@@ -78,13 +78,19 @@ def pair_eligibility(bundle: TraderInputBundle, now_utc: datetime, *, max_age_s:
 def day1_acted_on(live_db: str | Path, decision_cycle_id: str) -> bool:
     con = open_live_ro(live_db)
     try:
-        row = con.execute(
-            "select 1 from trader_results where decision_cycle_id=? and accepted=1 limit 1",
+        rows = con.execute(
+            "select payload_json from trader_results where decision_cycle_id=? and accepted=1",
             (decision_cycle_id,),
-        ).fetchone()
+        ).fetchall()
     finally:
         con.close()
-    return row is not None
+    for (raw,) in rows:
+        try:
+            if json.loads(raw).get("decision") not in {"NO_TRADE", "MONITOR_POSITION"}:
+                return True
+        except (AttributeError, TypeError, ValueError):
+            return True
+    return False
 
 
 def consistent_backup(live_db: str | Path, dest: str | Path, *, drive: str = "C:\\") -> dict[str, Any]:
@@ -204,6 +210,9 @@ def freeze_context(
 def _workspace_sha256(path: Path) -> str:
     h = hashlib.sha256()
     if path.exists():
+        for parent in (path.absolute(), *path.absolute().parents):
+            if parent.is_symlink() or (parent.exists() and getattr(parent.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024):
+                raise ValueError("TRIAL_WORKSPACE_LINK")
         for p in sorted(path.rglob("*")):
             if p.is_symlink() or getattr(p.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024:
                 raise ValueError("TRIAL_WORKSPACE_LINK")

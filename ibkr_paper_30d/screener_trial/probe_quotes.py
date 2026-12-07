@@ -78,7 +78,14 @@ def _build_contract(spec: ProbeSpec):
 def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
               contract_builder: Callable[[ProbeSpec], Any] | None = None,
               now: Callable[[], datetime] = _now, max_ticks: int = 50) -> list[dict]:
-    """Probe each spec sequentially. Returns one JSON-serialisable record per spec."""
+    """Probe injected fake instances only. Live certification is a separate gate."""
+    from ib_insync import IB
+    from .shadow_toolbox import ReadOnlyIBGuard
+    raw = ib
+    while isinstance(raw, ReadOnlyIBGuard):
+        raw = raw._raw
+    if isinstance(raw, IB):
+        raise RuntimeError("LIVE_TRIAL_DISABLED_OFFLINE_VALIDATION_ONLY")
     builder = contract_builder or _build_contract
     records: list[dict] = []
     for spec in specs:
