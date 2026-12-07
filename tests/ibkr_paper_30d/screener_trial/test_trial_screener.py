@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import pytest
@@ -24,15 +24,29 @@ class FakeToolbox:
         self.calls = []
         self.scan_rows = scan_rows
         self.quotes = quotes
+        self.stamp = datetime.now(timezone.utc)
 
     def execute_with_history(self, request, bundle, history):
         self.calls.append(request)
-        if request.tool is ResearchTool.MARKET_SCANNER:
+        if request.tool == ResearchTool.MARKET_SCANNER:
+            group = request.arguments["stock_type_filter"]
+            rows = [{"rank": i, "contract": {"conId": i+1, "symbol": row["symbol"], "secType": "STK",
+                      "currency": "USD", "exchange": "SMART"}} for i,row in enumerate(self.scan_rows)
+                      if row.get("stockType") == group]
             return ResearchResult(request_id=request.request_id, tool=request.tool, success=True,
-                                  data={"scan": self.scan_rows})
-        if request.tool is ResearchTool.QUOTE:
-            q = self.quotes.get(request.arguments.get("symbol", "").upper(), {"bid": 1.0, "ask": 1.0, "close": 1.0})
-            return ResearchResult(request_id=request.request_id, tool=request.tool, success=True, data=q)
+                                  data={"scan": dict(request.arguments), "results": rows})
+        contract = dict(request.arguments.get("contract") or {})
+        contract.setdefault("conId", 12345)
+        if request.tool == ResearchTool.QUOTE:
+            q = self.quotes.get(contract["symbol"], {})
+            return ResearchResult(request_id=request.request_id, tool=request.tool, success=bool(q),
+                data={**q, "contract": contract, "market_data_type": 1,
+                      "captured_at_utc": self.stamp.isoformat()})
+        if request.tool == ResearchTool.HISTORICAL_BARS:
+            return ResearchResult(request_id=request.request_id, tool=request.tool, success=True,
+                data={"contract": contract, "whatToShow": "AGGTRADES",
+                      "bars": [{"date": (self.stamp-timedelta(hours=25)).isoformat(),
+                                "close": self.quotes[contract["symbol"]]["close"]}]})
         return ResearchResult(request_id=request.request_id, tool=request.tool, success=False,
                               error="unsupported")
 
@@ -57,8 +71,10 @@ def test_regular_screener_filters_score_and_takes_top_25_stk(tmp_path):
     assert ranking.entries[0]["score"] > 0
     assert ranking.coverage == "PARTIAL_25_STK_15_ETF_OF_MANDATE_50_PLUS_ETFS"
     assert len(toolbox.calls) <= 60
-    assert ranking.sha256 == build_ranking(FakeToolbox(rows, quotes), protocol, {"regular": True},
-                                             cutoff_utc=ranking.cutoff_utc).sha256
+    replay = FakeToolbox(rows, quotes)
+    replay.stamp = toolbox.stamp
+    assert ranking.sha256 == build_ranking(replay, protocol, {"regular": True}, cutoff_utc=ranking.cutoff_utc).sha256
+    assert len([r for r in toolbox.calls if r.tool == ResearchTool.QUOTE]) == 25
 
 
 def test_price_and_spread_filters_remove_candidates(tmp_path):
@@ -92,7 +108,7 @@ def test_continuous_crypto_excludes_doge(tmp_path):
     quotes = {r["symbol"]: {"bid": r["price"] * 0.9995, "ask": r["price"] * 1.0005, "close": r["close"]} for r in rows}
     bundle = {"product_capability_snapshot": {
         "families": [{"family_sha256": "x", "status": "FULL_LIFECYCLE_VERIFIED", "executable": True,
-                      "symbols": ["BTC", "DOGE"]}],
+                      "symbols": ["BTC", "DOGE"], "family": {"security_type": "CRYPTO", "venue_or_routing": "PAXOS"}}],
         "executable_family_sha256": ["x"],
         "authenticated_sessions": {"x": {"authenticated": True, "tradable_now": True,
                                           "eligible_sleeves": ["CONTINUOUS_SLEEVE"]}}
