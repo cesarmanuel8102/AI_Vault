@@ -58,8 +58,9 @@ def _setup_db(tmp_path, cycle_id="cycle-0001"):
     )
     d = _bundle_dict(cycle_id)
     con.execute("insert into trader_input_bundles values('b',?,?,?,'t')",
-                (cycle_id, json.dumps(d), "sha"))
-    con.execute("insert into state_events values(1,'AUTONOMOUS_CYCLE_STARTED','{}','t')")
+                (cycle_id, json.dumps(d), TraderInputBundle.model_validate(d).sha256))
+    con.execute("insert into state_events values(1,'AUTONOMOUS_CYCLE_STARTED','{}',?)", (d["utc_timestamp"],))
+    con.execute("insert into trader_results values('r','i','previous-cycle',1,'previous-cycle','{}','sha',?)", (d["utc_timestamp"],))
     con.execute("insert into kill_switch_events values(1,'KILL_SWITCH_CLEAR','t')")
     con.commit(); con.close()
     return db

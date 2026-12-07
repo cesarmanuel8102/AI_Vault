@@ -1,8 +1,7 @@
-"""Pair-level shadow runner for the Day1 screener trial (Task 7).
+"""Offline-only pair runner. No live broker/model construction is reachable.
 
-Orchestrates arms A, B, C and optional A/A on the same Day1 bundle snapshot with
-a shared per-pair market-data cache. Never writes to Day1's database, ledger or
-workspace; all outputs go under the configured trial output directory.
+The trusted test API accepts injected fixtures. The CLI exposes only protocol
+verification and result summarization; an unreviewed live path fails closed.
 """
 from __future__ import annotations
 
@@ -12,33 +11,26 @@ import hashlib
 import json
 import shutil
 import sys
-import time as _time
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
+from ib_insync import IB
 from ibkr_paper_30d.autonomous_research import AutonomousResearchLoop, CodexAutonomousCLIProvider
 from ibkr_paper_30d.autonomous_runtime import build_request
-from ibkr_paper_30d.autonomy_workspace import AutonomyWorkspace
-from ibkr_paper_30d.screener_trial.health import day1_health, stop_reasons
+from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
+from ibkr_paper_30d.screener_trial.budget import BudgetLedger
+from ibkr_paper_30d.screener_trial.health import day1_health, fresh_accepted_cycle, stop_reasons
 from ibkr_paper_30d.screener_trial.mechanical import mechanical_entries
-from ibkr_paper_30d.screener_trial.probe_quotes import run_probe, ProbeSpec
-from ibkr_paper_30d.screener_trial.protocol import build_protocol, protocol_sha256
-from ibkr_paper_30d.screener_trial.screener import build_ranking
-from ibkr_paper_30d.screener_trial.shadow_toolbox import (
-    PairMarketCache,
-    ReadOnlyIBGuard,
-    RequestLedger,
-    ShadowToolbox,
-)
+from ibkr_paper_30d.screener_trial.protocol import load_protocol, protocol_sha256
+from ibkr_paper_30d.screener_trial.screener import build_ranking, json_safe, material_sha256
+from ibkr_paper_30d.screener_trial.shadow_toolbox import PairMarketCache, RequestLedger, ShadowToolbox
 from ibkr_paper_30d.screener_trial.snapshot import (
-    apply_frozen_context,
-    consistent_backup,
-    day1_acted_on,
-    freeze_context,
-    latest_day1_bundle,
-    pair_eligibility,
+    apply_frozen_context, consistent_backup, day1_acted_on, freeze_context,
+    latest_day1_bundle, pair_eligibility, _workspace_sha256,
 )
 
 
@@ -65,9 +57,7 @@ def _sha256(text: str) -> str:
 
 def _arm_order(cycle_id: str, protocol: dict[str, Any]) -> list[str]:
     salt = protocol["pairing"]["run_salt"]
-    digest = _sha256(f"{salt}:{cycle_id}")
-    order = ["A", "B"] if int(digest, 16) % 2 == 0 else ["B", "A"]
-    return order
+    return ["A", "B"] if int(_sha256(f"{salt}:{cycle_id}"), 16) % 2 == 0 else ["B", "A"]
 
 
 def _include_aa(cycle_id: str, protocol: dict[str, Any]) -> bool:
@@ -75,245 +65,263 @@ def _include_aa(cycle_id: str, protocol: dict[str, Any]) -> bool:
     return int(_sha256(f"{salt}:{cycle_id}"), 16) % int(protocol["pairing"]["aa_modulus"]) == 0
 
 
+def _safe_output(path: Path, source: Path, live_db: Path) -> None:
+    for part in (path.absolute(), *path.absolute().parents):
+        if part.is_symlink() or (part.exists() and getattr(part.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024):
+            raise ValueError("TRIAL_OUTPUT_LINK")
+    target = path.resolve()
+    for protected in (source.resolve(), live_db.resolve(),
+                      Path(r"C:\AI_VAULT_IBKR").resolve(), Path(r"C:\ProgramData\CodexIBKR").resolve()):
+        if target == protected or protected in target.parents or target in protected.parents:
+            raise ValueError("TRIAL_OUTPUT_OVERLAPS_PROTECTED_PATH")
+    if path.exists():
+        raise FileExistsError("TRIAL_RUN_OUTPUT_ALREADY_EXISTS")
+
+
 def _copy_workspace(src: Path, dst: Path) -> None:
-    if dst.exists():
-        shutil.rmtree(dst)
-    if src.exists():
-        shutil.copytree(src, dst)
-    else:
-        dst.mkdir(parents=True, exist_ok=True)
+    if dst.exists() or not src.is_dir():
+        raise ValueError("TRIAL_WORKSPACE_COPY_REQUIRES_FRESH_DESTINATION_AND_SOURCE")
+    before = _workspace_sha256(src)
+    shutil.copytree(src, dst)
+    if _workspace_sha256(src) != before or _workspace_sha256(dst) != before:
+        raise ValueError("TRIAL_WORKSPACE_CHANGED_DURING_COPY")
 
 
-def _make_inner_toolbox(ib_factory: Callable[[], Any], arm_workspace: Path) -> Any:
-    """Default production inner toolbox. Tests override via toolbox_factory."""
-    from ibkr_paper_30d.autonomy_toolbox import AutonomyToolbox
-    from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
+def sleeve_eligibility(bundle: Any) -> dict[str, bool]:
+    if getattr(bundle, "multi_sleeve_v4_active", False):
+        entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+        return {name: entries.get(key, {}).get("status") == "PASS" for name, key in
+                (("regular", "REGULAR_SLEEVE"), ("continuous", "CONTINUOUS_SLEEVE"))}
+    return {"regular": bundle.market_session_state == "REGULAR" and bundle.market_context_available,
+            "continuous": False}
 
-    workspace = AutonomyWorkspace(arm_workspace)
-    base = IBKRResearchToolbox(persistent_session=False)
-    return AutonomyToolbox(base, workspace)
+
+class _BudgetedProvider:
+    def __init__(self, provider, budget, run_id, arm, check):
+        self.inner, self.budget, self.run_id, self.arm, self.check = provider, budget, run_id, arm, check
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def next_turn(self, *args, **kwargs):
+        self.check()
+        aid = self.budget.reserve("simulated_model_turn", self.run_id, self.arm)
+        try:
+            result = self.inner.next_turn(*args, **kwargs)
+        except BaseException:
+            self.budget.complete(aid, status="FAILED")
+            raise
+        self.budget.complete(aid, status="COMPLETED")
+        self.check()
+        return result
 
 
-def _capture_verification_quote(ib: Any, proposal: Any, protocol: dict[str, Any]) -> dict[str, Any]:
-    """Live executable-side quote for the exact contract, with source-time evidence."""
-    spec = ProbeSpec(
-        family="UNKNOWN", label=str(getattr(proposal, "symbol", "")),
-        contract={
-            "symbol": getattr(proposal, "symbol", ""),
-            "secType": getattr(proposal, "sec_type", "STK"),
-            "exchange": "SMART",
-            "currency": "USD",
-        },
-        session_expected_open=True,
-    )
-    records = run_probe(ib, [spec], seconds=2.0, max_ticks=20)
-    return records[0] if records else {"classification": "NO_PROBE_RECORD"}
+class _BudgetedToolbox:
+    def __init__(self, inner, budget, run_id, arm, check):
+        self.inner, self.budget, self.run_id, self.arm, self.check = inner, budget, run_id, arm, check
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def execute_with_history(self, request, bundle, history):
+        self.check()
+        aid = self.budget.reserve("simulated_tool_call", self.run_id, self.arm, tool=request.tool.value)
+        try:
+            result = self.inner.execute_with_history(request, bundle, history)
+        except BaseException:
+            self.budget.complete(aid, status="FAILED")
+            raise
+        self.budget.complete(aid, status="COMPLETED" if result.success else "FAILED")
+        self.check()
+        return result
+
+    def execute(self, request, bundle):
+        return self.execute_with_history(request, bundle, [])
 
 
 def run_pair(
-    cfg: PairConfig,
-    *,
-    provider_factory: Callable[[str], Any],
-    ib_factory: Callable[[], Any],
+    cfg: PairConfig, *, provider_factory: Callable[[str], Any], ib_factory: Callable[[], Any],
     toolbox_factory: Callable[[str, Path], Any] | None = None,
-    live_db_path: str | Path,
-    clock: Callable[[], datetime] | None = None,
+    live_db_path: str | Path, clock: Callable[[], datetime] | None = None,
+    context_builder: Callable[..., dict] | None = None,
 ) -> dict[str, Any]:
-    started_utc = _utc()
-    now = clock() if clock is not None else datetime.now(timezone.utc)
-    cfg.out_root.mkdir(parents=True, exist_ok=True)
+    # This public Python function is a trusted fixture/test seam, not an
+    # authorization boundary for arbitrary third-party Python callables.
+    if toolbox_factory is None:
+        raise RuntimeError("LIVE_TRIAL_DISABLED_OFFLINE_VALIDATION_ONLY")
+    now = clock or (lambda: datetime.now(timezone.utc))
+    _safe_output(cfg.out_root, cfg.workspace_source, Path(live_db_path))
+    cfg.out_root.mkdir(parents=True, exist_ok=False)
+    start = now()
+    record = {"schema": "TRIAL_PAIR_RECORD_V2", "mode": "INSTRUMENTATION_ONLY",
+              "run_id": cfg.run_id, "started_utc": start.isoformat(), "finished_utc": None,
+              "protocol_sha256": protocol_sha256(cfg.protocol), "health": None, "stop_reasons": [],
+              "bundle_meta": {}, "bundle_eligibility": [], "day1_acted_on_bundle": None,
+              "arms_planned": [], "arms_run": [], "arms": {}, "ranking": None,
+              "budget": {"real_model_invocations": 0, "real_ibkr_requests": 0},
+              "economic_comparable": False, "notes": ["Synthetic fixture execution; no economic conclusion."]}
+    # New run directories are immutable identities; checkpoint each phase.
+    def save():
+        temp = cfg.out_root / ("pair_record." + str(uuid4()) + ".tmp")
+        with temp.open("x", encoding="utf-8") as f:
+            json.dump(json_safe(record), f, sort_keys=True, indent=1, default=str, allow_nan=False)
+            f.flush()
+        temp.replace(cfg.out_root / "pair_record.json")
 
-    # 1. Health and bundle
-    health_window_start = now - timedelta(hours=2)
-    health = day1_health(live_db_path, since=health_window_start)
-    stop = stop_reasons(health)
-
-    bundle: Any | None = None
-    bundle_meta: dict[str, Any] = {}
-    eligibility: list[str] = []
-    acted_on = False
-    if not stop:
-        bundle, bundle_meta = latest_day1_bundle(live_db_path)
-        ok, eligibility = pair_eligibility(bundle, now, max_age_s=cfg.max_bundle_age_s)
-        if not ok:
-            stop.append(f"BUNDLE_INELIGIBLE:{','.join(eligibility)}")
-        else:
-            acted_on = day1_acted_on(live_db_path, bundle.decision_cycle_id)
-
-    record = {
-        "schema": "TRIAL_PAIR_RECORD_V1",
-        "run_id": cfg.run_id,
-        "started_utc": started_utc,
-        "finished_utc": None,
-        "protocol_sha256": cfg.protocol.get("protocol_sha256") or protocol_sha256(cfg.protocol),
-        "health": health,
-        "stop_reasons": stop,
-        "bundle_meta": bundle_meta,
-        "bundle_eligibility": eligibility,
-        "day1_acted_on_bundle": acted_on,
-        "arms_run": [],
-        "arms": {},
-        "budget": {"model_invocations": 0, "ibkr_requests": 0},
-        "ranking": None,
-        "notes": [],
-    }
-
-    if bundle is None or stop:
-        record["finished_utc"] = _utc()
-        return record
-
-    # 2. Consistent context backup (destination may be reused by production builders)
-    backup_path = cfg.out_root / "context.sqlite3"
-    backup_info = consistent_backup(live_db_path, backup_path)
-    record["context_backup"] = backup_info
-
-    # 3. Shared per-pair cache and ledger
-    cache_window = int(cfg.protocol["pairing"]["cache_window_s"])
-    cache = PairMarketCache(window_seconds=cache_window)
+    drive = str(Path(live_db_path).resolve().anchor)
+    budget = BudgetLedger(cfg.out_root / "simulation_budget.sqlite3", cfg.protocol["ceilings"])
     ledger = RequestLedger()
+    cache = PairMarketCache(cfg.protocol["pairing"]["cache_window_s"])
 
-    # 4. Screener ranking (used by B and C)
-    cutoff_utc = datetime.now(timezone.utc)
-    sleeve_eligible: dict[str, bool] = {"regular": bundle.market_session_state == "REGULAR",
-                                        "continuous": bundle.market_session_state != "REGULAR"}
-    if not sleeve_eligible["regular"] and not sleeve_eligible["continuous"]:
-        sleeve_eligible["regular"] = True
+    def check_health():
+        health = day1_health(live_db_path, since=start, drive=drive, now_utc=now())
+        record["health"] = health
+        reasons = stop_reasons(health)
+        if not fresh_accepted_cycle(health, now(), max_age_s=cfg.max_bundle_age_s):
+            reasons.append("DAY1_NO_RECENT_ACCEPTED_CYCLE")
+        if reasons:
+            raise RuntimeError(";".join(reasons))
 
-    screener_workspace = cfg.out_root / "_screener" / "workspace"
-    _copy_workspace(cfg.workspace_source, screener_workspace)
-    screener_inner = (toolbox_factory or _make_inner_toolbox)("SCREENER", screener_workspace) if toolbox_factory else _make_inner_toolbox(ib_factory, screener_workspace)
-    screener_toolbox = ShadowToolbox(
-        screener_inner, cache=cache, ledger=ledger, arm="SCREENER",
-        ib_provider=lambda: ReadOnlyIBGuard(ib_factory()),
-    )
-    ranking = build_ranking(
-        screener_toolbox, cfg.protocol, sleeve_eligible,
-        cutoff_utc=cutoff_utc, bundle=bundle.model_dump(mode="json"),
-    )
-    record["ranking"] = {
-        "sha256": ranking.sha256,
-        "coverage": ranking.coverage,
-        "entry_count": len(ranking.entries),
-        "top_symbols": [e["symbol"] for e in ranking.entries[:5]],
-    }
+    def fake_ib():
+        raw = ib_factory()
+        if isinstance(raw, IB):
+            raise RuntimeError("REAL_IB_INSTANCE_FORBIDDEN_IN_OFFLINE_TRIAL")
+        return raw
 
-    # 5. Arm order and optional A/A
-    arms = _arm_order(bundle.decision_cycle_id, cfg.protocol)
-    if _include_aa(bundle.decision_cycle_id, cfg.protocol):
-        # Insert A/A right after A
-        idx = arms.index("A") + 1
-        arms.insert(idx, "AA")
-    record["arms_run"] = arms
+    def make_toolbox(arm, ws):
+        inner = toolbox_factory(arm, ws)
+        if isinstance(inner, IBKRResearchToolbox) or isinstance(getattr(inner, "base", None), IBKRResearchToolbox):
+            raise RuntimeError("REAL_RESEARCH_ADAPTER_FORBIDDEN_IN_OFFLINE_TRIAL")
+        counted = _BudgetedToolbox(inner, budget, cfg.run_id, arm, check_health)
+        return ShadowToolbox(counted, cache=cache, ledger=ledger, arm=arm, ib_provider=fake_ib)
 
-    # 6. Run model arms sequentially
-    request = build_request(
-        bundle,
-        model=cfg.model,
-        reasoning_effort=cfg.reasoning_effort,
-        experiment_id=cfg.experiment_id,
-        timeout_seconds=cfg.timeout_seconds,
-        trigger="TRIAL_SHADOW_PAIR",
-    )
-
-    ceilings = cfg.protocol["ceilings"]
-    for arm in arms:
-        if record["budget"]["model_invocations"] >= ceilings["model_invocations"]:
-            record["stop_reasons"].append("CEILING_REACHED:model_invocations")
-            break
-        arm_dir = cfg.out_root / arm
-        arm_workspace = arm_dir / "workspace"
-        _copy_workspace(cfg.workspace_source, arm_workspace)
-
-        inner = (toolbox_factory or _make_inner_toolbox)(arm, arm_workspace) if toolbox_factory else _make_inner_toolbox(ib_factory, arm_workspace)
-        arm_toolbox = ShadowToolbox(
-            inner, cache=cache, ledger=ledger, arm=arm,
-            ib_provider=lambda: ReadOnlyIBGuard(ib_factory()),
-        )
-
-        frozen = freeze_context(
-            backup_path, bundle, arm_workspace, arm_toolbox,
-            builder=None,  # default builder; production builder wired by caller
-        )
-        provider = provider_factory(arm)
-        apply_frozen_context(
-            provider, frozen,
-            advisory=(ranking.entries[:cfg.protocol["screener"]["top_n_advisory"]] if arm == "B" else None),
-        )
-        applied_context = copy.deepcopy(getattr(provider, "workspace_context", None) or {})
-
-        loop = AutonomousResearchLoop(provider, arm_toolbox, max_rounds=cfg.protocol["model"]["max_rounds"],
-                                      max_requests_per_round=cfg.protocol["model"]["max_requests_per_round"])
-
-        t0 = _time.monotonic()
-        outcome = loop.run(request, bundle)
-        duration_s = round(_time.monotonic() - t0, 3)
-
-        verification_quote: dict[str, Any] = {"classification": "NO_PROPOSAL"}
-        if outcome.proposal is not None:
-            verification_quote = _capture_verification_quote(ib_factory(), outcome.proposal, cfg.protocol)
-
-        record["budget"]["model_invocations"] += 1
-        record["arms"][arm] = {
-            "arm": arm,
-            "bundle_sha256": bundle.sha256,
-            "context_sha256": frozen.sha256,
-            "started_after_utc": _utc(),
-            "duration_s": duration_s,
-            "outcome": outcome.model_dump(mode="json"),
-            "verification_quote": verification_quote,
-            "workspace_sha256": frozen.workspace_sha256,
-            "context": applied_context,
-        }
-
-    # 7. Mechanical reference (arm C) — no model invocation
-    mech = mechanical_entries(ranking.entries, cfg.protocol)
-    record["arms_run"] = arms + ["C"]
-    record["arms"]["C"] = {
-        "arm": "C",
-        "bundle_sha256": bundle.sha256,
-        "ranking_sha256": ranking.sha256,
-        "mechanical_entries": mech,
-        "model_invocations": 0,
-    }
-
-    record["budget"]["ibkr_requests"] = ledger.real_calls()
-    record["finished_utc"] = _utc()
-
-    # 8. Persist per-pair record
-    (cfg.out_root / "pair_record.json").write_text(json.dumps(record, indent=1, default=str), encoding="utf-8")
+    save()
+    try:
+        check_health()
+        backup_path = cfg.out_root / "context.sqlite3"
+        record["context_backup"] = consistent_backup(live_db_path, backup_path, drive=drive)
+        bundle, meta = latest_day1_bundle(backup_path)
+        record["bundle_meta"] = meta
+        ok, reasons = pair_eligibility(bundle, now(), max_age_s=cfg.max_bundle_age_s)
+        record["bundle_eligibility"] = reasons
+        if not ok:
+            raise RuntimeError("BUNDLE_INELIGIBLE:" + ",".join(reasons))
+        record["day1_acted_on_bundle"] = day1_acted_on(live_db_path, bundle.decision_cycle_id)
+        frozen_ws = cfg.out_root / "_frozen_workspace"
+        _copy_workspace(cfg.workspace_source, frozen_ws)
+        initial_ws_hash = _workspace_sha256(frozen_ws)
+        screener_ws = cfg.out_root / "_screener" / "workspace"
+        screener_ws.parent.mkdir()
+        _copy_workspace(frozen_ws, screener_ws)
+        screen = make_toolbox("SCREENER", screener_ws)
+        # Snapshot time is the replay cut-off, not a fabricated live source time.
+        frozen = freeze_context(backup_path, bundle, frozen_ws, screen, builder=context_builder)
+        if _workspace_sha256(frozen_ws) != initial_ws_hash:
+            raise RuntimeError("FROZEN_WORKSPACE_CHANGED")
+        record["context_sha256"] = frozen.sha256
+        ranking = build_ranking(screen, cfg.protocol, sleeve_eligibility(bundle),
+                                cutoff_utc=now(), bundle=bundle)
+        record["ranking"] = {"sha256": ranking.sha256, "coverage": ranking.coverage,
+                             "cutoff_utc": ranking.cutoff_utc.isoformat(), "inputs": ranking.inputs,
+                             "entries": ranking.entries, "entry_count": len(ranking.entries)}
+        arms = _arm_order(bundle.decision_cycle_id, cfg.protocol)
+        if _include_aa(bundle.decision_cycle_id, cfg.protocol):
+            arms.insert(arms.index("A")+1, "AA")
+        record["arms_planned"] = arms + ["C"]
+        save()
+        request = build_request(bundle, model=cfg.model, reasoning_effort=cfg.reasoning_effort,
+                                experiment_id=cfg.experiment_id, timeout_seconds=cfg.timeout_seconds,
+                                trigger="TRIAL_SHADOW_PAIR")
+        starts = {}
+        for arm in arms:
+            check_health()
+            arm_dir = cfg.out_root / arm
+            arm_dir.mkdir()
+            ws = arm_dir / "workspace"
+            _copy_workspace(frozen_ws, ws)
+            if _workspace_sha256(ws) != initial_ws_hash:
+                raise RuntimeError("ARM_WORKSPACE_MISMATCH")
+            provider = provider_factory(arm)
+            if isinstance(provider, CodexAutonomousCLIProvider) or getattr(provider, "is_real_codex_provider", False):
+                raise RuntimeError("REAL_PROVIDER_FORBIDDEN_IN_OFFLINE_TRIAL")
+            advisory = None
+            if arm == "B":
+                n = cfg.protocol["screener"]["top_n_advisory"]
+                advisory = [e for sleeve in ("regular","continuous")
+                            for e in [v for v in ranking.entries if v["sleeve"] == sleeve][:n]]
+            apply_frozen_context(provider, frozen, advisory=advisory)
+            starts[arm] = now()
+            record["arms"][arm] = {"arm": arm, "status": "STARTED", "started_utc": starts[arm].isoformat(),
+                                   "bundle_sha256": bundle.sha256, "context_sha256": frozen.sha256,
+                                   "workspace_sha256": initial_ws_hash,
+                                   "context": copy.deepcopy(provider.workspace_context)}
+            record["arms_run"].append(arm)
+            save()
+            arm_request = request.model_copy(update={"invocation_id": "shadow-" + str(uuid4())})
+            wrapped = _BudgetedProvider(provider, budget, cfg.run_id, arm, check_health)
+            toolbox = make_toolbox(arm, ws)
+            t0 = time.monotonic()
+            try:
+                outcome = AutonomousResearchLoop(wrapped, toolbox,
+                    max_rounds=cfg.protocol["model"]["max_rounds"],
+                    max_requests_per_round=cfg.protocol["model"]["max_requests_per_round"]).run(arm_request, bundle)
+                payload = outcome.model_dump(mode="json")
+                # The production loop discards blocked proposals. Preserve the
+                # original intent from the final model turn, not a fake acceptance.
+                intent = next((event["payload"].get("proposal") for event in reversed(payload.get("transcript", []))
+                               if event.get("type") == "model_turn" and event.get("payload", {}).get("proposal")), None)
+                record["arms"][arm].update(status="COMPLETED", outcome=payload,
+                    proposed_intent=intent, verification_quote={"classification": "NOT_CAPTURED_OFFLINE"},
+                    invocation_id=arm_request.invocation_id)
+            except Exception as exc:
+                record["arms"][arm].update(status="FAILED", error=type(exc).__name__)
+                raise
+            finally:
+                record["arms"][arm].update(finished_utc=_utc(), duration_s=round(time.monotonic()-t0, 3))
+                save()
+        record["arms_run"].append("C")
+        record["arms"]["C"] = {"arm": "C", "status": "COMPLETED", "bundle_sha256": bundle.sha256,
+                               "mechanical_entries": mechanical_entries(ranking.entries, cfg.protocol),
+                               "model_invocations": 0, "ranking_sha256": ranking.sha256}
+        if "A" in starts and "B" in starts:
+            gap = abs((starts["A"]-starts["B"]).total_seconds())
+            record["start_gap_s"] = gap
+            if gap > cfg.protocol["pairing"]["non_comparable_start_gap_s"]:
+                record["notes"].append("NON_COMPARABLE_START_GAP")
+        check_health()
+        record["day1_acted_on_bundle"] = day1_acted_on(live_db_path, bundle.decision_cycle_id)
+    except Exception as exc:
+        record["stop_reasons"].append(str(exc)[:400])
+    finally:
+        record["budget"]["simulated"] = budget.counts(cfg.run_id)
+        record["budget"]["research_tool_executions"] = ledger.real_calls()
+        record["request_ledger"] = ledger.events
+        record["finished_utc"] = _utc()
+        save()
     return record
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live-db", required=True)
-    parser.add_argument("--out", required=True)
-    parser.add_argument("--workspace-source", required=True)
     parser.add_argument("--protocol", required=True)
-    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--summarize")
+    # Keep old flags parseable, but refuse the former live route.
+    parser.add_argument("--live-db")
+    parser.add_argument("--out")
+    parser.add_argument("--workspace-source")
+    parser.add_argument("--run-id")
     args = parser.parse_args(argv)
-
-    protocol = json.loads(Path(args.protocol).read_text(encoding="utf-8"))
-    cfg = PairConfig(
-        protocol=protocol,
-        run_id=args.run_id,
-        workspace_source=Path(args.workspace_source),
-        out_root=Path(args.out),
-    )
-
-    def provider_factory(arm: str) -> Any:
-        return CodexAutonomousCLIProvider(deduplicate_context=True)
-
-    def ib_factory() -> Any:
-        from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
-        toolbox = IBKRResearchToolbox(persistent_session=False)
-        return toolbox._connect_authenticated(client_id=protocol["ibkr"]["client_ids"][0], readonly=True)
-
-    record = run_pair(cfg, provider_factory=provider_factory, ib_factory=ib_factory,
-                      live_db_path=args.live_db)
-    print(json.dumps({"finished_utc": record["finished_utc"], "stop_reasons": record["stop_reasons"],
-                        "budget": record["budget"], "arms_run": record["arms_run"]}, indent=1))
-    return 0 if not record["stop_reasons"] else 1
+    protocol = load_protocol(args.protocol, screener_path=Path(__file__).with_name("screener.py"))
+    if args.verify_only:
+        print(json.dumps({"protocol_sha256": protocol["protocol_sha256"], "live_enabled": False}))
+        return 0
+    if args.summarize:
+        from .evaluate import summarize
+        report, digest = summarize(args.summarize)
+        print(json.dumps({"summary": report, "sha256": digest}, default=str))
+        return 0
+    raise SystemExit("LIVE_TRIAL_DISABLED_OFFLINE_VALIDATION_ONLY")
 
 
 if __name__ == "__main__":
