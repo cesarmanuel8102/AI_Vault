@@ -23,11 +23,14 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def day1_health(live_db: str | Path, *, since: datetime, baseline_hours: float = 24.0,
-                drive: str = "C:\\") -> dict[str, Any]:
-    now = datetime.now(timezone.utc)
+def day1_health(live_db: str | Path, *, since: datetime, baseline_hours: float = 2.0,
+                drive: str = "C:\\", now_utc: datetime | None = None) -> dict[str, Any]:
+    now = now_utc if now_utc is not None else datetime.now(timezone.utc)
     base_start = since - timedelta(hours=baseline_hours)
-    con = open_live_ro(live_db)
+    try:
+        con = open_live_ro(live_db)
+    except (sqlite3.Error, OSError) as exc:
+        return {"error": type(exc).__name__, "observed_utc": now.isoformat()}
     try:
         def failures(a: datetime, b: datetime) -> dict[str, int]:
             return {et: con.execute(
@@ -75,16 +78,28 @@ def day1_health(live_db: str | Path, *, since: datetime, baseline_hours: float =
 
 def stop_reasons(health: dict[str, Any], *, min_free_gb: float = 2.0) -> list[str]:
     reasons: list[str] = []
-    if health["c_free_gb"] < min_free_gb:
+    if health.get("error"):
+        return ["DAY1_HEALTH_UNAVAILABLE"]
+    if health.get("c_free_gb") is None or health["c_free_gb"] < min_free_gb:
         reasons.append("C_FREE_BELOW_2GB")
-    ks = health["kill_switch"]
-    if ks["state"] == "KILL_SWITCH_TRIGGERED" and str(ks["since_utc"])[:19] >= health["window_start_utc"][:19]:
-        reasons.append("DAY1_KILL_SWITCH_TRIGGERED")
-    for et, w in health["window"]["rate"].items():
-        b = health["baseline"]["rate"].get(et)
+    ks = health.get("kill_switch") or {}
+    if ks.get("state") != "KILL_SWITCH_CLEAR":
+        reasons.append("DAY1_KILL_SWITCH_TRIGGERED" if ks.get("state") == "KILL_SWITCH_TRIGGERED" else "DAY1_KILL_SWITCH_UNKNOWN")
+    for et, w in (health.get("window", {}).get("rate") or {}).items():
+        b = (health.get("baseline", {}).get("rate") or {}).get(et)
         if w is not None and health["window"]["failures"].get(et, 0) > 0 and (b is None or w > b):
             reasons.append(f"DAY1_FAILURE_RATE_ABOVE_BASELINE:{et}")
     return reasons
+
+
+def fresh_accepted_cycle(health: dict[str, Any], now: datetime, *, max_age_s: float = 900) -> bool:
+    try:
+        stamp = datetime.fromisoformat(health["last_accepted"]["utc"])
+        if stamp.tzinfo is None or now.tzinfo is None:
+            return False
+        return 0 <= (now - stamp).total_seconds() <= max_age_s
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 if __name__ == "__main__":

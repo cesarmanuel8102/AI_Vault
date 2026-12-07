@@ -1,0 +1,237 @@
+{
+  "arms": {
+    "A": "agent, current search, no ranking",
+    "AA": "second A invocation on a predefined subset",
+    "B": "agent + advisory ranking in workspace_context['advisory_candidate_screen']",
+    "C": "deterministic mechanical reference on the same ranking, no model call"
+  },
+  "broker_feasibility": "NOT_EVALUATED_READ_ONLY",
+  "cache": {
+    "cached_tools": [
+      "QUOTE",
+      "HISTORICAL_BARS",
+      "MARKET_SCANNER",
+      "OPTION_CHAIN",
+      "RESOLVE_CONTRACT",
+      "NEWS_SEARCH"
+    ],
+    "errors_cached": false,
+    "never_cached": [
+      "WORKSPACE",
+      "RUN_RESEARCH_SCRIPT",
+      "QUANTCONNECT",
+      "BROKER_FEASIBILITY",
+      "ACCOUNT_STATE",
+      "POSITIONS",
+      "OPEN_ORDERS",
+      "EXECUTIONS"
+    ],
+    "window_basis": "elapsed monotonic seconds since first insertion; never cache mutable account state"
+  },
+  "ceilings": {
+    "historical_bars_per_10min": 20,
+    "ibkr_requests": 800,
+    "model_invocations": 14,
+    "screener_requests_per_pair": 60
+  },
+  "context": {
+    "freeze_includes": [
+      "workspace_context",
+      "first_process_bootstrap",
+      "learning_method_definitions",
+      "economic_feedback_policy"
+    ],
+    "learning_budget_refresher": "DISABLED_FROZEN",
+    "source": "Isolated backup plus production-derived builders; exact effective live prompt parity is NOT VERIFIED."
+  },
+  "executable_standard": {
+    "family_source_time_status": {
+      "BAG": "PENDING_PROBE",
+      "CRYPTO": "REPORTED_UPSTREAM_TBT_1S_NOT_REVALIDATED",
+      "OPT": "PENDING_PROBE",
+      "STK": "PENDING_PROBE"
+    },
+    "market_data_type": 1,
+    "max_verification_delay_s": 5,
+    "multileg": "INDETERMINATE in offline V2 scorer",
+    "sensitivity_if_receipt_only": {
+      "label": "INFERENCE",
+      "max_age_s": 5,
+      "max_receipt_lag_s": 2
+    },
+    "verification_quote": "synthetic envelopes only; live source certification pending; no real connections"
+  },
+  "ibkr": {
+    "client_ids": [
+      19950,
+      19959
+    ],
+    "host": "127.0.0.1",
+    "port": 4002,
+    "readonly": true
+  },
+  "mechanical": {
+    "comparison_universe": "common direct-instrument universe",
+    "direction": "LONG",
+    "instruments": "direct only (STK/ETF/CRYPTO)",
+    "min_score": "0",
+    "top_n": 3,
+    "min_score_inclusive": false
+  },
+  "model": {
+    "max_requests_per_round": 8,
+    "max_rounds": 4,
+    "reasoning_effort": "max",
+    "requested_model": "gpt-5.6-sol",
+    "timeout_seconds": 600
+  },
+  "pairing": {
+    "aa_modulus": 3,
+    "aa_salt": "day1-screener-trial-v1-aa",
+    "cache_window_s": 1500,
+    "execution": "SEQUENTIAL",
+    "non_comparable_start_gap_s": 1200,
+    "order": "parity of sha256(run_salt||decision_cycle_id): even -> A first",
+    "run_salt": "day1-screener-trial-v1-order"
+  },
+  "schema": "DAY1_SCREENER_SHADOW_TRIAL_PROTOCOL_V2",
+  "scoring": {
+    "bar_close": "SENSITIVITY_ONLY_INFERENCE",
+    "commissions": {
+      "CRYPTO": {
+        "min": "1.75",
+        "pct_of_notional": "0.0018"
+      },
+      "STK": {
+        "max_pct_of_value": "0.01",
+        "min": "1",
+        "per_share": "0.005"
+      }
+    },
+    "entry": "synthetic price-compatible direct contracts only; NO_FILL requires valid quote and incompatible limit; never real fill",
+    "exit": "synthetic bid/ask for exact contract and horizon within frozen 5s tolerance",
+    "horizons": [
+      "1h",
+      "4h",
+      "24h",
+      "declared",
+      "session_close"
+    ],
+    "normalized_notional_usd": "1000",
+    "position_actions": "recorded separately, excluded from comparative net",
+    "notional_basis": "fractional normalized quantity, research comparator only; no lot-size or broker feasibility claim"
+  },
+  "screener": {
+    "continuous": {
+      "excluded": [
+        "DOGE"
+      ],
+      "max_contracts": 8,
+      "max_spread_bps": "20",
+      "return_basis": "mid vs close of completed timezone-aware 1h bar at or immediately before cutoff-24h (AGGTRADES)",
+      "universe": "PAXOS contracts certified in bundle.product_capability_snapshot"
+    },
+    "coverage_note": "PARTIAL_25_STK_15_ETF_OF_MANDATE_50_PLUS_ETFS",
+    "regular": {
+      "etf_scanner": {
+        "instrument": "STK",
+        "location_code": "STK.US.MAJOR",
+        "number_of_rows": 50,
+        "scan_code": "MOST_ACTIVE",
+        "stock_type_filter": "ETF"
+      },
+      "max_spread_bps": "15",
+      "min_price": "5",
+      "quoted_etf": 15,
+      "quoted_stk": 25,
+      "return_basis": "last_or_mid vs quote.close (previous close)",
+      "scanner": {
+        "instrument": "STK",
+        "location_code": "STK.US.MAJOR",
+        "market_cap_above": 100000,
+        "number_of_rows": 50,
+        "scan_code": "MOST_ACTIVE",
+        "stock_type_filter": "CORP"
+      },
+      "selection": "quote only first 25 distinct eligible scanner-ranked STK contracts and 15 ETF contracts, then rank valid quotes"
+    },
+    "require_live_market_data_type": 1,
+    "score": "percentage points: return_pct - spread_bps/100",
+    "screener_sha256": "c4bda8be3eec30a21ed133fe225223caa390de89160aceb0616ac708b8123514",
+    "tie_breaks": [
+      "lower spread",
+      "symbol ascending"
+    ],
+    "top_n_advisory": 10,
+    "ranking_receipt_max_age_s": 120,
+    "quote_evidence": "live-type field in fixture, valid bid/ask, exact contract, timezone-aware receipt at or before replay cutoff; receipt is not verified exchange source time"
+  },
+  "snapshot": {
+    "eligibility": [
+      "reconciliation PASS",
+      "kill switch CLEAR",
+      "market_context_available",
+      ">=1 sleeve entry_eligibility PASS"
+    ],
+    "exclude_economics_if_day1_acted_on_bundle": true,
+    "max_bundle_age_s": 900,
+    "source": "latest Day1 trader_input_bundles row, sqlite URI mode=ro"
+  },
+  "spec": "docs/superpowers/specs/2026-12-05-day1-screener-shadow-trial-design.md",
+  "stop_criteria": [
+    "Day1 failure rate of the activity's failure type above its 2 h pre-activity rate",
+    "Day1 kill switch triggered",
+    "pacing error 162/420 on trial clientIds",
+    "C: free < 2 GB",
+    "any ceiling reached",
+    "No recent accepted Day1 cycle or health unavailable",
+    "Offline only; actual broker/model requests forbidden"
+  ],
+  "uncertainty": {
+    "bootstrap": "clustered by session/day",
+    "min_scorable_proposals_per_arm_descriptive": 30,
+    "primary": "discordant pairs"
+  },
+  "live_enabled": false,
+  "supersedes_protocol_sha256": "14881d8a693da397c6d02d7b647ef7d99f79a7e44eac1de4009eb34de2cd9d34",
+  "parent_trial_commit": "18259d19dd88fcb9c40c938428b74a7c84af0253",
+  "validation_scope": "OFFLINE_FIXTURES_AND_CONTEXT_INSPECTION_ONLY",
+  "budget_accounting": {
+    "simulation": "durable per-campaign SQLite reservations before fixture model/tool attempts; not wire or paid usage",
+    "real_activity": "DISABLED",
+    "historical_reported_probe_requests": 18,
+    "historical_reported_probe_requests_verified": false
+  },
+  "source_git_blob_sha1": {
+    "ibkr_paper_30d/screener_trial/__init__.py": "5d8f03e4a9ae83fade980196b3367f87396c9f9a",
+    "ibkr_paper_30d/screener_trial/__main__.py": "c04db8b12007d11353a3d10c0ce4dd61b999e4f9",
+    "ibkr_paper_30d/screener_trial/budget.py": "0c18313af203530728a3f4990601c8d4f97e2d60",
+    "ibkr_paper_30d/screener_trial/context.py": "9fec6840ea24ddf7329a26bf496ed753ea60b41e",
+    "ibkr_paper_30d/screener_trial/counterfactual.py": "a84f8ce7838fbf70606485ddb58165a8573c6443",
+    "ibkr_paper_30d/screener_trial/evaluate.py": "0879f2f957be9a071a4c15771309694d119e3cd4",
+    "ibkr_paper_30d/screener_trial/health.py": "8f5c0109ef7cd5b03f5970906cddb1d78a378ef5",
+    "ibkr_paper_30d/screener_trial/mechanical.py": "a5a0aa0b0c7db79597b6a581507464734d830119",
+    "ibkr_paper_30d/screener_trial/probe_quotes.py": "bfa0b0c83293e781106f9d26e2f1bcfde48f4b79",
+    "ibkr_paper_30d/screener_trial/protocol.py": "394cb0549c3832d83f3208e9e6286302cdcf8922",
+    "ibkr_paper_30d/screener_trial/runner.py": "0864f4e46da399dec3903a6a62bdb191ae270798",
+    "ibkr_paper_30d/screener_trial/screener.py": "c1ea6a152464ca48d730d7dba4b287069579ef91",
+    "ibkr_paper_30d/screener_trial/shadow_toolbox.py": "8ea8f36dd037c0d02932af90762d04ad6825310f",
+    "ibkr_paper_30d/screener_trial/snapshot.py": "a7204fd9d18a6dd025ad46b207ff9e53473ba7be",
+    "ibkr_paper_30d/autonomous_research.py": "9b8cffa7f74070a047a6d4ace089bc058e422504",
+    "ibkr_paper_30d/autonomous_runtime.py": "6fa195920fc89a7fb7f2bc3cfcb25e177029bff1",
+    "ibkr_paper_30d/autonomy_bootstrap.py": "676c1098fc735f407e6321c66517cebbefefb264",
+    "ibkr_paper_30d/autonomy_toolbox.py": "02eb8ca2a54a5b7761b1649d9e76bc658655f0fa",
+    "ibkr_paper_30d/autonomy_workspace.py": "7455e4f57af6cbf8ecbcece54c00444495630a9c",
+    "ibkr_paper_30d/canonical.py": "2b3bd1a68dbac288c5f1295475236a905e8e27c8",
+    "ibkr_paper_30d/decision_diagnostics.py": "c64ef8725ec11cbaa27d7160107cc682cdfb91a9",
+    "ibkr_paper_30d/economic_feedback.py": "f57a8f18d20e88aa9fbe79af36a7ebb7b1e41541",
+    "ibkr_paper_30d/ibkr_research_tools.py": "6bdf8072b6304b5815c2f02551d1094c4229842d",
+    "ibkr_paper_30d/learning_cache.py": "e5422a1483d05a845de6b36146e0b4fdeff18430",
+    "ibkr_paper_30d/learning_evaluation.py": "779d1b093bc2fd33f70deca8198f07fc9e3e1d04",
+    "ibkr_paper_30d/persistence.py": "f83f96d9e15f0feccd009ed3b0cf1252b68982a0",
+    "ibkr_paper_30d/provider_consumption.py": "ab235b36033aee4fec8d140b78cc88fb046b7622",
+    "ibkr_paper_30d/reporting.py": "a722af520108e604f8485814b28d5799d1e108fe",
+    "ibkr_paper_30d/trader_invocation.py": "e4d368d2eb2100e26f32b57164347deaf9afd86d"
+  },
+  "protocol_sha256": "1a950ab3d6634c884a592321949578278d6f8aff9de34098fb0ed2faa74adaae"
+}

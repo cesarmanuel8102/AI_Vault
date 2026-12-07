@@ -78,7 +78,14 @@ def _build_contract(spec: ProbeSpec):
 def run_probe(ib: Any, specs: list[ProbeSpec], *, seconds: float,
               contract_builder: Callable[[ProbeSpec], Any] | None = None,
               now: Callable[[], datetime] = _now, max_ticks: int = 50) -> list[dict]:
-    """Probe each spec sequentially. Returns one JSON-serialisable record per spec."""
+    """Probe injected fake instances only. Live certification is a separate gate."""
+    from ib_insync import IB
+    from .shadow_toolbox import ReadOnlyIBGuard
+    raw = ib
+    while isinstance(raw, ReadOnlyIBGuard):
+        raw = raw._raw
+    if isinstance(raw, IB):
+        raise RuntimeError("LIVE_TRIAL_DISABLED_OFFLINE_VALIDATION_ONLY")
     builder = contract_builder or _build_contract
     records: list[dict] = []
     for spec in specs:
@@ -212,25 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         d["combo_legs"] = tuple(d.get("combo_legs", ()))
         specs.append(ProbeSpec(**d))
 
-    from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
-
-    toolbox = IBKRResearchToolbox(client_id_min=19950, client_id_max=19959, persistent_session=False)
-    started = _time.monotonic()
-    ib = toolbox._connect_authenticated(client_id=args.client_id, readonly=True)
-    try:
-        records = run_probe(ib, specs, seconds=args.seconds, max_ticks=args.max_ticks)
-    finally:
-        ib.disconnect()
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("a", encoding="utf-8") as fh:
-        for rec in records:
-            rec["client_id"] = args.client_id
-            rec["ibkr_requests"] = 3 if not rec.get("combo_legs") else 1
-            fh.write(json.dumps(rec, default=str, sort_keys=True) + "\n")
-    print(json.dumps({"records": len(records), "elapsed_s": round(_time.monotonic() - started, 1),
-                      "classifications": [r["classification"] for r in records]}))
-    return 0
+    raise SystemExit("LIVE_PROBE_DISABLED_OFFLINE_VALIDATION_ONLY")
 
 
 if __name__ == "__main__":

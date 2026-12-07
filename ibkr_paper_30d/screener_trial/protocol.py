@@ -13,6 +13,38 @@ from pathlib import Path
 from typing import Any
 
 PROTOCOL_VERSION = "DAY1_SCREENER_SHADOW_TRIAL_PROTOCOL_V1"
+PROTOCOL_V2 = "DAY1_SCREENER_SHADOW_TRIAL_PROTOCOL_V2"
+V2_SOURCE_FILES = frozenset([
+    "ibkr_paper_30d/screener_trial/__init__.py",
+    "ibkr_paper_30d/screener_trial/__main__.py",
+    "ibkr_paper_30d/screener_trial/budget.py",
+    "ibkr_paper_30d/screener_trial/context.py",
+    "ibkr_paper_30d/screener_trial/counterfactual.py",
+    "ibkr_paper_30d/screener_trial/evaluate.py",
+    "ibkr_paper_30d/screener_trial/health.py",
+    "ibkr_paper_30d/screener_trial/mechanical.py",
+    "ibkr_paper_30d/screener_trial/probe_quotes.py",
+    "ibkr_paper_30d/screener_trial/protocol.py",
+    "ibkr_paper_30d/screener_trial/runner.py",
+    "ibkr_paper_30d/screener_trial/screener.py",
+    "ibkr_paper_30d/screener_trial/shadow_toolbox.py",
+    "ibkr_paper_30d/screener_trial/snapshot.py",
+    "ibkr_paper_30d/autonomous_research.py",
+    "ibkr_paper_30d/autonomous_runtime.py",
+    "ibkr_paper_30d/autonomy_bootstrap.py",
+    "ibkr_paper_30d/autonomy_workspace.py",
+    "ibkr_paper_30d/autonomy_toolbox.py",
+    "ibkr_paper_30d/canonical.py",
+    "ibkr_paper_30d/decision_diagnostics.py",
+    "ibkr_paper_30d/economic_feedback.py",
+    "ibkr_paper_30d/ibkr_research_tools.py",
+    "ibkr_paper_30d/learning_cache.py",
+    "ibkr_paper_30d/learning_evaluation.py",
+    "ibkr_paper_30d/persistence.py",
+    "ibkr_paper_30d/provider_consumption.py",
+    "ibkr_paper_30d/reporting.py",
+    "ibkr_paper_30d/trader_invocation.py"
+])
 
 
 class ProtocolMismatch(RuntimeError):
@@ -114,6 +146,26 @@ def load_protocol(path: str | Path, *, screener_path: str | Path) -> dict[str, A
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("protocol_sha256") != protocol_sha256(data):
         raise ProtocolMismatch("protocol content does not match its embedded hash")
+    if data.get("schema") not in {PROTOCOL_VERSION, PROTOCOL_V2}:
+        raise ProtocolMismatch("unsupported protocol schema")
     if data["screener"]["screener_sha256"] != file_sha256(screener_path):
         raise ProtocolMismatch("screener source changed after the protocol was frozen")
+    if data["schema"] == PROTOCOL_V2:
+        if data.get("live_enabled") is not False:
+            raise ProtocolMismatch("V2 is offline only")
+        manifest = data.get("source_git_blob_sha1")
+        if not isinstance(manifest,dict) or set(manifest)!=V2_SOURCE_FILES:
+            raise ProtocolMismatch("V2 source manifest incomplete or unexpected")
+        root = Path(screener_path).resolve().parents[2]
+        for relative, expected in sorted(manifest.items()):
+            source = root/relative
+            if root not in source.resolve().parents or source.is_symlink():
+                raise ProtocolMismatch("V2 source path invalid: "+relative)
+            try:
+                raw = source.read_bytes()
+                actual = hashlib.sha1(b"blob "+str(len(raw)).encode("ascii")+b"\0"+raw).hexdigest()
+            except OSError as exc:
+                raise ProtocolMismatch("V2 source unavailable: "+relative) from exc
+            if actual != expected:
+                raise ProtocolMismatch("V2 source changed: "+relative)
     return data

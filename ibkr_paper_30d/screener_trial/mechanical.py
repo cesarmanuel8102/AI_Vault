@@ -27,6 +27,6 @@ def mechanical_entries(ranking_entries: list[dict[str, Any]], protocol: dict[str
         e for e in ranking_entries
         if _is_direct(e)
         and str(e.get("direction", "")).upper() == direction
-        and Decimal(str(e.get("score", 0))) >= min_score
+        and Decimal(str(e.get("score", 0))) > min_score
     ]
     return candidates[:top_n]
