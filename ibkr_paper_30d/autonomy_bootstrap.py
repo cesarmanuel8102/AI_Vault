@@ -9,6 +9,7 @@ from typing import Any
 from .canonical import canonical_bytes, sha256_json
 from .continuity_store import ContinuityStore
 from .persistence import Database
+from .provider_consumption import compact_bootstrap_bundle_duplicates
 from .trader_invocation import TraderInputBundle
 
 BOOTSTRAP_SCHEMA = "AUTONOMY_FIRST_PROCESS_BOOTSTRAP_V1"
@@ -335,4 +336,8 @@ class AutonomyBootstrapBuilder:
                 "ignored_malformed_records": malformed,
             },
         }
+        # Prefer exact duplicate references over deleting optional continuity.
+        # Small bootstraps retain their original shape and semantics.
+        if len(canonical_bytes(payload)) > MAX_BOOTSTRAP_BYTES:
+            payload = compact_bootstrap_bundle_duplicates(payload, bundle.model_dump(mode="json"))
         return self._fit(payload)

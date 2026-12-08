@@ -46,6 +46,8 @@ from .repositories import utc_now
 from .learning_contracts import MethodologyRevision
 from .provider_consumption import (
     PERSISTENT_PROVIDER_FAILURES,
+    bootstrap_reference_bundle_sha256,
+    register_bootstrap_bundle_references,
     classify_provider_failure,
     deduplicate_model_context,
     extract_usage,
@@ -1506,6 +1508,20 @@ class CodexAutonomousCLIProvider:
             raise RuntimeError("FIRST_PROCESS_BOOTSTRAP_ALREADY_INSTALLED")
         self._first_process_bootstrap = copy.deepcopy(value)
 
+    def first_process_bootstrap_needs_refresh(self, bundle: TraderInputBundle) -> bool:
+        bound = bootstrap_reference_bundle_sha256(self._first_process_bootstrap)
+        return bound is not None and bound != bundle.sha256
+
+    def replace_stale_first_process_bootstrap(
+        self, value: dict[str, Any], bundle: TraderInputBundle
+    ) -> None:
+        if not self.first_process_bootstrap_needs_refresh(bundle):
+            raise RuntimeError("FIRST_PROCESS_BOOTSTRAP_NOT_STALE")
+        register_bootstrap_bundle_references({
+            "bundle": bundle.model_dump(mode="json"), "first_process_bootstrap": value,
+        })
+        self._first_process_bootstrap = copy.deepcopy(value)
+
     def _take_first_process_bootstrap(self) -> dict[str, Any] | None:
         value = self._first_process_bootstrap
         self._first_process_bootstrap = None
@@ -2102,7 +2118,8 @@ class CodexAutonomousCLIProvider:
                 ),
             },
         }
-        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
+        rendered = deduplicate_model_context(payload) if deduplicate_context else payload
+        return _fit_provider_prompt(register_bootstrap_bundle_references(rendered))
 
     @staticmethod
     def _semantic_validation_errors(exc: Exception) -> list[dict[str, Any]]:

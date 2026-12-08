@@ -80,3 +80,46 @@ def test_reported_quota_jsonl_is_already_recognized_by_base_classifier():
     output="\n".join(map(json.dumps,[{"type":"thread.started"},{"type":"turn.started"},
          {"type":"error","message":message},{"type":"turn.failed","error":{"message":message}}]))
     assert classify_provider_failure(output,"",1)=="PROVIDER_USAGE_EXHAUSTED"
+
+
+@pytest.mark.parametrize("deduplicate",[False,True])
+def test_serializer_rejects_stale_and_tampered_compact_bootstrap(tmp_path,deduplicate):
+    bundle=oversized_bundle()
+    with Database.open(tmp_path/"fixture.sqlite3") as db:
+        compact=AutonomyBootstrapBuilder(db).build(bundle=bundle,toolbox=Toolbox(),execute_paper=False)
+    assert "bundle_reference_binding" in compact
+    changed=bundle.model_copy(update={"decision_cycle_id":"next-cycle"})
+    with pytest.raises(RuntimeError,match="BOOTSTRAP_REFERENCE_BUNDLE_MISMATCH"):
+        render(changed,compact,deduplicate=deduplicate)
+    tampered=copy.deepcopy(compact)
+    tampered["current_state"]["multi_sleeve_authority"]["portfolio"]={"$ref":"#/bundle/contract_ownership_snapshot"}
+    with pytest.raises(RuntimeError,match="BOOTSTRAP_REFERENCE_VALUE_MISMATCH"):
+        render(bundle,tampered,deduplicate=deduplicate)
+    missing=copy.deepcopy(compact)
+    del missing["bundle_reference_binding"]
+    with pytest.raises(RuntimeError,match="BOOTSTRAP_REFERENCE_BINDING_MISSING"):
+        render(bundle,missing,deduplicate=deduplicate)
+
+
+def test_pending_bootstrap_is_refreshed_before_another_cycle(tmp_path):
+    from ibkr_paper_30d.autonomous_runtime import run_autonomous_cycle
+    bundle=oversized_bundle()
+    new=bundle.model_copy(update={"decision_cycle_id":"next-cycle",
+         "contract_ownership_snapshot":{"fixture":"new"*7000}})
+    def forbidden(*args,**kwargs):
+        pytest.fail("No model process is permitted")
+    provider=CodexAutonomousCLIProvider(runner=forbidden)
+    class StopBeforeProvider:
+        def begin(self,*args,**kwargs):
+            raise RuntimeError("FIXTURE_STOP_BEFORE_PROVIDER")
+    with Database.open(tmp_path/"fixture.sqlite3") as db:
+        old=AutonomyBootstrapBuilder(db).build(bundle=bundle,toolbox=Toolbox(),execute_paper=False)
+        provider.install_first_process_bootstrap(old)
+        provider._autonomy_bootstrap_initialized=True
+        assert provider.first_process_bootstrap_needs_refresh(new)
+        with pytest.raises(RuntimeError,match="FIXTURE_STOP_BEFORE_PROVIDER"):
+            run_autonomous_cycle(new,database=db,provider=provider,toolbox=Toolbox(),
+                provider_lifecycle=StopBeforeProvider(),broker_time_reader=lambda:"2026-12-07T00:00:00Z")
+    value=provider._take_first_process_bootstrap()
+    assert value["bundle_reference_binding"]["bundle_sha256"]==new.sha256
+    assert render(new,value,deduplicate=False)["bundle"]==new.model_dump(mode="json")
