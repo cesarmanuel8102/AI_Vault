@@ -29,7 +29,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path bootstrap-validation -Force | Out-Null
           git rev-parse HEAD | Set-Content -Encoding ASCII bootstrap-validation/head.txt
-          python -m pytest -q -p no:cacheprovider tests/ibkr_paper_30d/test_bootstrap_lossless_references.py tests/ibkr_paper_30d/test_autonomy_bootstrap.py tests/ibkr_paper_30d/test_provider_consumption.py tests/ibkr_paper_30d/test_autonomous_runtime.py tests/ibkr_paper_30d/test_autonomous_codex_provider.py tests/ibkr_paper_30d/test_autonomous_service.py tests/ibkr_paper_30d/test_kernel_manifest_closure.py tests/ibkr_paper_30d/test_runtime_provenance.py --junitxml=bootstrap-validation/pytest.xml
+          python -m pytest -q -p no:cacheprovider tests/ibkr_paper_30d/test_bootstrap_lossless_references.py tests/ibkr_paper_30d/test_bootstrap_snapshot_validation.py tests/ibkr_paper_30d/test_autonomy_bootstrap.py tests/ibkr_paper_30d/test_provider_consumption.py tests/ibkr_paper_30d/test_autonomous_runtime.py tests/ibkr_paper_30d/test_autonomous_codex_provider.py tests/ibkr_paper_30d/test_autonomous_service.py tests/ibkr_paper_30d/test_kernel_manifest_closure.py tests/ibkr_paper_30d/test_runtime_provenance.py --junitxml=bootstrap-validation/pytest.xml
           exit $LASTEXITCODE
       - name: Kernel manifest verification
         if: always()
