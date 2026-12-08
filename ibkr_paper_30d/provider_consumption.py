@@ -43,14 +43,9 @@ def _classify_diagnostic(message: str) -> str | None:
     return None
 
 
-def classify_provider_failure(
-    stdout: str | bytes | None, stderr: str | bytes | None, returncode: int,
-) -> str | None:
-    """Recognize explicit CLI/protocol failures, never model/tool response text."""
-    if returncode == 0:
-        return None
+def _protocol_failure_events(output: str | bytes | None):
     terminal_failure = last_error = None
-    for line in _text(stdout).splitlines():
+    for line in _text(output).splitlines():
         try:
             event = json.loads(line)
         except (ValueError, TypeError):
@@ -62,9 +57,25 @@ def classify_provider_failure(
             terminal_failure = event
         elif kind == "error":
             last_error = event
-    # A terminal provider result takes precedence over intermediate diagnostics.
-    # Unknown/transient protocol failures must not be upgraded by stderr text.
+    return terminal_failure, last_error
+
+
+def classify_provider_failure(
+    stdout: str | bytes | None, stderr: str | bytes | None, returncode: int,
+) -> str | None:
+    """Recognize explicit CLI/protocol failures, never model/tool response text.
+
+    stdout remains authoritative if it contains a failure event. When it
+    does not, accept a structured terminal turn.failed on stderr. A nested
+    tool result, intermediate stderr event or unrelated prose is not a
+    terminal provider failure.
+    """
+    if returncode == 0:
+        return None
+    terminal_failure, last_error = _protocol_failure_events(stdout)
     failure_event = terminal_failure if terminal_failure is not None else last_error
+    if failure_event is None:
+        failure_event, _ = _protocol_failure_events(stderr)
     if failure_event is not None:
         error = failure_event.get("error")
         error = error if isinstance(error, dict) else failure_event
