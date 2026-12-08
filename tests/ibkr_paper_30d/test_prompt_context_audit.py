@@ -24,6 +24,8 @@ def test_prompt_size_profile_uses_actual_serializer_and_exact_reference_expansio
     assert proof["status"]=="PASS"
     assert proof["lossless_before_fit"] is True
     assert proof["prefit_bytes_saved"]>10000
+    assert proof["new_reference_savings_bytes"]>10000
+    assert proof["new_reference_savings_bytes"]==proof["prior_dedup_prefit_bytes"]-proof["with_dedup_prefit_bytes"]
     assert proof["with_dedup"]["bundle_preserved"] is True
     assert proof["with_dedup"]["omitted_payloads"]==0
     assert any(row["field"]=="contract_ownership_snapshot" and row["json_value_bytes"]>20000

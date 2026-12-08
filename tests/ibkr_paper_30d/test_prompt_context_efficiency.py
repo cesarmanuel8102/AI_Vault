@@ -81,3 +81,14 @@ def test_actual_process_refresh_preserves_reference_meaning(tmp_path,changed):
     assert (DEFINITION_REF in rendered["model_context_references"]["reference_locations"]) is not changed
     assert COVERAGE_REF in rendered["model_context_references"]["reference_locations"]
     assert compact["workspace_context"]["learning_evaluation"]["active_trial_ids"]==["t"]
+
+
+def test_legacy_allowlist_is_preserved_for_auditable_byte_comparison():
+    original=_context()
+    baseline=deduplicate_model_context(original,additional_learning_references=False)
+    candidate=deduplicate_model_context(original)
+    old_locations=set(baseline["model_context_references"]["reference_locations"])
+    new_locations=set(candidate["model_context_references"]["reference_locations"])
+    assert new_locations-old_locations=={DEFINITION_REF,COVERAGE_REF,SHADOW_FAMILIES_REF}
+    assert _expand_references(baseline,baseline)==_expand_references(candidate,candidate)==original
+    assert len(canonical_bytes(baseline))-len(canonical_bytes(candidate))>10000

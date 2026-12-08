@@ -30,6 +30,7 @@ from ibkr_paper_30d.canonical import canonical_bytes, sha256_json
 from ibkr_paper_30d.decision_diagnostics import build_economic_learning_projection
 from ibkr_paper_30d.ibkr_research_tools import IBKRResearchToolbox
 from ibkr_paper_30d.persistence import Database
+from ibkr_paper_30d.provider_consumption import deduplicate_model_context
 from ibkr_paper_30d.trader_invocation import TraderInputBundle
 from tools.validate_day1_bootstrap_snapshot import _stable_snapshot, _check_path, _digest
 
@@ -152,18 +153,24 @@ def profile_prompt(bundle,request,manifest,context,bootstrap):
             workspace_context=context,first_process_bootstrap=bootstrap,deduplicate_context=False)
         compact=CodexAutonomousCLIProvider._prompt_payload(request,bundle,[],manifest,
             workspace_context=context,first_process_bootstrap=bootstrap,deduplicate_context=True)
-    if raw["bundle"]!=bundle.model_dump(mode="json") or compact["bundle"]!=raw["bundle"]:
+        with patch("ibkr_paper_30d.autonomous_research.deduplicate_model_context",
+                   side_effect=lambda value:deduplicate_model_context(value,additional_learning_references=False)):
+            legacy=CodexAutonomousCLIProvider._prompt_payload(request,bundle,[],manifest,
+                workspace_context=context,first_process_bootstrap=bootstrap,deduplicate_context=True)
+    if raw["bundle"]!=bundle.model_dump(mode="json") or compact["bundle"]!=raw["bundle"] or legacy["bundle"]!=raw["bundle"]:
         raise ValueError("PROMPT_BUNDLE_CHANGED_BEFORE_FIT")
-    if canonical_bytes(_expand_registered(raw))!=canonical_bytes(_expand_registered(compact)):
+    expanded=canonical_bytes(_expand_registered(raw))
+    if expanded!=canonical_bytes(_expand_registered(compact)) or expanded!=canonical_bytes(_expand_registered(legacy)):
         raise ValueError("PROMPT_REFERENCE_EXPANSION_NOT_LOSSLESS")
     if raw["mandate"]["objective"]!="Maximize terminal experimental PAPER equity over the remaining experiment horizon.":
         raise ValueError("MANDATE_CHANGED")
     original,optimized=_fit_measurement(raw,bundle),_fit_measurement(compact,bundle)
+    prior=_fit_measurement(legacy,bundle)
     valid=(optimized["status"]=="FIT" and optimized["omitted_payloads"]==0
            and optimized["bundle_preserved"])
     # Report only structural paths and byte counts; never raw prompt values.
     registry=compact.get("model_context_references") or {}
-    baseline=set((raw.get("model_context_references") or {}).get("reference_locations",[]))
+    baseline=set((legacy.get("model_context_references") or {}).get("reference_locations",[]))
     additional=[]
     for loc in registry.get("reference_locations",[]):
         if loc in baseline:
@@ -181,6 +188,9 @@ def profile_prompt(bundle,request,manifest,context,bootstrap):
         "with_dedup_prefit_bytes":_size(compact),
         "prefit_bytes_saved":_size(raw)-_size(compact),
         "without_dedup":original,"with_dedup":optimized,
+        "prior_dedup_prefit_bytes":_size(legacy),
+        "new_reference_savings_bytes":_size(legacy)-_size(compact),
+        "prior_dedup":prior,
         "additional_references":additional,
         "top_level_fields":_field_sizes(raw),
         "bundle_fields":_field_sizes(raw["bundle"]),

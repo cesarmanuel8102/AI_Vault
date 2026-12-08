@@ -226,7 +226,9 @@ def register_bootstrap_bundle_references(payload: dict[str, Any]) -> dict[str, A
     }}
 
 
-def deduplicate_model_context(payload: dict[str, Any]) -> dict[str, Any]:
+def deduplicate_model_context(
+    payload: dict[str, Any], *, additional_learning_references: bool = True
+) -> dict[str, Any]:
     """Reference exact, retained duplicates without changing immutable host data."""
     result = copy.deepcopy(payload)
     pairs = (
@@ -239,15 +241,20 @@ def deduplicate_model_context(payload: dict[str, Any]) -> dict[str, Any]:
          ("workspace_context", "economic_learning", "exclusions")),
         (("workspace_context", "economic_learning_report", "shadow"),
          ("workspace_context", "economic_learning", "shadow")),
-        (("workspace_context", "economic_learning_report", "coverage"),
-         ("workspace_context", "economic_learning", "actual", "coverage")),
-        # The report may add a unique shadow qualifier; compare just its
-        # family list when the full shadow object is not identical.
-        (("workspace_context", "economic_learning_report", "shadow", "families"),
-         ("workspace_context", "economic_learning", "shadow", "families")),
-        (("workspace_context", "economic_feedback_policy", "method_definitions"),
-         ("workspace_context", "learning_evaluation", "method_definitions")),
     )
+    # The audit can reproduce the previous exact allowlist on the same
+    # serialized context. Production always uses the default full set.
+    if additional_learning_references:
+        pairs += (
+            (("workspace_context", "economic_learning_report", "coverage"),
+             ("workspace_context", "economic_learning", "actual", "coverage")),
+            # The report may add a unique shadow qualifier; compare just its
+            # family list when the full shadow object is not identical.
+            (("workspace_context", "economic_learning_report", "shadow", "families"),
+             ("workspace_context", "economic_learning", "shadow", "families")),
+            (("workspace_context", "economic_feedback_policy", "method_definitions"),
+             ("workspace_context", "learning_evaluation", "method_definitions")),
+        )
     reference_locations: list[str] = []
     for target_path, source_path in pairs:
         try:
