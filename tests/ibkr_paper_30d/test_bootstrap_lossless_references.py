@@ -15,12 +15,13 @@ from test_autonomy_bootstrap import _bundle, Toolbox, _append_final
 
 
 def oversized_bundle():
-    # Synthetic fixed field sizes on the scale measured by the local report.
+    # Intentionally well above 32 KiB even without optional history. The
+    # previous 19,200-byte fixture did not guarantee this condition.
     return _bundle().model_copy(update={
         "multi_sleeve_portfolio":{"schema":"MULTI_SLEEVE_PORTFOLIO_V4",
                                  "sleeves":{"regular":{"equity":"500"},"continuous":{"equity":"500"}},
                                  "fixture":"p"*9000},
-        "contract_ownership_snapshot":{"fixture":"o"*19200},
+        "contract_ownership_snapshot":{"fixture":"o"*26000},
         "product_capability_snapshot":{"fixture":"c"*2400},
     })
 
@@ -48,6 +49,7 @@ def test_oversized_fixed_bootstrap_fits_without_losing_exact_authority(tmp_path,
         for i in range(5):
             _append_final(db,i)
         bootstrap=AutonomyBootstrapBuilder(db).build(bundle=bundle,toolbox=Toolbox(),execute_paper=False)
+    assert "bundle_reference_binding" in bootstrap
     assert len(canonical_bytes(bootstrap))<=MAX_BOOTSTRAP_BYTES
     assert len(bootstrap["continuity"]["recent_accepted_decisions"])==5
     payload=render(bundle,bootstrap,deduplicate=deduplicate)
@@ -71,6 +73,20 @@ def test_oversized_fixed_bootstrap_fits_without_losing_exact_authority(tmp_path,
         else:
             assert value==before[field]
     assert sum(location.startswith("#/first_process_bootstrap/") for location in locations)>=3
+    expanded=copy.deepcopy(bootstrap)
+    del expanded["bundle_reference_binding"]
+    for path,field in pairs.items():
+        parent=expanded
+        segments=path.split("/")
+        for part in segments[:-1]:
+            parent=parent[part]
+        parent[segments[-1]]=copy.deepcopy(before[field])
+    fixed=copy.deepcopy(expanded)
+    for field,value in fixed["continuity"].items():
+        if isinstance(value,list):
+            fixed["continuity"][field]=[]
+    assert len(canonical_bytes(fixed))>MAX_BOOTSTRAP_BYTES
+    assert len(canonical_bytes(expanded))-len(canonical_bytes(bootstrap))>30000
     assert len(canonical_bytes(payload["first_process_bootstrap"]))<=MAX_BOOTSTRAP_BYTES
 
 
