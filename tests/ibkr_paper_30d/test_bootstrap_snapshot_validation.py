@@ -119,3 +119,15 @@ def test_snapshot_rejects_hardlinked_sidecar(checkpointed_residual_snapshot,tmp_
     os.link(shm,tmp_path/"alias-shm")
     with pytest.raises(ValueError,match="SNAPSHOT_SIDECAR_NOT_INDEPENDENT"):
         validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+
+
+def test_blocked_cli_emits_sanitized_json(tmp_path,capsys):
+    from tools.validate_day1_bootstrap_snapshot import main
+    root,source,bundle,digest=_snapshot(tmp_path)
+    Path(str(source)+"-wal").write_bytes(b"nonempty")
+    rc=main(["--snapshot-root",str(root),"--expected-db-sha256",digest,
+             "--expected-bundle-sha256",bundle.sha256])
+    body=json.loads(capsys.readouterr().out)
+    assert rc==2 and body["status"]=="BLOCK"
+    assert body["reason_code"]=="SNAPSHOT_HAS_SIDECAR"
+    assert body["actual_model_calls"]==body["actual_broker_calls"]==0

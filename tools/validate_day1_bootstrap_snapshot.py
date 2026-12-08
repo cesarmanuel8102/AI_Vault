@@ -11,9 +11,11 @@ import argparse
 import copy
 import hashlib
 import json
+import os
+import re
 import sqlite3
 import stat
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -36,7 +38,7 @@ def _check_path(path: Path) -> None:
             raise ValueError("SNAPSHOT_LINK_OR_REPARSE_POINT")
 
 
-def _snapshot_file(root: Path) -> Path:
+def _snapshot_material(root: Path) -> tuple[Path, tuple[Path, ...]]:
     _check_path(root)
     root = root.resolve(strict=True)
     for protected in (Path(r"C:\AI_VAULT_IBKR").resolve(),
@@ -47,14 +49,68 @@ def _snapshot_file(root: Path) -> Path:
     _check_path(source)
     if not source.is_file() or source.stat().st_nlink != 1:
         raise ValueError("INDEPENDENT_CONTEXT_COPY_REQUIRED")
-    # immutable=1 is correct only for a closed, already checkpointed snapshot.
-    # Never ignore a WAL or repair/delete any sidecar to make this pass.
-    for suffix in ("-wal", "-shm", "-journal"):
-        sidecar = Path(str(source) + suffix)
-        if sidecar.exists() or sidecar.is_symlink():
+    wal, shm, journal = (Path(str(source) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    for item in (wal, shm, journal):
+        _check_path(item)
+        if item.exists() and (not item.is_file() or item.stat().st_nlink != 1):
+            raise ValueError("SNAPSHOT_SIDECAR_NOT_INDEPENDENT")
+    # A nonempty WAL or any rollback journal can contain relevant pages.
+    # This tool never checkpoints, repairs, deletes or ignores those files.
+    if journal.exists() or (wal.exists() and wal.stat().st_size != 0):
+        raise ValueError("SNAPSHOT_HAS_SIDECAR")
+    if wal.exists() or shm.exists():
+        if (os.name != "nt" or not (wal.exists() and shm.exists())
+                or shm.stat().st_size < 32768 or shm.stat().st_size % 32768):
             raise ValueError("SNAPSHOT_HAS_SIDECAR")
-    return source
+        # Only the checkpointed-main-file case can proceed, under the actual
+        # Windows write/delete exclusion acquired below.
+        return source, (source, wal, shm)
+    return source, (source,)
 
+
+@contextmanager
+def _stable_snapshot(root: Path):
+    source, files = _snapshot_material(root)
+    with ExitStack() as stack:
+        if os.name == "nt":
+            import pywintypes
+            import win32con
+            import win32file
+            # Mandatory Windows share modes (not advisory locking): any
+            # existing writable/delete handle or writable mapping conflicts.
+            # OPEN_EXISTING never creates, truncates or replaces a file.
+            for path in files:
+                try:
+                    handle = win32file.CreateFile(
+                        str(path), win32con.GENERIC_READ, win32con.FILE_SHARE_READ,
+                        None, win32con.OPEN_EXISTING,
+                        win32con.FILE_FLAG_OPEN_REPARSE_POINT, None,
+                    )
+                except pywintypes.error as exc:
+                    raise ValueError("SNAPSHOT_WRITE_EXCLUSION_UNAVAILABLE") from exc
+                stack.callback(handle.Close)
+                info = win32file.GetFileInformationByHandle(handle)
+                # BY_HANDLE_FILE_INFORMATION: attributes and link count.
+                if info[0] & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 1024) or info[7] != 1:
+                    raise ValueError("SNAPSHOT_FILE_HANDLE_NOT_INDEPENDENT")
+            mode = "WINDOWS_WRITE_DELETE_DENIED_IMMUTABLE_READ"
+        else:
+            # Residual sidecars have already been rejected on this platform.
+            # The existing independent closed-copy contract is unchanged.
+            mode = "CLOSED_COPY_IMMUTABLE_READ"
+        # Recheck *after* acquiring every handle; never assume the initial
+        # directory observations remained valid while acquiring them.
+        if _snapshot_material(root) != (source, files):
+            raise ValueError("SNAPSHOT_FILESET_CHANGED")
+        def evidence():
+            return {p.name: {"size_bytes": p.stat().st_size,
+                             "sha256": _digest(p)} for p in files}
+        before = evidence()
+        if len(files) == 3 and before[files[1].name]["size_bytes"] != 0:
+            raise ValueError("SNAPSHOT_HAS_SIDECAR")
+        yield source, before, mode
+        if _snapshot_material(root) != (source, files) or evidence() != before:
+            raise ValueError("SNAPSHOT_CHANGED_DURING_VALIDATION")
 
 def _digest(path: Path) -> str:
     with path.open("rb") as stream:
@@ -112,10 +168,23 @@ def _fixed(value):
 
 
 def validate_snapshot(snapshot_root: Path, *, expected_db_sha256: str, expected_bundle_sha256: str):
-    source = _snapshot_file(Path(snapshot_root))
-    before = _digest(source)
-    if before != expected_db_sha256.lower():
-        raise ValueError("SNAPSHOT_FILE_HASH_MISMATCH")
+    with _stable_snapshot(Path(snapshot_root)) as (source, files_before, mode):
+        before = files_before[source.name]["sha256"]
+        if before != expected_db_sha256.lower():
+            raise ValueError("SNAPSHOT_FILE_HASH_MISMATCH")
+        result = _validate_immutable_snapshot(source, before, expected_bundle_sha256)
+    # The context manager has closed the SQLite reader, verified all bytes
+    # again, and released the share-mode guards before a PASS is returned.
+    result["snapshot_access"] = {
+        "mode": mode,
+        "wal_bytes": files_before.get(source.name + "-wal", {}).get("size_bytes"),
+        "files": files_before,
+        "files_unchanged": True,
+    }
+    return result
+
+
+def _validate_immutable_snapshot(source, before, expected_bundle_sha256):
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
         con.execute("PRAGMA query_only=ON")
         con.execute("BEGIN")
@@ -190,8 +259,6 @@ def validate_snapshot(snapshot_root: Path, *, expected_db_sha256: str, expected_
             "actual_model_calls": 0, "actual_broker_calls": 0,
             "order_authority": "DISABLED",
         }
-    if _digest(source) != before or _snapshot_file(Path(snapshot_root)) != source:
-        raise ValueError("SNAPSHOT_CHANGED_DURING_VALIDATION")
     return result
 
 
@@ -201,8 +268,21 @@ def main(argv=None):
     parser.add_argument("--expected-db-sha256", required=True)
     parser.add_argument("--expected-bundle-sha256", required=True)
     args = parser.parse_args(argv)
-    result = validate_snapshot(args.snapshot_root, expected_db_sha256=args.expected_db_sha256,
-                               expected_bundle_sha256=args.expected_bundle_sha256)
+    try:
+        result = validate_snapshot(args.snapshot_root, expected_db_sha256=args.expected_db_sha256,
+                                   expected_bundle_sha256=args.expected_bundle_sha256)
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+        # A failed diagnostic still emits a machine-readable blocker. Do not
+        # dump arbitrary exception text (it can contain local data).
+        reason = str(exc)
+        print(json.dumps({
+            "schema": "DAY1_BOOTSTRAP_OFFLINE_SNAPSHOT_PROOF_V1",
+            "status": "BLOCK",
+            "reason_code": reason if re.fullmatch(r"[A-Z0-9_]+", reason) else "SNAPSHOT_VALIDATION_FAILED",
+            "error_type": type(exc).__name__,
+            "actual_model_calls": 0, "actual_broker_calls": 0,
+        }, sort_keys=True, indent=2))
+        return 2
     print(json.dumps(result, sort_keys=True, indent=2))
     return 0
 
