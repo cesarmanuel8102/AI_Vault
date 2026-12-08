@@ -84,7 +84,7 @@ def _stable_snapshot(root: Path):
                     handle = win32file.CreateFile(
                         str(path), win32con.GENERIC_READ, win32con.FILE_SHARE_READ,
                         None, win32con.OPEN_EXISTING,
-                        win32con.FILE_FLAG_OPEN_REPARSE_POINT, None,
+                        0x00200000, None,  # Win32 FILE_FLAG_OPEN_REPARSE_POINT
                     )
                 except pywintypes.error as exc:
                     raise ValueError("SNAPSHOT_WRITE_EXCLUSION_UNAVAILABLE") from exc
