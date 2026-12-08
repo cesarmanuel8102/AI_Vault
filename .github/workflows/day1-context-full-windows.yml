@@ -1,0 +1,103 @@
+name: Day1 context efficiency full Windows regression
+
+on:
+  push:
+    branches:
+      - chatgpt/day1-context-efficiency
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-regressions:
+    name: Day1 regressions (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full-ci]')
+    timeout-minutes: 40
+    steps:
+      - name: Preserve approved source bytes
+        shell: powershell
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        shell: powershell
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install pytest-asyncio "pydantic>=2,<3" pydantic-settings sqlalchemy defusedxml tomli ibapi ib-insync==0.9.86 pywin32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Parse production PowerShell scripts
+        shell: powershell
+        run: |
+          foreach ($Path in @('SYNC_LOCAL_CODEX_IBKR.ps1', 'RUN_IBKR_MULTI_UNIVERSE_SERVICE.ps1')) {
+            $Tokens = $null
+            $ParseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Path), [ref]$Tokens, [ref]$ParseErrors)
+            if ($ParseErrors.Count -gt 0) { $ParseErrors | Format-List | Out-String | Write-Error; exit 1 }
+          }
+          New-Item -ItemType Directory -Path day1-validation -Force | Out-Null
+          git rev-parse HEAD | Set-Content -Encoding ASCII day1-validation/source-head.txt
+          $PSVersionTable.PSVersion.ToString() | Set-Content -Encoding ASCII day1-validation/powershell-version.txt
+
+      - name: Run full Day1 regression suite
+        shell: powershell
+        run: |
+          @'
+          import subprocess, sys
+          from pathlib import Path
+          output = Path('day1-validation')
+          output.mkdir(exist_ok=True)
+          command = [sys.executable, '-m', 'pytest', 'tests/ibkr_paper_30d', '-q', '-o', 'asyncio_default_fixture_loop_scope=function', '--disable-warnings', '--tb=short', '--junitxml=day1-validation/pytest-windows.xml']
+          with (output / 'pytest-windows.log').open('w', encoding='utf-8') as log:
+              result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+          (output / 'pytest-exit-code.txt').write_text(str(result.returncode), encoding='utf-8')
+          print((output / 'pytest-windows.log').read_text(encoding='utf-8')[-24000:])
+          raise SystemExit(result.returncode)
+          '@ | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP\day1-run-tests.py"
+          python "$env:RUNNER_TEMP\day1-run-tests.py"
+          exit $LASTEXITCODE
+
+      - name: Verify kernel and runtime source
+        if: always()
+        shell: powershell
+        run: |
+          @'
+          import json, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          from ibkr_paper_30d.kernel_manifest import verify_kernel_manifest
+          from ibkr_paper_30d.runtime_provenance import build_approved_runtime_material, verify_runtime_provenance
+          root = Path.cwd()
+          head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          kernel = verify_kernel_manifest(root, json.loads((root / 'IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json').read_text()))
+          material = build_approved_runtime_material(root, head)
+          runtime = verify_runtime_provenance(root, material, loaded_module_files=[])
+          result = {'head': head, 'kernel': kernel, 'runtime': runtime}
+          output = root / 'day1-validation' / 'provenance.json'
+          output.parent.mkdir(exist_ok=True)
+          output.write_text(json.dumps(result, indent=2, sort_keys=True), encoding='utf-8')
+          print(json.dumps({'head': head, 'kernel_verified': kernel.get('verified'), 'runtime_gate': runtime.get('gate_status')}))
+          raise SystemExit(0 if kernel.get('verified') and runtime.get('gate_status') == 'PASS' else 1)
+          '@ | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP\day1-verify-source.py"
+          python "$env:RUNNER_TEMP\day1-verify-source.py"
+          exit $LASTEXITCODE
+
+      - name: Retain exact-commit validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: day1-windows-${{ github.sha }}
+          path: day1-validation/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,25 @@
+# Day1 context efficiency candidate
+
+Base: b71127a9476510828b178424cb88b2ffd52fc5d9 (PR 411 local snapshot proof PASS). Branch chatgpt/day1-context-efficiency. The previous 37,565 -> 7,727 byte bootstrap reduction and 402,769 -> 397,638 optional dedup result were measured on the owner's private historical snapshot; they omitted workspace and full economic context. Do not attribute the latter saving to the new changes.
+
+## Source changes
+
+The existing reference allowlist now includes exact duplicates of economic coverage, shadow family lists (when a unique report qualifier prevents whole-object deduplication), and method definitions shared by the learning evaluation and feedback policy. Equality is canonical-byte equality. No bundle fields or research history are replaced by new references. The retry path restores an original literal policy value if its referenced source changes during learning-budget refresh, instead of reinterpreting the old policy. Only the registered host reference is affected. All previous references, mandate, limits and order-authority checks remain.
+
+Extracted the actual runtime workspace/economic context assembly into build_provider_workspace_context. Default production behavior is unchanged (existing cache, learning synchronization, fallback contracts). The offline diagnostic supplies a pure uncached economic projection loader and actual workspace/learning builders, not a replacement policy. A write needed for a new learning registration/evaluation blocks in SQLite query-only mode. The workspace reader blocks unfinished registry mutations instead of recovering them in place. No operational adapter is constructed.
+
+## Local audit
+
+From an isolated candidate checkout with exact source bytes, reuse the existing D: snapshot and its private workspace directory. No database recopy, cache mutation, sidecar deletion, or checkpoint.
+
+    python -m tools.audit_day1_prompt_context --snapshot-root "D:\AI_VAULT_IBKR_WORKTREES\chatgpt-context-inspect-6529c1e1" --expected-db-sha256 292da27e975942827679ebebc13bf3639e291b8dcf57eb4d5d7006ad9f469a4f --expected-bundle-sha256 ddbd703dd6448732bc17e691e4e06fdb10b8809af38d91111a5a3e3da43b696f
+
+The tool checks DB/WAL/SHM identity and hashes under the existing Windows share guards, reads only the private workspace, rejects aliases and records unchanged workspace tree hashes. It renders the actual serializer with the same request, bundle, bootstrap, manifest and context for three cases: optional dedup off, old allowlist, new allowlist. Only the final fitter is bypassed temporarily to measure its input, then the real fitter is applied in all modes. Exact reference expansion before fit is checked against the same uncompressed material, including mandatory bootstrap references. Report pre-fit and fitted bytes, omissions, full-bundle equality, sizes of the major sections, individual historical decision sizes, and incremental bytes saved against the prior allowlist. No raw prompt or account/workspace contents are emitted.
+
+PASS means the reconstructed first-turn prompt fits without additional fitter omissions with the candidate. It does NOT mean exact past/live prompt parity, real model reasoning equivalence or broker certification. It lacks in-cycle research history, effective live permissions and optional QC status; the uncached replay uses the preserved snapshot, not a fresh account or market observation. Existing historical detail bounds remain. If CONTEXT_REQUIRES_MUTABLE_REHEARSAL, WORKSPACE_REQUIRES_MUTATION_RECOVERY or another BLOCK occurs, keep evidence and do not force it by deleting history or modifying the original copy. A separate disposable write-capable rehearsal may then be required.
+
+## Verification and handoff
+
+Follow .github/workflows/day1-context-efficiency.yml for the exact focused test set and kernel verification; the separate full Windows workflow runs when explicitly triggered or the commit message contains [full-ci]. Inspect the exact final HEAD run, JUnit counts, skip reasons, kernel and runtime provenance. Previous RED runs reproduce missing allowlisted references and missing audit tool; GREEN 9ad615a passed 290 focused tests; GREEN 87d63e9 passed 294 tests including actual private workspace/DB context assembly and read-only block for a new learning artifact. The additional incremental-baseline audit requires its own exact-head test result.
+
+Preserve all earlier worktrees and PRs. Fetch the candidate and make a new detached worktree on D: with core.autocrlf=false, or fast-forward only an existing clean candidate worktree. No modification of the C: canonical checkout, no restart, merge, release/owner authorization or broker/model call. The frozen V2 trial stays independent; no live A/B experiment. Local source and full context audit, full Windows regression, current broker identity/auditor and lock, fresh reconciliation and provider access are still required for a real release. Do not treat the example or reported byte savings as measured token/credit savings or PnL.
