@@ -239,6 +239,14 @@ def deduplicate_model_context(payload: dict[str, Any]) -> dict[str, Any]:
          ("workspace_context", "economic_learning", "exclusions")),
         (("workspace_context", "economic_learning_report", "shadow"),
          ("workspace_context", "economic_learning", "shadow")),
+        (("workspace_context", "economic_learning_report", "coverage"),
+         ("workspace_context", "economic_learning", "actual", "coverage")),
+        # The report may add a unique shadow qualifier; compare just its
+        # family list when the full shadow object is not identical.
+        (("workspace_context", "economic_learning_report", "shadow", "families"),
+         ("workspace_context", "economic_learning", "shadow", "families")),
+        (("workspace_context", "economic_feedback_policy", "method_definitions"),
+         ("workspace_context", "learning_evaluation", "method_definitions")),
     )
     reference_locations: list[str] = []
     for target_path, source_path in pairs:
@@ -268,6 +276,42 @@ def deduplicate_model_context(payload: dict[str, Any]) -> dict[str, Any]:
         if len(canonical_bytes(result)) < len(canonical_bytes(payload)):
             return result
     return copy.deepcopy(payload)
+
+
+_METHOD_DEFINITION_REFERENCE = "#/workspace_context/economic_feedback_policy/method_definitions"
+_METHOD_DEFINITION_SOURCE = "#/workspace_context/learning_evaluation/method_definitions"
+
+
+def refresh_prompt_learning_evaluation(
+    payload: dict[str, Any], learning: dict[str, Any]
+) -> dict[str, Any]:
+    """Replace refreshed learning context without reinterpreting a prior ref.
+
+    Only the allowlisted method-definition reference targets the refreshed
+    subtree. If its source changes, preserve the original policy value
+    literally and remove only that reference from the registry. Neither
+    the original prompt nor the provider's host context is mutated.
+    """
+    result = copy.deepcopy(payload)
+    workspace = result.setdefault("workspace_context", {})
+    metadata = result.get("model_context_references")
+    locations = metadata.get("reference_locations", []) if isinstance(metadata, dict) else []
+    if _METHOD_DEFINITION_REFERENCE in locations:
+        prior = workspace.get("learning_evaluation")
+        policy = workspace.get("economic_feedback_policy")
+        if (not isinstance(prior, dict) or not isinstance(prior.get("method_definitions"), dict)
+                or not isinstance(policy, dict)
+                or policy.get("method_definitions") != {"$ref": _METHOD_DEFINITION_SOURCE}):
+            raise RuntimeError("PROMPT_METHOD_REFERENCE_INVALID")
+        if canonical_bytes(prior["method_definitions"]) != canonical_bytes(learning.get("method_definitions")):
+            policy["method_definitions"] = copy.deepcopy(prior["method_definitions"])
+            metadata["reference_locations"] = [
+                location for location in locations if location != _METHOD_DEFINITION_REFERENCE
+            ]
+            if not metadata["reference_locations"]:
+                del result["model_context_references"]
+    workspace["learning_evaluation"] = copy.deepcopy(learning)
+    return result
 
 
 def _text(output: str | bytes | None) -> str:

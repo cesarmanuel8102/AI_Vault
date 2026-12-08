@@ -48,6 +48,7 @@ from .provider_consumption import (
     PERSISTENT_PROVIDER_FAILURES,
     bootstrap_reference_bundle_sha256,
     register_bootstrap_bundle_references,
+    refresh_prompt_learning_evaluation,
     classify_provider_failure,
     deduplicate_model_context,
     extract_usage,
@@ -1429,9 +1430,7 @@ class CodexAutonomousCLIProvider:
             # and instructions stay byte-identical, including on inner retries.
             learning = (getattr(self, "workspace_context", None) or {}).get("learning_evaluation")
             if isinstance(learning, dict):
-                payload = copy.deepcopy(payload)
-                payload.setdefault("workspace_context", {})["learning_evaluation"] = copy.deepcopy(learning)
-                payload = _fit_provider_prompt(payload)
+                payload = _fit_provider_prompt(refresh_prompt_learning_evaluation(payload, learning))
         output_path = Path(command[command.index("--output-last-message") + 1])
         output_path.unlink(missing_ok=True)
         encoded = canonical_bytes(payload)
