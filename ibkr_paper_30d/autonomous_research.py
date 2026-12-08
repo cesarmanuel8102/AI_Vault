@@ -2118,8 +2118,7 @@ class CodexAutonomousCLIProvider:
                 ),
             },
         }
-        rendered = deduplicate_model_context(payload) if deduplicate_context else payload
-        return _fit_provider_prompt(register_bootstrap_bundle_references(rendered))
+        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod
     def _semantic_validation_errors(exc: Exception) -> list[dict[str, Any]]:
@@ -2775,7 +2774,8 @@ class CodexAutonomousCLIProvider:
                     "Account for the overall SELL direction when defining the contract leg actions. "
                     "Keep the exact validated contract and order terms in the final proposal."
                 )
-        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
+        rendered = deduplicate_model_context(payload) if deduplicate_context else payload
+        return _fit_provider_prompt(register_bootstrap_bundle_references(rendered))
 
     @staticmethod
     def strict_output_schema() -> dict[str, Any]:
