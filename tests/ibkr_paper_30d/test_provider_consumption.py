@@ -272,3 +272,44 @@ def test_documented_usage_query_counts_incomplete_attempt_as_unknown():
                        "usage": {"input_tokens": 100, "output_tokens": 10, "unreported_turns": missing}}
             db.execute("INSERT INTO autonomous_research_events VALUES('provider_attempt', ?)", (json.dumps(receipt),))
         assert db.execute(sql).fetchone() == ("DISCOVERY", 2, 100, 200, 20, 1, 1)
+
+
+_REPORTED_LIMIT = (
+    "You've hit your usage limit. Visit https://chatgpt.com/settings/usage "
+    "to purchase more credits or try again at Dec 10th, 2026 7:25 AM."
+)
+
+
+def _quota_jsonl():
+    return "\n".join(map(json.dumps, [
+        {"type":"thread.started"},
+        {"type":"turn.started"},
+        {"type":"error","message":_REPORTED_LIMIT},
+        {"type":"turn.failed","error":{"message":_REPORTED_LIMIT}},
+    ]))
+
+
+@pytest.mark.parametrize("as_bytes",[False,True])
+def test_terminal_provider_quota_jsonl_on_stderr(as_bytes):
+    from ibkr_paper_30d.provider_consumption import classify_provider_failure
+    raw=_quota_jsonl()
+    if as_bytes:
+        raw=raw.encode()
+    assert classify_provider_failure("",raw,1)=="PROVIDER_USAGE_EXHAUSTED"
+
+
+def test_unknown_stdout_protocol_failure_cannot_be_upgraded_by_stderr():
+    from ibkr_paper_30d.provider_consumption import classify_provider_failure
+    stdout=json.dumps({"type":"turn.failed","error":{"code":"server_error"}})
+    assert classify_provider_failure(stdout,_quota_jsonl(),1) is None
+
+
+def test_stderr_nested_tool_output_or_intermediate_error_cannot_trigger_quota():
+    from ibkr_paper_30d.provider_consumption import classify_provider_failure
+    for event in (
+        {"type":"item.completed","item":{"type":"command_execution","text":_quota_jsonl()}},
+        {"type":"error","message":_REPORTED_LIMIT},
+        {"type":"turn.failed","error":{"code":"server_error","message":_REPORTED_LIMIT}},
+    ):
+        assert classify_provider_failure("",json.dumps(event),1) is None
+    assert classify_provider_failure("",_quota_jsonl(),0) is None

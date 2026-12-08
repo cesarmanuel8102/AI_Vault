@@ -565,14 +565,16 @@ def test_final_contract_rejection_receipt_describes_the_current_attempt(
 
 
 @pytest.mark.parametrize("canary", [False, True])
-def test_persistent_provider_error_skips_short_retries_and_records_attempt(canary):
+@pytest.mark.parametrize("channel", ["stdout", "stderr"])
+def test_persistent_provider_error_skips_short_retries_and_records_attempt(canary, channel):
     calls, sleeps = [], []
 
     def runner(command, **kwargs):
         calls.append(command)
-        return subprocess.CompletedProcess(command, 1, stdout=json.dumps({
-            "type": "turn.failed", "error": {"code": "insufficient_quota"},
-        }), stderr="")
+        output=json.dumps({"type":"turn.failed","error":{"code":"insufficient_quota"}})
+        streams={"stdout":"","stderr":""}
+        streams[channel]=output
+        return subprocess.CompletedProcess(command,1,**streams)
 
     value = bundle()
     invocation = request(value).model_copy(update={"model_configuration": {"canary_authority_context": {
