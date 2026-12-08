@@ -309,8 +309,13 @@ def run_autonomous_cycle(
         persistent_session=True,
     )
     provider = provider or CodexAutonomousCLIProvider()
-    if database is not None and not getattr(
-        provider, "_autonomy_bootstrap_initialized", False
+    refresh_bootstrap = (
+        database is not None
+        and isinstance(provider, CodexAutonomousCLIProvider)
+        and provider.first_process_bootstrap_needs_refresh(bundle)
+    )
+    if database is not None and (
+        refresh_bootstrap or not getattr(provider, "_autonomy_bootstrap_initialized", False)
     ):
         bootstrap = AutonomyBootstrapBuilder(database).build(
             bundle=bundle,
@@ -318,7 +323,11 @@ def run_autonomous_cycle(
             execute_paper=execute_paper,
         )
         installer = getattr(provider, "install_first_process_bootstrap", None)
-        if callable(installer):
+        if refresh_bootstrap:
+            # The previous bound bootstrap never reached a model process.
+            # Rebuild from this cycle rather than dereferencing stale facts.
+            provider.replace_stale_first_process_bootstrap(bootstrap, bundle)
+        elif callable(installer):
             installer(bootstrap)
         else:
             provider.first_process_bootstrap = bootstrap
