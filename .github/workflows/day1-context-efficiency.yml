@@ -1,0 +1,44 @@
+name: Day1 context efficiency validation
+on:
+  push:
+    branches: [chatgpt/day1-context-efficiency]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install pytest-asyncio "pydantic>=2,<3" pydantic-settings sqlalchemy defusedxml tomli ibapi ib-insync==0.9.86 pywin32
+          exit $LASTEXITCODE
+      - name: Offline regressions
+        run: |
+          New-Item -ItemType Directory -Path bootstrap-validation -Force | Out-Null
+          git rev-parse HEAD | Set-Content -Encoding ASCII bootstrap-validation/head.txt
+          python -m pytest -q -p no:cacheprovider tests/ibkr_paper_30d/test_prompt_context_efficiency.py tests/ibkr_paper_30d/test_learning_runtime.py tests/ibkr_paper_30d/test_bootstrap_lossless_references.py tests/ibkr_paper_30d/test_bootstrap_snapshot_validation.py tests/ibkr_paper_30d/test_autonomy_bootstrap.py tests/ibkr_paper_30d/test_provider_consumption.py tests/ibkr_paper_30d/test_autonomous_runtime.py tests/ibkr_paper_30d/test_autonomous_codex_provider.py tests/ibkr_paper_30d/test_autonomous_service.py tests/ibkr_paper_30d/test_kernel_manifest_closure.py tests/ibkr_paper_30d/test_runtime_provenance.py --junitxml=bootstrap-validation/pytest.xml
+          exit $LASTEXITCODE
+      - name: Kernel manifest verification
+        if: always()
+        run: |
+          python -c "import json; from pathlib import Path; from ibkr_paper_30d.kernel_manifest import verify_kernel_manifest; x=verify_kernel_manifest(Path.cwd(),json.loads(Path('IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json').read_text())); print(json.dumps(x)); assert x['verified']"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-offline-${{ github.sha }}
+          path: bootstrap-validation/
+          retention-days: 14
