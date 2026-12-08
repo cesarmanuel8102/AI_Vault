@@ -1,0 +1,13 @@
+# Qualified synthetic pair analysis
+
+This is a supplementary offline fixture validator, outside the frozen V2 trial package. V2's source and protocol bytes remain unchanged. It does not enable the live CLI, create an actual trial, make broker/provider calls, or claim that the fixture's structural/continuity labels are real validation. A fixture is an explicitly synthetic input with its own byte hashes. Input hashes prove equality of supplied contents, not source authenticity.
+
+Use `python -m trial.synthetic_pair_proof --fixture <synthetic-fixture.json>`. It loads and verifies the committed V2 protocol, accepts only DAY1_SYNTHETIC_PAIR_INPUT_V1 with mode SYNTHETIC_FIXTURE, and refuses the actual runner's INSTRUMENTATION_ONLY records. The package includes pair_record, pair_record_sha256, horizon_quotes and horizon_quotes_sha256. Tests provide complete examples.
+
+Checks: deterministic arm order/optional AA, one shared bundle and independently recomputed frozen context identity, workspace hash, exact ranking and B advisory, C mechanical selection, unique invocation IDs, sequential arm intervals and max A/B start gap, absence of stopped/contaminated arms and actual requests, source-intent binding for every case and exact contract/limit correspondence. C must be direct long mechanical entries with synthetic market-compatible intent. No quote or missing case is assigned zero; only V2's verified hypothetical limit incompatibility yields NO_FILL. The original V2 scorer retains its direct-instrument limitation and after-estimated-cost bid/ask rules.
+
+Report total net and mean net per USD 1,000 normalized entry separately. This preserves the owner's per-entry normalization while avoiding interpreting three mechanical entries as the same exposure as one model entry. Comparative and bootstrap metrics here use per-entry means; grouped by UTC synthetic fixture day. No-trade/no-entry rows have no fabricated PnL. Missing horizons remain excluded. A and B and C receive the same hypothetical scoring standard. A/A checks variability where scheduled.
+
+A controlled fixture supplies entry ask 100, A exit bid 102, B exit bid 104, C exit bid 103, with USD 1 commission each side. Net per entry: A 18, B 38, C 28; C's three entries total 84. B minus A 20, B minus C 10. This is a test of math and evidence qualification, not strategy performance.
+
+Remaining: actual Day1-to-trial binding, trusted live market source/contract qualification, real budget and provider counters, guarded IBKR transport, options/BAG valuation and certification, fresh accepted cycle, full production-context parity and explicit owner authorization. Nothing in this supplement resolves those gates. No changes to PR 410 or the frozen V2 files; new draft branch only.
