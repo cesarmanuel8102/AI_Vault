@@ -2,6 +2,10 @@
 from pathlib import Path
 import hashlib
 import json
+import os
+import shutil
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -46,4 +50,72 @@ def test_snapshot_proof_rejects_wrong_hash_or_pending_wal(tmp_path):
         validate_snapshot(root,expected_db_sha256="0"*64,expected_bundle_sha256=bundle.sha256)
     Path(str(source)+"-wal").write_bytes(b"fixture")
     with pytest.raises(ValueError,match="SNAPSHOT_HAS_SIDECAR"):
+        validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+
+
+@pytest.fixture
+def checkpointed_residual_snapshot(tmp_path):
+    """Use real SQLite WAL/SHM bytes from a checkpointed test DB, not fake SHM."""
+    _,source,bundle,_=_snapshot(tmp_path)
+    target_root=tmp_path/"residual"
+    target_root.mkdir()
+    target=target_root/"context.sqlite3"
+    with closing(sqlite3.connect(source)) as con:
+        assert con.execute("PRAGMA journal_mode=WAL").fetchone()[0]=="wal"
+        con.execute("CREATE TABLE IF NOT EXISTS fixture_checkpoint(x)")
+        con.commit()
+        assert con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()==(0,0,0)
+        wal,shm=(Path(str(source)+suffix) for suffix in ("-wal","-shm"))
+        assert wal.stat().st_size==0 and shm.stat().st_size>=32768
+        for suffix in ("","-wal","-shm"):
+            shutil.copyfile(Path(str(source)+suffix),Path(str(target)+suffix))
+    digest=hashlib.sha256(target.read_bytes()).hexdigest()
+    return target_root,target,bundle,digest
+
+
+@pytest.mark.skipif(os.name!="nt",reason="Windows mandatory share-mode protection")
+def test_checkpointed_empty_wal_and_residual_shm_are_preserved(checkpointed_residual_snapshot):
+    root,source,bundle,digest=checkpointed_residual_snapshot
+    paths=[Path(str(source)+suffix) for suffix in ("","-wal","-shm")]
+    before={p.name:p.read_bytes() for p in paths}
+    result=validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+    assert result["status"]=="PASS"
+    assert result["snapshot_access"]["mode"]=="WINDOWS_WRITE_DELETE_DENIED_IMMUTABLE_READ"
+    assert result["snapshot_access"]["wal_bytes"]==0
+    assert result["snapshot_access"]["files_unchanged"] is True
+    assert {p.name:p.read_bytes() for p in paths}==before
+    assert result["actual_model_calls"]==result["actual_broker_calls"]==0
+
+
+@pytest.mark.skipif(os.name!="nt",reason="Windows mandatory share-mode protection")
+@pytest.mark.parametrize("suffix",["","-wal","-shm"])
+def test_snapshot_rejects_open_writer_handle(checkpointed_residual_snapshot,suffix):
+    root,source,bundle,digest=checkpointed_residual_snapshot
+    with Path(str(source)+suffix).open("r+b"):
+        with pytest.raises(ValueError,match="SNAPSHOT_WRITE_EXCLUSION_UNAVAILABLE"):
+            validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+
+
+@pytest.mark.skipif(os.name!="nt",reason="Windows mandatory share-mode protection")
+def test_snapshot_never_ignores_nonempty_wal_or_rollback_journal(checkpointed_residual_snapshot):
+    root,source,bundle,digest=checkpointed_residual_snapshot
+    wal=Path(str(source)+"-wal")
+    wal.write_bytes(b"nonempty")
+    with pytest.raises(ValueError,match="SNAPSHOT_HAS_SIDECAR"):
+        validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+    assert wal.read_bytes()==b"nonempty"
+    wal.write_bytes(b"")
+    journal=Path(str(source)+"-journal")
+    journal.write_bytes(b"")
+    with pytest.raises(ValueError,match="SNAPSHOT_HAS_SIDECAR"):
+        validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
+    assert journal.exists()
+
+
+@pytest.mark.skipif(os.name!="nt",reason="Windows mandatory share-mode protection")
+def test_snapshot_rejects_hardlinked_sidecar(checkpointed_residual_snapshot,tmp_path):
+    root,source,bundle,digest=checkpointed_residual_snapshot
+    shm=Path(str(source)+"-shm")
+    os.link(shm,tmp_path/"alias-shm")
+    with pytest.raises(ValueError,match="SNAPSHOT_SIDECAR_NOT_INDEPENDENT"):
         validate_snapshot(root,expected_db_sha256=digest,expected_bundle_sha256=bundle.sha256)
