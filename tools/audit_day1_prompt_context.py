@@ -118,7 +118,8 @@ def _expand_registered(payload):
         if not isinstance(value,(dict,list)):
             raise ValueError("PROMPT_REFERENCE_SOURCE_INVALID")
         parent,key=location.rsplit("/",1)
-        _resolve(result,parent)[key.replace("~1","/").replace("~0","~")]=copy.deepcopy(value)
+        container=result if parent=="#" else _resolve(result,parent)
+        container[key.replace("~1","/").replace("~0","~")]=copy.deepcopy(value)
     return result
 
 

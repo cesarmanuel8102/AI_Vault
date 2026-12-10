@@ -16,7 +16,9 @@ from tools.audit_day1_prompt_context import audit_snapshot, profile_prompt
 
 
 def test_prompt_size_profile_uses_actual_serializer_and_exact_reference_expansion():
-    bundle=oversized_bundle()
+    bundle=oversized_bundle().model_copy(update={
+        "continuity_context": {"position_notes": ["CONTINUITY_FIXTURE_PRIVATE"] * 8},
+    })
     req=build_request(bundle,model="gpt-5.6-sol",reasoning_effort="max",
         experiment_id="offline",timeout_seconds=180,trigger="OFFLINE")
     context=_context()["workspace_context"]
@@ -31,6 +33,7 @@ def test_prompt_size_profile_uses_actual_serializer_and_exact_reference_expansio
     assert any(row["field"]=="contract_ownership_snapshot" and row["json_value_bytes"]>20000
                for row in proof["bundle_fields"])
     assert "definitiondefinition" not in json.dumps(proof)
+    assert "CONTINUITY_FIXTURE_PRIVATE" not in json.dumps(proof)
 
 
 def test_full_offline_context_reads_real_builders_and_preserves_snapshot(tmp_path):

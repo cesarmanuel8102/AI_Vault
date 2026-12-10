@@ -244,6 +244,7 @@ def deduplicate_model_context(
     )
     # The audit can reproduce the previous exact allowlist on the same
     # serialized context. Production always uses the default full set.
+    legacy_pair_count = len(pairs)
     if additional_learning_references:
         pairs += (
             (("workspace_context", "economic_learning_report", "coverage"),
@@ -256,7 +257,7 @@ def deduplicate_model_context(
              ("workspace_context", "learning_evaluation", "method_definitions")),
         )
     reference_locations: list[str] = []
-    for target_path, source_path in pairs:
+    for index, (target_path, source_path) in enumerate(pairs):
         try:
             parent = result
             for key in target_path[:-1]:
@@ -269,11 +270,16 @@ def deduplicate_model_context(
             continue
         if not isinstance(value, (dict, list)):
             continue
+        location = "#/" + "/".join(target_path)
         reference = {"$ref": "#/" + "/".join(source_path)}
-        if (canonical_bytes(value) == canonical_bytes(source)
-                and len(canonical_bytes(reference)) < len(canonical_bytes(value))):
+        value_bytes = canonical_bytes(value)
+        reference_cost = len(canonical_bytes(reference))
+        if index >= legacy_pair_count:
+            # The pointer also adds a member to the serialized registry array.
+            reference_cost += len(canonical_bytes(location)) + int(bool(reference_locations))
+        if value_bytes == canonical_bytes(source) and reference_cost < len(value_bytes):
             parent[target_path[-1]] = reference
-            reference_locations.append("#/" + "/".join(target_path))
+            reference_locations.append(location)
     if reference_locations:
         result["model_context_references"] = {
             "schema": "CODEX_MODEL_CONTEXT_REFERENCES_V1",

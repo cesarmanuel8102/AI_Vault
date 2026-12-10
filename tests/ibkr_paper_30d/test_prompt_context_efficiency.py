@@ -53,6 +53,21 @@ def test_distinct_method_definitions_never_become_reference():
     assert _expand_references(result,result)==value
 
 
+def test_small_new_duplicate_stays_literal_when_reference_metadata_costs_more():
+    original = _context()
+    workspace = original["workspace_context"]
+    coverage = {"fixture": "x" * 94}
+    workspace["economic_learning"]["actual"]["coverage"] = coverage
+    workspace["economic_learning_report"]["coverage"] = copy.deepcopy(coverage)
+
+    compact = deduplicate_model_context(original)
+
+    locations = compact["model_context_references"]["reference_locations"]
+    assert COVERAGE_REF not in locations
+    assert {DEFINITION_REF, SHADOW_FAMILIES_REF} <= set(locations)
+    assert _expand_references(compact, compact) == original
+
+
 @pytest.mark.parametrize("changed",[False,True])
 def test_actual_process_refresh_preserves_reference_meaning(tmp_path,changed):
     original=_context()
