@@ -1902,10 +1902,23 @@ class IBKRResearchToolbox:
             }
 
     def _option_chain(self, args: dict[str, Any]) -> dict[str, Any]:
+        underlying_spec = self._normalized_contract_spec(args)
+        if "underlying" in underlying_spec:
+            nested = underlying_spec.pop("underlying")
+            if not isinstance(nested, dict):
+                raise ValueError("OPTION_CHAIN_UNDERLYING_OBJECT_REQUIRED")
+            underlying_spec = self._normalized_contract_spec({**underlying_spec, "contract": nested})
+        if sec_type := underlying_spec.pop("underlying_sec_type", None):
+            underlying_spec = self._normalized_contract_spec({
+                **underlying_spec, "contract": {"sec_type": sec_type},
+            })
+        if not any(underlying_spec.get(key) for key in ("symbol", "conId", "con_id", "contract_id")):
+            raise ValueError("OPTION_CHAIN_UNDERLYING_IDENTITY_REQUIRED")
+        if not any(underlying_spec.get(key) for key in ("sec_type", "secType", "security_type")):
+            underlying_spec["sec_type"] = "STK"
+
         ib = self._connect()
         try:
-            underlying_spec = dict(args)
-            underlying_spec["sec_type"] = str(args.get("underlying_sec_type", "STK"))
             underlying = self._qualify(ib, underlying_spec)
             chains = ib.reqSecDefOptParams(
                 underlying.symbol,
