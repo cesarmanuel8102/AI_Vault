@@ -317,6 +317,8 @@ def test_consumption_records_rejected_response_before_semantic_retry():
     assert [row["usage"]["input_tokens"] for row in observed] == [100, 100]
     assert observed[1]["repair_bytes"] > 0
     assert observed[1]["outcome"] == "VALIDATED"
+    assert observed[0]["rejection_rules"] == [{"field": "output", "code": "value_error"}]
+    assert "rejection_rules" not in observed[1]
 
 
 def test_attempt_response_bytes_do_not_inherit_a_previous_output_file():
@@ -562,6 +564,12 @@ def test_final_contract_rejection_receipt_describes_the_current_attempt(
     assert [row["failure_code"] for row in rows[:2]] == ["OUTPUT_INVALID"] * 2
     expected = "ECONOMIC_ACCOUNTABILITY_INVALID" if final_error == "economic" else "CONTINUITY_OUTPUT_INVALID"
     assert rows[-1]["failure_code"] == expected
+    expected_rules = []
+    if final_error in {"continuity", "both"}:
+        expected_rules.append({"field": "continuity_plan", "code": "CONTINUITY_PLAN_MODEL_ATTESTATION_MISMATCH"})
+    if final_error in {"economic", "both"}:
+        expected_rules.append({"field": "economic_accountability", "code": "ECONOMIC_FEEDBACK_ACCOUNTABILITY_REQUIRED"})
+    assert rows[-1]["rejection_rules"] == expected_rules
 
 
 @pytest.mark.parametrize("canary", [False, True])
@@ -587,6 +595,39 @@ def test_persistent_provider_error_skips_short_retries_and_records_attempt(canar
     assert sleeps == []
     assert provider.last_failure_code == "PROVIDER_USAGE_EXHAUSTED"
     assert provider.last_attempt_receipts[0]["failure_code"] == "PROVIDER_USAGE_EXHAUSTED"
+
+
+@pytest.mark.parametrize("canary", [False, True])
+def test_provider_skips_retry_backoff_that_would_consume_remaining_turn_budget(monkeypatch, canary):
+    calls, sleeps = [], []
+    clock = [10.0]
+    monkeypatch.setattr(autonomous_research.time, "monotonic", lambda: clock[0])
+
+    def runner(command, **kwargs):
+        calls.append(kwargs["timeout"])
+        clock[0] += 0.75
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="temporary failure")
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    value = bundle()
+    invocation = request(value).model_copy(update={"model_configuration": {"canary_authority_context": {
+        "account_identity_sha256": "a" * 64, "successor_definition_sha256": "b" * 64,
+        "approved_head": "c" * 40,
+    }}})
+    provider = CodexAutonomousCLIProvider(runner=runner, retry_sleep=sleep)
+    provider.set_turn_timeout_budget(1)
+    invoke = provider.next_canary_candidate if canary else provider.next_turn
+
+    with pytest.raises(TimeoutError):
+        invoke(invocation, value, [], [])
+
+    assert calls == [1.0]
+    assert sleeps == []
+    assert clock[0] == 10.75
+    assert provider.last_attempt_receipts[0]["failure_code"] == "RETURN_CODE_1"
 
 
 @pytest.mark.parametrize("event", [
@@ -2327,3 +2368,8 @@ def test_invalid_evidence_ref_gets_one_bounded_provider_repair_before_host_block
         "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:"
         "bundle:market_data_snapshot"
     )
+    assert [row["rejection_rules"] for row in provider.last_attempt_receipts] == [
+        [{"field": "economic_accountability", "code": "INFORMATION_QUALITY_EVIDENCE_REF_INVALID"}],
+        [{"field": "economic_accountability", "code": "INFORMATION_QUALITY_EVIDENCE_REF_INVALID"}],
+    ]
+    assert "bundle:market_data_snapshot" not in json.dumps(provider.last_attempt_receipts)

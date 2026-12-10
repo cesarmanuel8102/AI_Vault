@@ -451,6 +451,11 @@ def normalize_no_trade_gap_evidence(
         return turn
     results, ambiguous = _research_result_index(history)
     prior_sleeves = ((policy or {}).get("prior_information_obligations") or {}).get("sleeves") or {}
+    session_aliases = {
+        "MARKET_SESSION_CLOSED", "MARKET_SESSION_NOT_REGULAR", "MARKET_SESSION_AFTER_HOURS",
+    }
+    if getattr(bundle, "market_session_state", None) == "PREMARKET":
+        session_aliases.add("MARKET_SESSION_PREMARKET")
     sleeves = []
     for sleeve in accountability.sleeves:
         name = _enum_value(sleeve.capital_sleeve)
@@ -488,10 +493,7 @@ def normalize_no_trade_gap_evidence(
                 and sleeve.decision_scope == "SESSION_UNAVAILABLE"
                 and "FAMILY_SESSION_CLOSED" in closure
                 and refs == ["bundle:market_data_snapshot"]
-                and set(gap.observed_failure_codes) <= closure | {
-                    "MARKET_SESSION_CLOSED", "MARKET_SESSION_NOT_REGULAR",
-                    "MARKET_SESSION_AFTER_HOURS",
-                }
+                and set(gap.observed_failure_codes) <= closure | session_aliases
             ):
                 gap = gap.model_copy(update={
                     "acquisition_attempt_refs": [entry_ref],

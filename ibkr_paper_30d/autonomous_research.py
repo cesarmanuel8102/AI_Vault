@@ -8,6 +8,7 @@ import json
 import locale
 import math
 import os
+import re
 import signal
 import shutil
 import subprocess
@@ -1408,6 +1409,32 @@ class CodexAutonomousCLIProvider:
         if self.attempt_observer is not None:
             self.attempt_observer(copy.deepcopy(receipt))
 
+    def _record_rejection_rules(
+        self, errors: Sequence[Mapping[str, Any]], *, output_model: type[BaseModel],
+        host_contract: bool = False,
+    ) -> None:
+        receipt = self._pending_attempt_receipt
+        if receipt is None:
+            return
+        rules: list[dict[str, str]] = []
+        for error in errors:
+            location = error["location"]
+            field = location[0] if location and location[0] in output_model.model_fields else "output"
+            # Contract reasons are host-generated. Their suffixes can contain
+            # model-supplied evidence, so persist only the rule identifier.
+            if host_contract:
+                code = error["message"].partition(":")[0]
+                if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", code):
+                    code = error["type"]
+            else:
+                code = error["type"]
+            rule = {"field": field, "code": code}
+            if rule not in rules:
+                rules.append(rule)
+                if len(rules) == 16:
+                    break
+        receipt["rejection_rules"] = rules
+
     def _record_attempt_attestation(self, requested_model: str) -> None:
         if self._pending_attempt_receipt is not None:
             self._pending_attempt_receipt["model_attestation_mode"] = self.last_model_attestation_mode
@@ -1500,6 +1527,11 @@ class CodexAutonomousCLIProvider:
         if remaining <= 0:
             raise TimeoutError("Codex provider turn timed out")
         return remaining
+
+    def _wait_before_retry(self, delay: float, deadline_monotonic: float) -> None:
+        if self._remaining_turn_timeout(deadline_monotonic) <= delay:
+            raise TimeoutError("Codex provider retry cannot fit remaining turn budget")
+        self.retry_sleep(delay)
 
     def install_first_process_bootstrap(self, value: dict[str, Any]) -> None:
         if self._first_process_bootstrap is not None:
@@ -1619,7 +1651,7 @@ class CodexAutonomousCLIProvider:
                                     raise
                                 if attempt == len(retry_delays):
                                     raise
-                                self.retry_sleep(retry_delays[attempt])
+                                self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
                                 continue
                             raise
                         self._record_attempt_attestation(request.requested_model)
@@ -1631,7 +1663,7 @@ class CodexAutonomousCLIProvider:
                     if (self.last_failure_code in PERSISTENT_PROVIDER_FAILURES
                             or completed.returncode != 1 or attempt == len(retry_delays)):
                         raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
-                    self.retry_sleep(retry_delays[attempt])
+                    self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
                 assert completed is not None
                 self.last_native_tool_events = self._native_tool_events(completed.stdout)
                 raw: Any = None
@@ -1652,6 +1684,7 @@ class CodexAutonomousCLIProvider:
                     turn = AutonomousTurn.model_validate(raw)
                 except (OSError, json.JSONDecodeError, ValidationError, ValueError) as exc:
                     errors = self._semantic_validation_errors(exc)
+                    self._record_rejection_rules(errors, output_model=AutonomousTurn)
                     self.last_failure_code = "OUTPUT_INVALID"
                     self.last_failure_detail = "; ".join(
                         error["message"] for error in errors
@@ -1671,6 +1704,10 @@ class CodexAutonomousCLIProvider:
                     }
                     continue
                 if self._final_turn_required and turn.mode is AutonomousTurnMode.RESEARCH:
+                    self._record_rejection_rules(
+                        [{"location": ["mode"], "type": "final_turn_required"}],
+                        output_model=AutonomousTurn,
+                    )
                     self.last_failure_code = "FINAL_TURN_REQUIRED"
                     self.last_failure_detail = (
                         "The bounded research budget is exhausted; the model must emit FINAL."
@@ -1738,6 +1775,9 @@ class CodexAutonomousCLIProvider:
                     ) if message is not None
                 ]
                 if contract_errors:
+                    self._record_rejection_rules(
+                        contract_errors, output_model=AutonomousTurn, host_contract=True,
+                    )
                     self.last_failure_code = (
                         "CONTINUITY_OUTPUT_INVALID" if continuity_error else "ECONOMIC_ACCOUNTABILITY_INVALID"
                     )
@@ -1899,7 +1939,7 @@ class CodexAutonomousCLIProvider:
                             raise RuntimeError(
                                 "CANARY_DISCOVERY_CODEX_PROVIDER_FAILED"
                             )
-                        self.retry_sleep(retry_delays[attempt])
+                        self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
                         continue
                     try:
                         if self.owner_model_attestation_exception_sha256 is None:
@@ -1929,7 +1969,7 @@ class CodexAutonomousCLIProvider:
                                 is not None
                                 and attempt < len(retry_delays)
                             ):
-                                self.retry_sleep(retry_delays[attempt])
+                                self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
                                 continue
                         raise
                     self._record_attempt_attestation(request.requested_model)
@@ -1959,6 +1999,7 @@ class CodexAutonomousCLIProvider:
                     ValueError,
                 ) as exc:
                     errors = self._semantic_validation_errors(exc)
+                    self._record_rejection_rules(errors, output_model=CanaryDiscoveryTurn)
                     self.last_failure_code = "OUTPUT_INVALID"
                     self.last_failure_detail = "; ".join(
                         error["message"] for error in errors
