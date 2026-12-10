@@ -24,3 +24,11 @@ Use the schema in `test_eligible_cycle_protocol_v3.py` for reproducible inputs. 
 The read-only check selects the most recent accepted Day1 result and its exact input bundle, verifies the bundle identity and evaluates the parent freshness and eligibility conditions. It returns `CAPTURE_ELIGIBLE` as a diagnostic. `live_enabled` remains false with either readiness result.
 
 Before an actual pair, confirm a recent eligible bundle, current Day1 health, production-context parity for the deployed SHA, and trusted read-only market and provider transport with shared cache and enforced request caps. Bind and freeze the real eligibility log before invocation. Test exact-contract source-time and horizon prices by family before reporting economic evidence. Start with one A/B pair and record its effect on Day1 before any repetition. The offline CLI does not dispatch the pair.
+
+## Guarded PAPER bid/ask diagnostic
+
+Run `python -B -m trial.paper_bidask_probe --symbol BTC` for one eight-second sample. Supported diagnostics are SPY, BTC and ETH. The command pins the contract and endpoint, verifies the expected PAPER identity, guards outbound socket frames, reserves a dedicated client ID, limits message counts, and cancels the subscriptions. It saves evidence under the local protected backup folder. The diagnostic does not start the trial. Run one symbol at a time.
+
+On December 10, 2026, SPY produced 100 qualifying raw callbacks in a guarded PAPER pre-close observation at 15:58 ET. The installed native ibapi client advertised a maximum of 157 and returned code 10285 on BTC and ETH. The standalone guarded diagnostic uses the already installed ib_insync client, which advertised 176. At 16:04 ET it obtained 100 qualifying callbacks over eight distinct source seconds for each PAXOS contract, with market data type 1. These are samples of upstream bid/ask time at one point, not exchange timestamps, executable orders or evidence of quote availability over strategy horizons. No account identifiers or raw samples are published with the repository.
+
+The scoring CLI remains offline. Integration of trusted quote evidence at the intended entry and exit horizons, proof of production-context parity and a fresh accepted Day1 bundle are still gates for the first real shadow pair.
