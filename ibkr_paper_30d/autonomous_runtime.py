@@ -255,6 +255,97 @@ def persist_interference_observation(
     )
 
 
+def build_provider_workspace_context(
+    bundle: TraderInputBundle, *, database: Database | None,
+    provider: Any, toolbox: Any, projection_loader=None,
+) -> dict[str, Any]:
+    """Assemble the same host context for the real runtime and offline audit.
+
+    Production uses the existing durable cache. An offline caller may
+    supply a pure projection loader; the actual learning builder still
+    enforces its normal registration/evaluation semantics. Any required
+    write on a read-only snapshot fails closed rather than being skipped.
+    """
+    context = dict(getattr(provider, "workspace_context", None) or {})
+    workspace_summary = getattr(toolbox, "workspace_summary", None)
+    if callable(workspace_summary):
+        workspace_value = workspace_summary()
+        if workspace_value is not None:
+            context.update(dict(workspace_value))
+    if database is not None:
+        try:
+            learning_projection = (
+                cached_economic_projection(database, builder=build_economic_learning_projection)
+                if projection_loader is None else projection_loader(database)
+            )
+            context["economic_learning"] = model_evidence_projection(learning_projection)
+            context["economic_learning_report"] = build_economic_learning_report(
+                learning_projection
+            )
+            context["learning_evaluation"] = build_learning_context(
+                database, workspace=getattr(toolbox, "workspace", None),
+                bundle=bundle, projection=learning_projection,
+            )
+            context["economic_feedback_policy"] = build_economic_feedback_policy(
+                learning_projection,
+                (bundle.benchmark_state or {}).get(
+                    "autonomous_process_observation"
+                ),
+            )
+            context["economic_feedback_policy"]["method_definitions"] = (
+                context["learning_evaluation"]["method_definitions"]
+            )
+            provider.learning_method_definitions = {
+                key: record["definition"] for key, record in learning_state(database)["definitions"].items()
+            }
+        except (EconomicLearningIntegrityError, sqlite3.Error, WorkspaceViolation, OSError):
+            raise
+        except Exception as exc:
+            context["economic_learning"] = {
+                "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+                "status": "UNAVAILABLE",
+                "reason_code": "ANALYTICAL_PROJECTION_FAILED",
+                "error_class": type(exc).__name__,
+            }
+            context["economic_learning_report"] = build_economic_learning_report(
+                context["economic_learning"]
+            )
+            context["learning_evaluation"] = {
+                "schema": "DAY1_LEARNING_CONTEXT_V1", "status": "UNAVAILABLE",
+                "reason_code": "ANALYTICAL_PROJECTION_FAILED", "error_class": type(exc).__name__,
+                "trials": [], "active_trial_ids": [], "method_definitions": {},
+            }
+            provider.learning_method_definitions = {}
+            context["economic_feedback_policy"] = (
+                build_economic_feedback_policy(
+                    context["economic_learning"],
+                    (bundle.benchmark_state or {}).get(
+                        "autonomous_process_observation"
+                    ),
+                )
+            )
+        try:
+            advisory_comparison = build_advisory_prior_comparison(database)
+            context["advisory_prior_comparison"] = advisory_comparison
+            context["advisory_prior_report"] = build_advisory_prior_report(
+                advisory_comparison
+            )
+        except Exception as exc:
+            context["advisory_prior_comparison"] = {
+                "schema": "CODEX_ADVISORY_PRIOR_COMPARISON_V1",
+                "status": "UNAVAILABLE",
+                "reason_code": "ADVISORY_COMPARISON_FAILED",
+                "error_class": type(exc).__name__,
+                "policy_effect": "NONE_ADVISORY_ONLY",
+            }
+            context["advisory_prior_report"] = build_advisory_prior_report(
+                context["advisory_prior_comparison"]
+            )
+    if context:
+        provider.workspace_context = context
+    return context
+
+
 def run_autonomous_cycle(
     bundle: TraderInputBundle,
     *,
@@ -332,82 +423,9 @@ def run_autonomous_cycle(
         else:
             provider.first_process_bootstrap = bootstrap
         provider._autonomy_bootstrap_initialized = True
-    context = dict(getattr(provider, "workspace_context", None) or {})
-    workspace_summary = getattr(toolbox, "workspace_summary", None)
-    if callable(workspace_summary):
-        workspace_value = workspace_summary()
-        if workspace_value is not None:
-            context.update(dict(workspace_value))
-    if database is not None:
-        try:
-            learning_projection = cached_economic_projection(
-                database, builder=build_economic_learning_projection
-            )
-            context["economic_learning"] = model_evidence_projection(learning_projection)
-            context["economic_learning_report"] = build_economic_learning_report(
-                learning_projection
-            )
-            context["learning_evaluation"] = build_learning_context(
-                database, workspace=getattr(toolbox, "workspace", None),
-                bundle=bundle, projection=learning_projection,
-            )
-            context["economic_feedback_policy"] = build_economic_feedback_policy(
-                learning_projection,
-                (bundle.benchmark_state or {}).get(
-                    "autonomous_process_observation"
-                ),
-            )
-            context["economic_feedback_policy"]["method_definitions"] = (
-                context["learning_evaluation"]["method_definitions"]
-            )
-            provider.learning_method_definitions = {
-                key: record["definition"] for key, record in learning_state(database)["definitions"].items()
-            }
-        except (EconomicLearningIntegrityError, sqlite3.Error, WorkspaceViolation, OSError):
-            raise
-        except Exception as exc:
-            context["economic_learning"] = {
-                "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
-                "status": "UNAVAILABLE",
-                "reason_code": "ANALYTICAL_PROJECTION_FAILED",
-                "error_class": type(exc).__name__,
-            }
-            context["economic_learning_report"] = build_economic_learning_report(
-                context["economic_learning"]
-            )
-            context["learning_evaluation"] = {
-                "schema": "DAY1_LEARNING_CONTEXT_V1", "status": "UNAVAILABLE",
-                "reason_code": "ANALYTICAL_PROJECTION_FAILED", "error_class": type(exc).__name__,
-                "trials": [], "active_trial_ids": [], "method_definitions": {},
-            }
-            provider.learning_method_definitions = {}
-            context["economic_feedback_policy"] = (
-                build_economic_feedback_policy(
-                    context["economic_learning"],
-                    (bundle.benchmark_state or {}).get(
-                        "autonomous_process_observation"
-                    ),
-                )
-            )
-        try:
-            advisory_comparison = build_advisory_prior_comparison(database)
-            context["advisory_prior_comparison"] = advisory_comparison
-            context["advisory_prior_report"] = build_advisory_prior_report(
-                advisory_comparison
-            )
-        except Exception as exc:
-            context["advisory_prior_comparison"] = {
-                "schema": "CODEX_ADVISORY_PRIOR_COMPARISON_V1",
-                "status": "UNAVAILABLE",
-                "reason_code": "ADVISORY_COMPARISON_FAILED",
-                "error_class": type(exc).__name__,
-                "policy_effect": "NONE_ADVISORY_ONLY",
-            }
-            context["advisory_prior_report"] = build_advisory_prior_report(
-                context["advisory_prior_comparison"]
-            )
-    if context:
-        provider.workspace_context = context
+    build_provider_workspace_context(
+        bundle, database=database, provider=provider, toolbox=toolbox
+    )
     lifecycle_token = None
     if provider_lifecycle is not None:
         if not callable(broker_time_reader):
