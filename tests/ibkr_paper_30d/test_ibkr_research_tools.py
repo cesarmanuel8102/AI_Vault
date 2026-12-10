@@ -43,6 +43,46 @@ def test_quote_preserves_transport_time_without_fabricating_source_price_time(mo
     assert datetime.fromisoformat(result["captured_at_utc"].replace("Z", "+00:00")).tzinfo is not None
 
 
+@pytest.mark.parametrize("nested", [True, False])
+def test_option_chain_resolves_the_exact_nested_or_flat_underlying(monkeypatch, nested):
+    class Broker:
+        def qualifyContracts(self, contract):
+            assert (contract.symbol, contract.conId, contract.secType) == ("NVDA", 4815747, "STK")
+            return [contract]
+
+        def reqSecDefOptParams(self, symbol, exchange, sec_type, con_id):
+            assert (symbol, exchange, sec_type, con_id) == ("NVDA", "", "STK", 4815747)
+            return [SimpleNamespace(exchange="SMART", underlyingConId=con_id,
+                                    tradingClass="NVDA", multiplier="100",
+                                    expirations={"20270115"}, strikes={175, 180})]
+
+        def disconnect(self):
+            pass
+
+    toolbox = IBKRResearchToolbox(expected_account_hash=expected_identity_hash("DU1234567"))
+    monkeypatch.setattr(toolbox, "_connect", Broker)
+    underlying = {"symbol": "NVDA", "con_id": 4815747, "sec_type": "STK", "exchange": "SMART", "currency": "USD"}
+    request = ResearchRequest(request_id="nvda-chain", tool=ResearchTool.OPTION_CHAIN, purpose="Inspect option chain",
+                              arguments={"underlying": underlying} if nested else underlying)
+    result = toolbox.execute(request, SimpleNamespace())
+    assert result.success is True
+    assert result.data["underlying"]["conId"] == 4815747
+    assert result.data["chains"][0]["expirations"] == ["20270115"]
+
+
+@pytest.mark.parametrize("arguments", [
+    {"symbol": "MU", "underlying": {"symbol": "NVDA"}},
+    {"underlying": "NVDA"},
+    {"underlying": {}},
+])
+def test_option_chain_rejects_missing_or_conflicting_underlying_before_broker(monkeypatch, arguments):
+    toolbox = IBKRResearchToolbox(expected_account_hash=expected_identity_hash("DU1234567"))
+    monkeypatch.setattr(toolbox, "_connect", lambda: pytest.fail("Malformed underlying must not reach the broker"))
+    request = ResearchRequest(request_id="bad-chain", tool=ResearchTool.OPTION_CHAIN, purpose="Reject invalid chain", arguments=arguments)
+    result = toolbox.execute(request, SimpleNamespace())
+    assert result.success is False and result.error == "ValueError:tool_failed"
+
+
 def test_market_scanner_honors_priority_filters_and_model_argument_names(monkeypatch):
     class FakeScannerSubscription:
         def __init__(self, **kwargs):

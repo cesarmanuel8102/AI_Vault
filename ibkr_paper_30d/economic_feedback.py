@@ -736,6 +736,7 @@ def _validate_information_quality(
                 str(code) for code in getattr(gap, "observed_failure_codes", ()) or ()
             }
             observed_failure_codes: set[str] = set()
+            optional_failure_details: set[str] = set()
             for ref in attempts:
                 evidence_ref = _canonical_evidence_ref(str(ref))
                 if evidence_ref in _BUNDLE_EVIDENCE_REFS:
@@ -766,10 +767,13 @@ def _validate_information_quality(
                             "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
                             f"{sleeve_name}:{ref}"
                         )
-                observed_failure_codes.update(outcome_codes)
-            if _canonical_gap_codes(declared_failure_codes) != _canonical_gap_codes(
-                observed_failure_codes
-            ):
+                redundant = _redundant_script_failure_details(payload)
+                observed_failure_codes.update(outcome_codes - redundant)
+                optional_failure_details.update(redundant)
+            declared = _canonical_gap_codes(declared_failure_codes)
+            required = _canonical_gap_codes(observed_failure_codes)
+            supported = _canonical_gap_codes(observed_failure_codes | optional_failure_details)
+            if not required <= declared <= supported:
                 ref = str(attempts[0]) if attempts else gap_id
                 return (
                     "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:"
@@ -992,6 +996,27 @@ def _research_result_gap_codes(payload: Mapping[str, Any]) -> set[str]:
     return set()
 
 
+def _redundant_script_failure_details(payload: Mapping[str, Any]) -> set[str]:
+    data = payload.get("data")
+    if (
+        payload.get("success") is not False
+        or payload.get("tool") != "RUN_RESEARCH_SCRIPT"
+        or not isinstance(data, Mapping)
+        or data.get("schema") != "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1"
+        or not any(
+            isinstance(data.get(key), str) and data[key].strip() not in {"", "run_failed"}
+            for key in ("failure_reason", "error_type")
+        )
+    ):
+        return set()
+    details = set()
+    if type(data.get("returncode")) is int and data["returncode"] != 0:
+        details.add(f"returncode:{data['returncode']}")
+    if data.get("error") == "run_failed" or payload.get("error") == "run_failed":
+        details.add("run_failed")
+    return details
+
+
 def _canonical_gap_codes(codes: set[str]) -> set[str]:
     """Collapse redundant transport details without accepting invented outcomes."""
 
@@ -1184,7 +1209,14 @@ def _gap_evidence_matches(
     source = str(_gap_value(gap, "expected_source") or "").upper()
     if "IBKR" in source and tool in {"WORKSPACE", "RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}:
         return False
-    contract = evidence_contract(data) or (query.get("contract") or query)
+    if tool == "OPTION_CHAIN" and not resolving and result.get("success") is False:
+        observed_sleeve = evidence_sleeve(data, bundle=bundle)
+        if observed_sleeve is not None and observed_sleeve != sleeve_name:
+            return False
+        requested_contract = evidence_contract(query) or query
+    else:
+        requested_contract = query.get("contract") or query
+    contract = evidence_contract(data) or requested_contract
     contract = contract if isinstance(contract, Mapping) else {}
     symbol = str(contract.get("symbol") or context.get("symbol") or "").upper()
     scope_symbols = _gap_scope_symbols(gap)

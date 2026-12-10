@@ -846,6 +846,30 @@ def test_failed_script_timeout_treats_returncode_124_as_redundant_detail():
     ) is None
 
 
+@pytest.mark.parametrize(("codes", "accepted"), [
+    (["FileNotFoundError"], True),
+    (["FileNotFoundError", "run_failed"], True),
+    (["FileNotFoundError", "returncode:1"], True),
+    (["FileNotFoundError", "returncode:2"], False),
+    (["FileNotFoundError", "connection_failed"], False),
+    (["run_failed"], False),
+])
+def test_failed_script_specific_error_does_not_require_redundant_exit_details(codes, accepted):
+    policy = build_economic_feedback_policy(_projection(), _process_observation(0))
+    gap = _workspace_script_gap("script-input-not-found", codes)
+    script_run = _research_result("script-run", tool="RUN_RESEARCH_SCRIPT", success=False, error="run_failed")
+    script_run["payload"]["data"] = {
+        "schema": "AUTONOMY_WORKSPACE_SCRIPT_RUN_V1", "script_path": "tools/model.py",
+        "status": "FAIL", "error": "run_failed", "error_type": "FileNotFoundError",
+        "failure_reason": "FileNotFoundError", "returncode": 1,
+    }
+    outcome = validate_economic_feedback_turn(
+        _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",))),
+        policy, history=[_script_read(), script_run], bundle=_bundle(),
+    )
+    assert (outcome is None) is accepted
+
+
 def test_completed_script_no_data_is_a_host_observed_gap_outcome():
     policy = build_economic_feedback_policy(_projection(), _process_observation(0))
     gap = _workspace_script_gap("script-ingestion", ["RUN_RESEARCH_SCRIPT_STATUS_NO_DATA"])
@@ -2174,6 +2198,27 @@ def test_script_modeled_scope_from_current_inputs(tmp_path, case, scope, support
     if run.success:
         normalized = downgrade_unsupported_no_trade_after_cost_claims(turn, history=history, bundle=bundle)
         assert normalized.economic_accountability.sleeves[0].after_cost_evidence == ("MODELED" if supports_modeled else "NONE")
+
+
+@pytest.mark.parametrize(("symbol", "accepted"), [("NVDA", True), ("MU", False)])
+def test_failed_nested_option_chain_matches_only_its_requested_underlying(symbol, accepted):
+    ref = "failed-chain"
+    result = _research_result(ref, tool="OPTION_CHAIN", success=False, error="LookupError:tool_failed")
+    result["payload"]["data"] = {}
+    history = [result, {"type": "source_provenance", "payload": {
+        "request_id": ref, "tool": "OPTION_CHAIN", "query": {"underlying": {"symbol": symbol}},
+    }}]
+    gap = _gap("TEMPORARILY_UNAVAILABLE").model_copy(update={
+        "required_information": "Current option chain", "instrument_scope": "NVDA",
+        "history_depth": "Current session", "resolution": "Option chain",
+        "acquisition_attempt_refs": [ref], "observed_failure_codes": ["LookupError:tool_failed"],
+    })
+    turn = _no_trade(_quality_accountability(gap=gap, evidence_refs=("bundle:market_data_snapshot",)))
+    outcome = validate_economic_feedback_turn(
+        turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
+        history=history, bundle=_bundle(),
+    )
+    assert outcome == (None if accepted else "INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:failed-chain")
 
 
 @pytest.mark.parametrize("case", ["workspace_list", "other_sleeve", "passing_gate", "script_timeout"])
