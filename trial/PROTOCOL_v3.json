@@ -1,0 +1,38 @@
+{
+ "arms": {
+  "A": "agent, current search, no ranking",
+  "AA": "second A invocation on a predefined subset",
+  "B": "agent + advisory ranking in workspace_context['advisory_candidate_screen']",
+  "C": "deterministic mechanical reference on the same ranking, no model call"
+ },
+ "ceilings": {
+  "historical_bars_per_10min": 20,
+  "ibkr_requests": 800,
+  "model_invocations": 14,
+  "screener_requests_per_pair": 60
+ },
+ "evaluator_sha256": "695819a4623b6d844cb43193128ed3dafb7ef932fbcf27308ff0e7ba1041e565",
+ "live_enabled": false,
+ "mode": "SYNTHETIC_FIXTURE",
+ "parent_protocol_sha256": "1a950ab3d6634c884a592321949578278d6f8aff9de34098fb0ed2faa74adaae",
+ "protocol_sha256": "f8ca7624d35ce931e2b243e95aeda7882b8487b25f678f0012d8d8753f02d1fe",
+ "schema": "DAY1_SCREENER_SHADOW_TRIAL_PROTOCOL_V3",
+ "scoring": {
+  "horizons": [
+   "1h",
+   "4h",
+   "24h",
+   "declared",
+   "session_close"
+  ],
+  "max_entries_per_arm_and_sleeve": 1,
+  "mechanical_reference": "top eligible direct entry per sleeve",
+  "metric": "AFTER_COST_NET_USD_PER_PROSPECTIVELY_ELIGIBLE_CYCLE",
+  "minimum_regular_priority_instruments": 50,
+  "missing_economic_evidence": "indeterminate, counted in eligible denominator",
+  "normalized_notional_usd": "1000",
+  "primary_horizon": "1h",
+  "ranking_coverage": "PARTIAL_25_STK_15_ETF_OF_MANDATE_50_PLUS_ETFS",
+  "zero_exposure_evidence": "confirmed no new exposure and no unvalued existing exposure"
+ }
+}
