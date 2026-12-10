@@ -1256,8 +1256,11 @@ def test_active_v4_enforces_quality_when_learning_projection_is_unavailable():
 
 
 @pytest.mark.parametrize("has_matching_attempt", [True, False])
-def test_no_trade_uses_host_closed_gate_and_keeps_context_out_of_acquisition(has_matching_attempt):
+@pytest.mark.parametrize("session_code", ["MARKET_SESSION_AFTER_HOURS", "MARKET_SESSION_PREMARKET"])
+def test_no_trade_uses_host_closed_gate_and_keeps_context_out_of_acquisition(has_matching_attempt, session_code):
     bundle = _v4_bundle(regular_status="BLOCK")
+    if session_code == "MARKET_SESSION_PREMARKET":
+        bundle = bundle.model_copy(update={"market_session_state": "PREMARKET"})
     base = _accountability()
     market = "bundle:market_data_snapshot"
     entry = "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
@@ -1268,7 +1271,7 @@ def test_no_trade_uses_host_closed_gate_and_keeps_context_out_of_acquisition(has
         "primary_sources_used": [market],
         "information_gaps": [gap.model_copy(update={
             "acquisition_attempt_refs": [market],
-            "observed_failure_codes": ["MARKET_SESSION_NOT_REGULAR", "MARKET_SESSION_AFTER_HOURS"],
+            "observed_failure_codes": ["MARKET_SESSION_NOT_REGULAR", session_code],
         })],
     })
     continuous = base.sleeves[1].model_copy(update={
