@@ -2555,10 +2555,17 @@ class CodexAutonomousCLIProvider:
                     "unsupported high confidence. Use system-generated process observations, instrument-family coverage, "
                     "sleeve economics, and available regret observations as feedback about search quality, not as a "
                     "host-selected strategy. There is no minimum trade count, and these accountability expectations do "
-                    "not prescribe an instrument, strategy, research cadence, or risk level.\n"
-                    "Do not fabricate candidates to demonstrate breadth. When repeated narrow or low-information "
-                    "search is not improving the trajectory, change the search method, broaden or redirect attention, "
-                    "and do not extend research whose expected information value is low.\n"
+                    + (
+                        "not prescribe an instrument, strategy, research cadence, or risk level. "
+                        "Make visible the breadth actually examined in the comparison. "
+                        if require_paper_selection else
+                        "not require a trade or prescribe an instrument, strategy, cadence, or risk level. "
+                        "A final NO_TRADE judgment should make visible the breadth actually examined and why the "
+                        "strongest available alternatives did not beat cash after costs. "
+                    )
+                    + "Do not fabricate candidates to demonstrate breadth or extend low-information research. "
+                    "When repeated narrow or low-information search is not improving the trajectory, change the "
+                    "search method you select, broaden or redirect attention as you judge useful.\n"
                     "Persistent non-examination of an available instrument family is diagnostic evidence about your "
                     "search process. Use the instrument-family coverage observation to decide whether investigating "
                     "that family has positive expected information value or whether its continued exclusion is "
@@ -2568,7 +2575,12 @@ class CodexAutonomousCLIProvider:
                     "A moved market price does not itself prohibit reconsideration. When justified, author a fresh "
                     "replacement proposal with fresh evidence, economics, and bindings; do not silently reprice or "
                     "chase an old proposal.\n"
-                    "If your current process is not producing useful "
+                    + (
+                        "" if require_paper_selection else
+                        "NO_TRADE is a valid local decision whenever it is preferable to the available alternatives. "
+                        "Do not trade merely to demonstrate activity. "
+                    )
+                    + "If your current process is not producing useful "
                     "progress toward the objective, you are expected to diagnose the cause, reconsider assumptions, "
                     "explore alternatives, acquire better information, develop useful capabilities, or replace an "
                     "ineffective methodology when doing so has positive expected value. Persist toward the objective "
@@ -2577,8 +2589,17 @@ class CodexAutonomousCLIProvider:
                     "expectancy, translate supported positive after-cost expectancy into a timely proposal rather than "
                     "leaving it indefinitely as a watch item. Incomplete certainty alone is not a reason for zero "
                     "exposure: scale size down when uncertainty is material, provided maximum loss, liquidity, exit "
-                    "path, and broker feasibility remain acceptable under the existing controls. The applicable final "
-                    "action policy is specified separately and never bypasses safety or execution controls.\n"
+                    "path, and broker feasibility remain acceptable under the existing controls. "
+                    + (
+                        "Faster evidence-to-action conversion keeps the existing safety and execution controls. "
+                        "The owner-directed PAPER selection mandate governs eligibility.\n"
+                        if require_paper_selection else
+                        "This faster evidence-to-action conversion does not mean forced trades, does not mean weaker "
+                        "evidence, does not mean larger acceptable loss, and does not bypass any safety or execution "
+                        "control. NO_TRADE remains appropriate when no executable alternative has positive expectancy "
+                        "after costs or uncertainty-adjusted downside dominates the sized payoff.\n"
+                    )
+                    +
                     "When a material evidence gap repeats across cycles without material new information, treat the "
                     "recurrence as a process problem rather than reusable justification. Autonomously choose whether "
                     "to resolve the gap with a method or tool you select, replace the methodology, or redirect attention "
