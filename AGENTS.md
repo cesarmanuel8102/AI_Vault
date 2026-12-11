@@ -8,7 +8,9 @@ Read `docs/superpowers/runbooks/2026-12-02-day1-review-fixes.md`, then the earli
 
 ## Owner decision that must survive context loss
 
-On 2026-12-01 César explicitly retained the current aggressive PAPER prompt and capital-multiplication priority. The objective remains **"Maximize terminal experimental PAPER equity over the remaining experiment horizon."** Do not silently replace it with a capital-preservation mandate or fixed percentage risk rules. Learning improves the truthfulness and usefulness of evidence; it does not choose the strategy or authorize orders. NO_TRADE remains a valid decision when supported.
+On 2026-12-01 César explicitly retained the current aggressive PAPER prompt and capital-multiplication priority. The objective remains **"Maximize terminal experimental PAPER equity over the remaining experiment horizon."** Do not silently replace it with a capital-preservation mandate or fixed percentage risk rules. Learning improves the truthfulness and usefulness of evidence; it does not choose the strategy or authorize orders.
+
+On 2026-12-11 César changed the action rule for ordinary eligible Day1 PAPER cycles. Select and justify the best executable alternative among the variants evaluated and propose it for execution. The model retains choice of market, instrument, setup, size, research and exit. Passive abstention is blocked in an eligible cycle. Keep brokerage and safety gates, genuine safety pauses, exposure management and physical canary rules. See [the PAPER selection runbook](docs/superpowers/runbooks/2026-12-11-day1-mandatory-paper-selection.md).
 
 ## Apply the relevant skills
 

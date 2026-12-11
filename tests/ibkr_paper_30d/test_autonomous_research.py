@@ -1768,3 +1768,112 @@ def test_open_order_gtd_requires_aware_timestamp():
         }
     )
     assert value.new_tif.value == "GTD"
+
+
+def _mandatory_selection_bundle():
+    value = _v4_bundle(legacy_equity="500", regular_equity="500", extended_equity="500")
+    return value.model_copy(update={
+        "execution_realism_version": "IBKR_PAPER_WHATIF_AND_PAPER_EXECUTION_V1",
+        "multi_sleeve_portfolio": {
+            **value.multi_sleeve_portfolio,
+            "paper_selection_policy": "REQUIRE_BEST_EXECUTABLE_PAPER_V1",
+        },
+    })
+
+
+def _selection_turn(*, decision=TraderDecision.PROPOSE_TRADE, symbol="NVDA", **updates):
+    accountability = _economic_accountability()
+    original = accountability.sleeves[0]
+    selected = original.strongest_alternatives_examined[0].model_copy(update={
+        "symbol": symbol,
+        "sec_type": "OPT",
+        "disposition": "SELECTED_FOR_PAPER",
+        "evidence_refs": [],
+        "reason": "Options outrank the direct stock because downside is contractually bounded.",
+    })
+    return AutonomousTurn(
+        mode="FINAL", decision=decision,
+        proposal=proposal(maximum_loss="25").model_copy(update={
+            "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE,
+            "product_family_sha256": "f" * 64,
+            "expected_value": Decimal("-1"),
+            "alternatives_considered": ["Direct stock"],
+        }) if decision == TraderDecision.PROPOSE_TRADE else None,
+        reasoning_summary="Compare both sleeves and prefer the option over the direct stock.",
+        confidence="0.6",
+        economic_accountability=accountability.model_copy(update={"sleeves": [
+            original.model_copy(update={"strongest_alternatives_examined": [selected]}),
+            accountability.sleeves[1],
+        ]}),
+    ).model_copy(update=updates)
+
+
+@pytest.mark.parametrize("decision", [TraderDecision.NO_TRADE, TraderDecision.MONITOR_POSITION])
+def test_paper_selection_rejects_passive_choice_in_eligible_cycle(decision):
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn(decision=decision)
+    outcome = AutonomousResearchLoop(SequenceProvider([turn]), FakeToolbox()).run(request(value), value)
+    assert not outcome.accepted
+    assert outcome.reason_codes == ("PAPER_CYCLE_ACTION_REQUIRED",)
+
+
+def test_paper_selection_rejects_different_proposal_than_ranked_winner():
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn(symbol="SPY")
+    assert AutonomousResearchLoop._validate_economic_accountability_turn(
+        turn, bundle=value,
+    ) == "PAPER_SELECTION_PROPOSAL_MISMATCH"
+
+
+def test_paper_selection_accepts_ranked_negative_estimate_and_keeps_broker_gate():
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn()
+    assert AutonomousResearchLoop._validate_economic_accountability_turn(turn, bundle=value) is None
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([turn]), FakeToolbox(validation=False),
+    ).run(request(value), value)
+    assert not outcome.accepted
+    assert outcome.reason_codes == ("BROKER_FEASIBILITY_FAILED",)
+    executable = AutonomousResearchLoop(
+        SequenceProvider([turn]), FakeToolbox(),
+    ).run(request(value), value)
+    assert executable.accepted
+    assert executable.proposal == turn.proposal
+
+
+@pytest.mark.parametrize("patch", [
+    {"kill_switch_state": "KILL_SWITCH_TRIGGERED"},
+    {"reconciliation_receipt": {"status": "BLOCK"}},
+    {"physical_canary_directive": {"capital_sleeve": "REGULAR_SLEEVE"}},
+    {"execution_realism_version": "PAPER_V1"},
+])
+def test_paper_selection_does_not_override_host_or_technical_canary(patch):
+    value = _mandatory_selection_bundle().model_copy(update=patch)
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    assert "paper_trade_selection" not in payload["mandate"]
+
+
+def test_paper_selection_no_demand_when_no_sleeve_is_eligible():
+    value = _mandatory_selection_bundle()
+    value = value.model_copy(update={"multi_sleeve_portfolio": {
+        **value.multi_sleeve_portfolio, "entry_eligibility": {
+            "REGULAR_SLEEVE": {"status": "BLOCK", "reason_codes": ["FAMILY_SESSION_CLOSED"]},
+            "CONTINUOUS_SLEEVE": {"status": "BLOCK", "reason_codes": ["MARKET_DATA_GATE_BLOCK"]},
+        },
+    }})
+    payload = CodexAutonomousCLIProvider._prompt_payload(request(value), value, [], [])
+    assert "paper_trade_selection" not in payload["mandate"]
+
+
+def test_paper_selection_prompt_names_both_eligible_sleeves_without_cash_opt_out():
+    value = _mandatory_selection_bundle()
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value), value, [], [], final_turn_required=True,
+    )
+    mandate = payload["mandate"]
+    assert mandate["no_trade_is_allowed"] is False
+    assert mandate["paper_trade_selection"]["eligible_sleeves"] == [
+        "REGULAR_SLEEVE", "CONTINUOUS_SLEEVE",
+    ]
+    assert "SELECTED_FOR_PAPER" in mandate["paper_trade_selection"]["instruction"]
+    assert "FINAL NO_TRADE is valid" not in payload["output_contract"]["final_turn_instruction"]

@@ -1197,6 +1197,75 @@ class CanaryDiscoveryTurn(BaseModel, frozen=True):
         return self
 
 
+PAPER_SELECTION_POLICY = "REQUIRE_BEST_EXECUTABLE_PAPER_V1"
+
+
+def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, ...]:
+    """Read the host's rollout marker and entry gates, never the model's availability."""
+    portfolio = bundle.multi_sleeve_portfolio or {}
+    if (
+        not bundle.multi_sleeve_v4_active
+        or portfolio.get("paper_selection_policy") != PAPER_SELECTION_POLICY
+        or bundle.execution_realism_version != "IBKR_PAPER_WHATIF_AND_PAPER_EXECUTION_V1"
+        or bundle.physical_canary_directive is not None
+        or bundle.kill_switch_state != "KILL_SWITCH_CLEAR"
+        or bundle.reconciliation_receipt.get("status") != "PASS"
+    ):
+        return ()
+    entries = portfolio.get("entry_eligibility") or {}
+    return tuple(
+        sleeve for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE)
+        if (entry := entries.get(sleeve.value))
+        and entry.get("status") == "PASS"
+        and entry.get("eligible_family_sha256")
+    )
+
+
+def _validate_paper_selection(
+    turn: AutonomousTurn, bundle: TraderInputBundle,
+) -> str | None:
+    eligible = _paper_selection_sleeves(bundle)
+    if not eligible or turn.mode is AutonomousTurnMode.RESEARCH:
+        return None
+    if turn.decision in {TraderDecision.NO_TRADE, TraderDecision.MONITOR_POSITION}:
+        return "PAPER_CYCLE_ACTION_REQUIRED"
+    # Safety pauses and actual candidate-specific management keep their own gates.
+    if turn.decision is not TraderDecision.PROPOSE_TRADE:
+        return None
+    accountability = turn.economic_accountability
+    if accountability is None:
+        return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
+    winners = [
+        (sleeve, row)
+        for sleeve in accountability.sleeves
+        for row in sleeve.strongest_alternatives_examined
+        if row.disposition.strip().upper() == "SELECTED_FOR_PAPER"
+    ]
+    if len(winners) != 1:
+        return "PAPER_SELECTION_UNIQUE_WINNER_REQUIRED"
+    sleeve, row = winners[0]
+    proposal = turn.proposal
+    if (
+        proposal is None
+        or sleeve.capital_sleeve not in eligible
+        or sleeve.availability != "AVAILABLE"
+        or sleeve.capital_sleeve != proposal.capital_sleeve
+        or row.symbol.strip().upper() != proposal.symbol.strip().upper()
+        or row.sec_type.strip().upper() != proposal.sec_type.strip().upper()
+        or row.method_family.strip().upper() != proposal.method_family.strip().upper()
+    ):
+        return "PAPER_SELECTION_PROPOSAL_MISMATCH"
+    if row.direction != "UNKNOWN" and row.direction != proposal.direction.strip().upper():
+        return "PAPER_SELECTION_PROPOSAL_MISMATCH"
+    if (
+        not row.reason.strip()
+        or not turn.reasoning_summary.strip()
+        or not accountability.aggregate_assessment.strip()
+    ):
+        return "PAPER_SELECTION_COMPARATIVE_RATIONALE_REQUIRED"
+    return None
+
+
 def validate_multi_sleeve_payload(
     bundle: TraderInputBundle,
     payload: AutonomousTradeProposal | AutonomousPositionAction | AutonomousOpenOrderAction | None,
@@ -1718,6 +1787,9 @@ class CodexAutonomousCLIProvider:
                         "attempt": semantic_attempt + 1,
                         "maximum_attempts": maximum_repairs,
                         "instruction": (
+                            "Emit FINAL under the mandatory PAPER selection rule. Use existing evidence for the "
+                            "best executable candidate or identify the exact hard block. Do not invent evidence."
+                            if _paper_selection_sleeves(bundle) else
                             "The bounded research budget is exhausted. You must emit FINAL now "
                             "using only the evidence already present in research_history. Preserve "
                             "your independent trading judgment; choose a supported action or FINAL "
@@ -2175,6 +2247,8 @@ class CodexAutonomousCLIProvider:
         final_turn_required: bool = False,
         deduplicate_context: bool = False,
     ) -> dict[str, Any]:
+        selection_sleeves = _paper_selection_sleeves(bundle)
+        require_paper_selection = bool(selection_sleeves)
         context = bundle.continuity_context
         host_provenance_bindings = {
             "created_by_model": request.actual_model,
@@ -2228,8 +2302,8 @@ class CodexAutonomousCLIProvider:
                 "predefined_timeframe": False,
                 "broker_and_account_permissions_are_authoritative": True,
                 "only_external_capital_boundary": "maximum experiment liability must not exceed current experimental equity",
-                "no_trade_is_allowed": True,
-                "no_trade_remains_valid": True,
+                "no_trade_is_allowed": not require_paper_selection,
+                "no_trade_remains_valid": not require_paper_selection,
                 "capital_adaptive": True,
                 "trading_frequency_is_not_success": True,
                 "inactivity_is_not_success": True,
@@ -2310,7 +2384,7 @@ class CodexAutonomousCLIProvider:
                 "instruction": (
                     "You decide how to pursue the objective. You may decide what markets to investigate, what instruments "
                     "to consider, what strategies to formulate, what time horizons to use, what evidence matters, how much "
-                    "research has marginal value, when to trade, when not to trade, when to change methodology, what tools "
+                    "research has marginal value, when to change methodology, what tools "
                     "to build, what hypotheses to test, what information to retain, and how to learn from previous "
                     "observations and outcomes. There is no prescribed trading strategy, predefined universe, required "
                     "setup type, required research sequence, or required asset class.\n"
@@ -2343,13 +2417,13 @@ class CodexAutonomousCLIProvider:
                     "complementary to the direct instrument. Option infeasibility alone is not sufficient justification "
                     "for NO_TRADE: immediately compare the authorized non-option families that are relevant and available "
                     "(stocks, ETFs, futures, crypto, or other supported instruments), not merely one convenient fallback. "
-                    "This preference does not require an option trade or any trade.\n"
+                    "This preference does not require choosing an option.\n"
                     f"Treat doubling each ${per_sleeve_allocation:,.0f} sleeve to "
                     f"${per_sleeve_target:,.0f} and aggregate ${aggregate_allocation:,.0f} "
                     f"to ${aggregate_target:,.0f} as an aspirational "
-                    "benchmark, not threshold utility. You must not sacrifice expected terminal equity, accept "
-                    "negative expectancy, manufacture activity, or weaken evidence to cross it. Track distance to "
-                    "the benchmark and adapt your process when the current trajectory is insufficient.\n"
+                    "benchmark, not threshold utility. Never weaken evidence or increase risk just to cross the benchmark. "
+                    "Track the distance to it and adapt your process when the trajectory is insufficient. The PAPER "
+                    "selection mandate, when present, governs whether to trade.\n"
                     "Use the effective sleeve capital reported in the current bundle when judging affordability, "
                     "sizing, and opportunity cost; do not continue reasoning from a historical small-capital "
                     "constraint after the allocation changes. Nominal share price is not evidence of opportunity "
@@ -2373,13 +2447,10 @@ class CodexAutonomousCLIProvider:
                     "unsupported high confidence. Use system-generated process observations, instrument-family coverage, "
                     "sleeve economics, and available regret observations as feedback about search quality, not as a "
                     "host-selected strategy. There is no minimum trade count, and these accountability expectations do "
-                    "not require a trade or prescribe an instrument, strategy, cadence, or risk level.\n"
-                    "A final NO_TRADE judgment should make visible the breadth actually examined and why the "
-                    "strongest available alternatives did not beat cash after costs. Do not fabricate candidates "
-                    "to demonstrate breadth, and do not extend research whose expected information value is low. "
-                    "When repeated narrow or low-information search is not improving the trajectory, change the "
-                    "search method you select, broaden or redirect attention as you judge useful, and preserve your "
-                    "authority to conclude that cash remains preferable.\n"
+                    "not prescribe an instrument, strategy, research cadence, or risk level.\n"
+                    "Do not fabricate candidates to demonstrate breadth. When repeated narrow or low-information "
+                    "search is not improving the trajectory, change the search method, broaden or redirect attention, "
+                    "and do not extend research whose expected information value is low.\n"
                     "Persistent non-examination of an available instrument family is diagnostic evidence about your "
                     "search process. Use the instrument-family coverage observation to decide whether investigating "
                     "that family has positive expected information value or whether its continued exclusion is "
@@ -2389,8 +2460,7 @@ class CodexAutonomousCLIProvider:
                     "A moved market price does not itself prohibit reconsideration. When justified, author a fresh "
                     "replacement proposal with fresh evidence, economics, and bindings; do not silently reprice or "
                     "chase an old proposal.\n"
-                    "NO_TRADE is a valid local decision whenever it is preferable to the available alternatives. Do not "
-                    "trade merely to demonstrate activity. However, if your current process is not producing useful "
+                    "If your current process is not producing useful "
                     "progress toward the objective, you are expected to diagnose the cause, reconsider assumptions, "
                     "explore alternatives, acquire better information, develop useful capabilities, or replace an "
                     "ineffective methodology when doing so has positive expected value. Persist toward the objective "
@@ -2399,18 +2469,14 @@ class CodexAutonomousCLIProvider:
                     "expectancy, translate supported positive after-cost expectancy into a timely proposal rather than "
                     "leaving it indefinitely as a watch item. Incomplete certainty alone is not a reason for zero "
                     "exposure: scale size down when uncertainty is material, provided maximum loss, liquidity, exit "
-                    "path, and broker feasibility remain acceptable under the existing controls. This faster "
-                    "evidence-to-action conversion does not mean forced trades, does not mean weaker evidence, does not "
-                    "mean larger acceptable loss, and does not bypass any safety or execution control. NO_TRADE remains "
-                    "appropriate when no executable alternative has positive expectancy after costs or uncertainty-"
-                    "adjusted downside dominates the sized payoff.\n"
+                    "path, and broker feasibility remain acceptable under the existing controls. The applicable final "
+                    "action policy is specified separately and never bypasses safety or execution controls.\n"
                     "When a material evidence gap repeats across cycles without material new information, treat the "
                     "recurrence as a process problem rather than reusable justification. Autonomously choose whether "
                     "to resolve the gap with a method or tool you select, replace the methodology, or redirect attention "
                     "to a different opportunity. Continue the same investigation only when you can identify material "
                     "new information or positive expected information value. This closes the research loop but does not "
-                    "prescribe an evidence type, strategy, instrument, cadence, risk level, or trade; NO_TRADE remains "
-                    "valid whenever it is preferable to the available alternatives.\n"
+                    "prescribe an evidence type, strategy, instrument, research cadence, or risk level.\n"
                     "The research_priors block contains advisory historical research, not current executable evidence, "
                     "a live signal, broker feasibility, or an instruction. Use your own judgment to weigh, challenge, "
                     "ignore, combine, or supersede any prior with fresher and more relevant evidence. It does not "
@@ -2420,8 +2486,7 @@ class CodexAutonomousCLIProvider:
                     f"The {TRADING_SKILL_KITS_PRIOR_ID} prior is a curated methods summary from audited public "
                     "skills. It does not grant broker authority, install a strategy, validate an edge, or replace "
                     "current primary/executable evidence. You may disclose whether it materially affected a FINAL "
-                    "decision; omission is recorded but never blocks the decision. NO_TRADE remains valid whenever "
-                    "it is economically preferable.\n"
+                    "decision; omission is recorded but never blocks the decision.\n"
                     "You may use any legally permissible and technically authorized research resource available to the "
                     "environment when you judge that its expected value justifies its use, including public web "
                     "information, market data, news, IBKR read-only data, historical data, local Python, statistical "
@@ -2551,7 +2616,7 @@ class CodexAutonomousCLIProvider:
                     "the preferred option failed feasibility; compare the currently authorized "
                     "non-option families that are relevant and available (stocks, ETFs, futures, "
                     "crypto, or other supported instruments), not merely one convenient fallback, "
-                    "before FINAL NO_TRADE."
+                    "before deciding the final action under the applicable mandate."
                 ),
             },
             "request": request.model_dump(mode="json"),
@@ -2659,17 +2724,16 @@ class CodexAutonomousCLIProvider:
                     "renaming, or an unrelated source/method change does not resolve it. When the "
                     "regular session is closed, use SESSION_UNAVAILABLE with the "
                     "exact evidence to collect and retry trigger while assessing the continuous "
-                    "sleeve independently. This discipline does not require a trade."
+                    "sleeve independently."
                 ),
                 "economic_feedback_policy": (
                     "workspace_context.economic_feedback_policy is host-enforced process discipline. "
                     "When ACTIVE and adaptation_required is true, every AVAILABLE sleeve must set "
                     "methodology_assessment to ADAPT and describe a concrete methodology_change. "
                     "A listed quarantined method family cannot be reused for a new proposal in the "
-                    "same sleeve; choose a materially different method, continue research, or return "
-                    "a justified NO_TRADE. Quarantine applies to new proposals only and never blocks "
-                    "management, exits, or risk reduction. This discipline does not require a trade "
-                    "and does not select a strategy, symbol, instrument, timeframe, or size."
+                    "same sleeve; seek a materially different permitted method. Quarantine applies to new "
+                    "proposals only and never blocks management, exits, or risk reduction. This feedback policy by itself does not require a trade. It "
+                    "does not select a strategy, symbol, instrument, timeframe, or size."
                 ),
                 "advisory_prior_attribution": (
                     "Optional JSON object string on FINAL turns and null on RESEARCH turns. When an advisory prior "
@@ -2731,6 +2795,45 @@ class CodexAutonomousCLIProvider:
                 "host_verifies_bindings": True,
             },
         }
+        if require_paper_selection:
+            payload["mandate"]["paper_trade_selection"] = {
+                "policy": PAPER_SELECTION_POLICY,
+                "eligible_sleeves": [sleeve.value for sleeve in selection_sleeves],
+                "instruction": (
+                    "Owner-directed PAPER data collection. In each eligible cycle choose and propose one best "
+                    "broker-executable alternative among the actual variants assessed across eligible sleeves. "
+                    "You choose the instrument, exact structure, side, size, timing and method. Mark exactly one "
+                    "candidate row SELECTED_FOR_PAPER with the same sleeve, symbol, sec_type and method_family as "
+                    "the proposal. In its reason and aggregate_assessment explain why it outranks the alternatives "
+                    "you examined. If only one was assessable, explain the exclusion of the others without inventing "
+                    "a comparison. Compare spreads, fees, liquidity, exit and downside. Report expected economics "
+                    "and uncertainty honestly, including a negative estimate when supported. Cash preference or "
+                    "limited evidence of edge alone is not a valid reason to abstain. Choose a practical lower-risk "
+                    "sized alternative when available. Prioritize exact quotes and the required exact what-if early "
+                    "within the existing budget. Return the matching FINAL PROPOSE_TRADE. Preserve genuine safety "
+                    "pauses and required order or position management, using their existing validated actions. "
+                    "If no proposal can pass a hard gate, report the best provisional candidate and the precise "
+                    "technical blocker. Never fabricate data or submit an ineligible order. The host records "
+                    "that cycle as blocked rather than accepting elective abstention."
+                ),
+            }
+            payload["output_contract"]["final_turn_instruction"] = (
+                "Emit FINAL now from existing evidence. Return the selected PAPER proposal or an existing validated "
+                "management action. If blocked, name the best provisional candidate and exact hard gate without "
+                "inventing evidence. Do not request additional research."
+                if final_turn_required else
+                "Research is bounded. Prioritize the exact quote and feasibility of the leading executable PAPER candidate."
+            )
+            payload["output_contract"]["convergence_instruction"] = (
+                "The timeout is shared across all turns. Normally finalize by turn 3. Preserve time for exact "
+                "what-if and existing continuity bindings. Stop unrelated research. Use the PAPER selection mandate "
+                "when finalizing and distinguish missing hard execution evidence from uncertain expected edge."
+            )
+        else:
+            payload["mandate"]["instruction"] += (
+                "\nOrdinary NO_TRADE remains valid when available alternatives do not beat cash after costs. "
+                "Explain evidence, breadth and the next recheck trigger. Do not trade merely to demonstrate activity."
+            )
         if workspace_context:
             payload["workspace_context"] = workspace_context
         if first_process_bootstrap:
@@ -3267,7 +3370,7 @@ class AutonomousResearchLoop:
                     "type": "source_provenance",
                     "payload": {"native_tools": native_tool_provenance(native_events)},
                 })
-            accountability_error = validate_economic_feedback_turn(
+            accountability_error = _validate_paper_selection(turn, bundle) or validate_economic_feedback_turn(
                 turn,
                 _economic_feedback_context(self.provider),
                 history=history,
@@ -3662,7 +3765,7 @@ class AutonomousResearchLoop:
             return None
         if bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
             return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
-        return validate_economic_feedback_turn(
+        return _validate_paper_selection(turn, bundle) or validate_economic_feedback_turn(
             turn,
             feedback_policy,
             history=history,

@@ -8,6 +8,7 @@ from typing import Any, Callable, Mapping
 
 from .autonomous_research import (
     EconomicDecisionAccountability,
+    PAPER_SELECTION_POLICY,
     ResearchRequest,
     ResearchTool,
 )
@@ -2438,6 +2439,7 @@ class AutonomousStateBuilder:
 
         portfolio = {
             "schema": "MULTI_SLEEVE_PORTFOLIO_V4",
+            "paper_selection_policy": PAPER_SELECTION_POLICY,
             "sleeve_authority_sha256": {},
             "sleeves": {
                 name: model_facing_sleeve(name)
