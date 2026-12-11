@@ -2332,6 +2332,7 @@ class CodexAutonomousCLIProvider:
         phase = decision_phase_from_history(history, require_full_fallback=not require_paper_selection)
         opportunity = global_opportunity_policy()
         if require_paper_selection:
+            opportunity["two_speed_path"]["latency_target_is_hard_deadline"] = False
             preference = opportunity["instrument_preference"]
             preference["feasibility_requirements"].remove(
                 "POSITIVE_UNCERTAINTY_ADJUSTED_AFTER_COST_EXPECTANCY"
@@ -3375,6 +3376,7 @@ class AutonomousResearchLoop:
             return self._blocked(history, telemetry, 0, "MARKET_DATA_GATE_BLOCK")
 
         manifest = self.toolbox.manifest()
+        paper_selection_active = bool(_paper_selection_sleeves(bundle))
         activation_started_monotonic: float | None = None
         activation_target_seconds: int | None = None
         activation_proposal_sha256: str | None = None
@@ -3403,6 +3405,10 @@ class AutonomousResearchLoop:
             activation_started_monotonic = None
 
         def activation_deadline_exceeded() -> bool:
+            if paper_selection_active:
+                # Measure the fast target without censoring the terminal choice.
+                # Execution independently refreshes the exact quote and what-if.
+                return time.monotonic() >= deadline_monotonic
             return bool(
                 activation_started_monotonic is not None
                 and activation_target_seconds is not None
@@ -3412,13 +3418,14 @@ class AutonomousResearchLoop:
 
         for round_index in range(1, self.max_rounds + 1):
             phase_before_turn = decision_phase_from_history(
-                history, require_full_fallback=not bool(_paper_selection_sleeves(bundle)),
+                history, require_full_fallback=not paper_selection_active,
             )
             remaining_seconds = deadline_monotonic - time.monotonic()
             if remaining_seconds <= 0:
                 raise TimeoutError("autonomous research invocation timed out")
             if (
-                phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
+                not paper_selection_active
+                and phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
                 and activation_started_monotonic is not None
                 and activation_target_seconds is not None
             ):

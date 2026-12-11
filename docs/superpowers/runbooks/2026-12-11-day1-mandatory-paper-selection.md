@@ -16,3 +16,7 @@ The host emits a versioned rollout marker in the current V4 PAPER portfolio. The
 ## Measurement
 
 Compare eligible cycles, accepted proposals, host blocks by reason, orders, executable fills, costs, research latency and net realized outcomes separately by sleeve. Track PAPER_CYCLE_ACTION_REQUIRED and PAPER_SELECTION_* codes and keep ordinary orders separate from technical canaries. Do not report activity itself as positive expectancy. Maintain the existing clock. Any prospective screener comparison should record this changed action policy and use it consistently across comparable arms.
+
+## Activation timing
+
+At the first PAPER rollout, five regular-sleeve feasibility probes passed in 0.14 to 0.81 seconds. The following model turn exhausted the 30-second target in every case, before any submission. For eligible mandatory PAPER cycles, keep instrument-specific targets in telemetry and give the final turn the remaining existing invocation budget. Exact-candidate binding, the overall invocation deadline and fresh execution-time quote, what-if and control checks still apply.

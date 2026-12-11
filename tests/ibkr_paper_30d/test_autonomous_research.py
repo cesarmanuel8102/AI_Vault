@@ -1959,3 +1959,66 @@ def test_paper_selection_distinguishes_host_verified_block_from_elective_abstent
     assert outcome.reason_codes == ("PAPER_SELECTION_VERIFIED_EXECUTION_BLOCK",)
     assert outcome.broker_validation["proposal_sha256"] == sha256_json(leader)
     assert outcome.broker_validation["broker_failure"]["error"] == "STALE_QUOTE"
+
+
+
+@pytest.mark.parametrize("elapsed,validation,reason", [
+    (32, True, None),
+    (32, False, "BROKER_FEASIBILITY_FAILED"),
+    (121, True, "FAST_ACTIVATION_DEADLINE_EXCEEDED"),
+])
+def test_paper_selection_activation_uses_cycle_budget_and_keeps_broker_gate(
+    monkeypatch, elapsed, validation, reason,
+):
+    clock = [0.0]
+    monkeypatch.setattr(
+        "ibkr_paper_30d.autonomous_research.time.monotonic", lambda: clock[0],
+    )
+    value = _mandatory_selection_bundle()
+    final = _selection_turn()
+    stock = final.proposal.model_copy(update={
+        "sec_type": "STK", "expiry": None, "strike": None, "right": None,
+    })
+    account = final.economic_accountability
+    regular, continuous = account.sleeves
+    winner = regular.strongest_alternatives_examined[0].model_copy(update={
+        "sec_type": "STK", "proposal_sha256": sha256_json(stock),
+    })
+    final = final.model_copy(update={
+        "proposal": stock, "economic_accountability": account.model_copy(update={
+            "sleeves": [regular.model_copy(update={"strongest_alternatives_examined": [winner]}), continuous],
+        }),
+    })
+    research = AutonomousTurn(
+        mode="RESEARCH", confidence="0.6", reasoning_summary="Verify exact stock candidate.",
+        research_requests=[ResearchRequest(
+            request_id="best-exact-stock", tool=ResearchTool.BROKER_FEASIBILITY,
+            phase=ResearchPhase.FAST_ACTIVATION, purpose="Verify exact order",
+            arguments={"proposal": stock.model_dump(mode="json")},
+        )],
+    )
+
+    class TimedProvider(SequenceProvider):
+        def __init__(self):
+            super().__init__([research, final])
+            self.turn_budgets = []
+
+        def set_turn_timeout_budget(self, seconds):
+            self.turn_budgets.append(seconds)
+
+        def next_turn(self, *args):
+            turn = super().next_turn(*args)
+            if turn.mode is AutonomousTurnMode.FINAL:
+                clock[0] += elapsed
+            return turn
+
+    provider = TimedProvider()
+    invocation = request(value).model_copy(update={"timeout_seconds": 120})
+    outcome = AutonomousResearchLoop(provider, FakeToolbox(validation=validation)).run(invocation, value)
+    assert outcome.accepted == (reason is None), outcome.reason_codes
+    assert outcome.reason_codes == (() if reason is None else (reason,))
+    assert provider.turn_budgets[-1] == 120
+    measurement = next(r["payload"] for r in outcome.transcript if r["type"] == "fast_activation_completion")
+    assert measurement["latency_target_seconds"] == 30
+    assert measurement["target_met"] is False
+    assert measurement["elapsed_seconds"] == elapsed
