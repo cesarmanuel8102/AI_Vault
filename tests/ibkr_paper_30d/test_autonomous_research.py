@@ -20,6 +20,7 @@ from ibkr_paper_30d.autonomous_research import (
     EconomicDecisionAccountability,
     MethodFamilyResearchAssessment,
     ProposalValidation,
+    ResearchPhase,
     ResearchRequest,
     ResearchResult,
     ResearchTool,
@@ -748,8 +749,9 @@ def test_cancel_turn_forbids_continuity_plan_even_before_execution(
         )
 
 
+@pytest.mark.parametrize('mandatory', [False, True])
 def test_no_trade_plan_requires_exact_owned_order_and_provenance(
-    continuity_plan_factory,
+    continuity_plan_factory, mandatory,
 ):
     open_order = {
         "orderRef": "order-78",
@@ -758,7 +760,7 @@ def test_no_trade_plan_requires_exact_owned_order_and_provenance(
         "clientId": 17,
         "contract": {"conId": 756733},
     }
-    value = bundle().model_copy(
+    value = (_mandatory_selection_bundle() if mandatory else bundle()).model_copy(
         update={
             "open_orders_snapshot": [open_order],
             "continuity_context": {"authority_contract_required": True},
@@ -781,11 +783,12 @@ def test_no_trade_plan_requires_exact_owned_order_and_provenance(
         confidence="0.8",
         reasoning_summary="Create exact continuity authority for the owned order.",
         reason_codes=["ORDER_CONTINUITY_AUTHORED"],
+        economic_accountability=_economic_accountability() if mandatory else None,
     )
     outcome = AutonomousResearchLoop(
         SequenceProvider([turn]), FakeToolbox()
     ).run(invocation, value)
-    assert outcome.accepted is True
+    assert outcome.accepted is True, outcome.reason_codes
     assert outcome.continuity_plan == plan
 
     mismatched = plan.model_copy(
@@ -1784,21 +1787,24 @@ def _mandatory_selection_bundle():
 def _selection_turn(*, decision=TraderDecision.PROPOSE_TRADE, symbol="NVDA", **updates):
     accountability = _economic_accountability()
     original = accountability.sleeves[0]
+    selected_proposal = proposal(maximum_loss="25").model_copy(update={
+        "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE,
+        "product_family_sha256": "f" * 64,
+        "expected_value": Decimal("-1"),
+        "alternatives_considered": ["Direct stock"],
+    })
     selected = original.strongest_alternatives_examined[0].model_copy(update={
         "symbol": symbol,
         "sec_type": "OPT",
+        "direction": selected_proposal.direction,
         "disposition": "SELECTED_FOR_PAPER",
+        "proposal_sha256": sha256_json(selected_proposal),
         "evidence_refs": [],
         "reason": "Options outrank the direct stock because downside is contractually bounded.",
     })
     return AutonomousTurn(
         mode="FINAL", decision=decision,
-        proposal=proposal(maximum_loss="25").model_copy(update={
-            "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE,
-            "product_family_sha256": "f" * 64,
-            "expected_value": Decimal("-1"),
-            "alternatives_considered": ["Direct stock"],
-        }) if decision == TraderDecision.PROPOSE_TRADE else None,
+        proposal=selected_proposal if decision == TraderDecision.PROPOSE_TRADE else None,
         reasoning_summary="Compare both sleeves and prefer the option over the direct stock.",
         confidence="0.6",
         economic_accountability=accountability.model_copy(update={"sleeves": [
@@ -1877,3 +1883,79 @@ def test_paper_selection_prompt_names_both_eligible_sleeves_without_cash_opt_out
     ]
     assert "SELECTED_FOR_PAPER" in mandate["paper_trade_selection"]["instruction"]
     assert "FINAL NO_TRADE is valid" not in payload["output_contract"]["final_turn_instruction"]
+
+def test_paper_selection_rejects_same_symbol_with_different_exact_variant():
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn()
+    turn = turn.model_copy(update={"proposal": turn.proposal.model_copy(update={"strike": Decimal("250")})})
+    assert AutonomousResearchLoop._validate_economic_accountability_turn(
+        turn, bundle=value,
+    ) == "PAPER_SELECTION_PROPOSAL_MISMATCH"
+
+
+def test_paper_selection_requires_comparison_or_only_variant_explanation():
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn()
+    revised = turn.proposal.model_copy(update={"alternatives_considered": ["  "]})
+    account = turn.economic_accountability
+    regular, continuous = account.sleeves
+    winner = regular.strongest_alternatives_examined[0].model_copy(update={
+        "proposal_sha256": sha256_json(revised),
+    })
+    def replace_winner(row):
+        return turn.model_copy(update={
+            "proposal": revised, "economic_accountability": account.model_copy(update={
+                "sleeves": [regular.model_copy(update={"strongest_alternatives_examined": [row]}), continuous],
+            }),
+        })
+    check = AutonomousResearchLoop._validate_economic_accountability_turn
+    assert check(replace_winner(winner), bundle=value) == "PAPER_SELECTION_COMPARATIVE_RATIONALE_REQUIRED"
+    assert check(replace_winner(winner.model_copy(update={
+        "only_one_variant_reason": "The direct instrument lacks an authorized session.",
+    })), bundle=value) is None
+
+
+def test_paper_selection_requires_explicit_emergency_reason_for_pause():
+    value = _mandatory_selection_bundle()
+    elective_pause = _selection_turn(decision=TraderDecision.PAUSE_FOR_REVIEW, reasoning_summary="Prefer cash.")
+    outcome = AutonomousResearchLoop(SequenceProvider([elective_pause]), FakeToolbox()).run(request(value), value)
+    assert not outcome.accepted
+    assert outcome.reason_codes == ("PAPER_SELECTION_SAFETY_PAUSE_REASON_REQUIRED",)
+    genuine = elective_pause.model_copy(update={
+        "reason_codes": ["PAPER_EMERGENCY_SAFETY_PAUSE"],
+        "reasoning_summary": "Two broker observations disagree on the sign of the active position.",
+    })
+    outcome = AutonomousResearchLoop(SequenceProvider([genuine]), FakeToolbox()).run(request(value), value)
+    assert outcome.accepted and outcome.decision is TraderDecision.PAUSE_FOR_REVIEW
+
+
+def test_paper_selection_distinguishes_host_verified_block_from_elective_abstention():
+    value = _mandatory_selection_bundle()
+    blocked_turn = _selection_turn(
+        decision=TraderDecision.NO_TRADE, paper_blocked_request_id="best-exact",
+        reasoning_summary="The exact candidate quote was stale and no other approved family had fresh prices.",
+    )
+    withheld = AutonomousResearchLoop(SequenceProvider([blocked_turn]), FakeToolbox()).run(request(value), value)
+    assert not withheld.accepted
+    assert withheld.reason_codes == ("PAPER_SELECTION_HARD_BLOCK_EVIDENCE_REQUIRED",)
+
+    class RejectedExactProbe(FakeToolbox):
+        def execute(self, req, _bundle):
+            return ResearchResult(request_id=req.request_id, tool=req.tool, success=False, error="STALE_QUOTE")
+
+    leader = _selection_turn().proposal
+    research_turn = AutonomousTurn(
+        mode="RESEARCH", confidence="0.6", reasoning_summary="Verify exact candidate.",
+        research_requests=[ResearchRequest(
+            request_id="best-exact", tool=ResearchTool.BROKER_FEASIBILITY,
+            phase=ResearchPhase.FAST_ACTIVATION, purpose="Test exact contract",
+            arguments={"proposal": leader.model_dump(mode="json")},
+        )],
+    )
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([research_turn, blocked_turn]), RejectedExactProbe(),
+    ).run(request(value), value)
+    assert not outcome.accepted and outcome.validation == "BLOCK"
+    assert outcome.reason_codes == ("PAPER_SELECTION_VERIFIED_EXECUTION_BLOCK",)
+    assert outcome.broker_validation["proposal_sha256"] == sha256_json(leader)
+    assert outcome.broker_validation["broker_failure"]["error"] == "STALE_QUOTE"

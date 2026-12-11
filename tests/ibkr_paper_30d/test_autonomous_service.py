@@ -3045,6 +3045,7 @@ def test_dual_sleeve_active_runs_canary_and_regular(tmp_path, monkeypatch):
         kill_switch_state = "KILL_SWITCH_CLEAR"
         market_data_snapshot = {"gate_status": "PASS"}
         multi_sleeve_portfolio = {
+            "paper_selection_policy": "REQUIRE_BEST_EXECUTABLE_PAPER_V1",
             "entry_eligibility": {
                 "REGULAR_SLEEVE": {
                     "status": "BLOCK",
@@ -3065,10 +3066,16 @@ def test_dual_sleeve_active_runs_canary_and_regular(tmp_path, monkeypatch):
             "account_observation": {"open_order_count": 0, "positions": []},
         }
 
+        def model_copy(self, *, update):
+            copied = Bundle()
+            copied.__dict__.update(update)
+            return copied
+
         def model_dump(self, mode="json"):
             return {"decision_cycle_id": "dual-cycle"}
 
     def run_regular(bundle, **kwargs):
+        assert "paper_selection_policy" not in bundle.multi_sleeve_portfolio
         return {
             "status": "PASS",
             "outcome": {"validation": "PASS", "decision": "MONITOR_POSITION"},

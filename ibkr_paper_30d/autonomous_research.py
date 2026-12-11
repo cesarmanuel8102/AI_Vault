@@ -423,7 +423,9 @@ def _request_is_option_focused(arguments: dict[str, Any]) -> bool:
     )
 
 
-def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseContext:
+def decision_phase_from_history(
+    history: list[dict[str, Any]], *, require_full_fallback: bool = True,
+) -> DecisionPhaseContext:
     """Return the host-observed phase from model-authored exact feasibility work."""
 
     activation: tuple[int, dict[str, Any], AutonomousTradeProposal] | None = None
@@ -514,7 +516,10 @@ def decision_phase_from_history(history: list[dict[str, Any]]) -> DecisionPhaseC
         "proposal_sha256": sha256_json(proposal),
         "proposal_sec_type": proposal.sec_type.strip().upper(),
     }
-    if feasibility_success is False and _is_option_proposal(proposal) and not fallback_compared:
+    if (
+        require_full_fallback and feasibility_success is False
+        and _is_option_proposal(proposal) and not fallback_compared
+    ):
         return DecisionPhaseContext(
             phase=ResearchPhase.FALLBACK_COMPARISON,
             **common,
@@ -827,6 +832,8 @@ class EconomicCandidateAssessment(BaseModel, frozen=True):
     method_family: str = Field(default="UNCLASSIFIED", min_length=1, max_length=96)
     direction: Literal["LONG", "SHORT", "NEUTRAL", "UNKNOWN"] = "UNKNOWN"
     disposition: str = Field(min_length=1)
+    proposal_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    only_one_variant_reason: str | None = None
     gross_expected_value: Decimal | None = None
     estimated_total_costs: Decimal | None = Field(default=None, ge=0)
     net_expected_value: Decimal | None = None
@@ -1068,6 +1075,7 @@ class AutonomousTurn(BaseModel, frozen=True):
     advisory_prior_attribution: str | None = None
     continuity_plan: CodexOrderContinuityPlan | None = None
     continuity_reviews: list[ContinuityReview] = Field(default_factory=list)
+    paper_blocked_request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def mode_consistency(self) -> "AutonomousTurn":
@@ -1221,15 +1229,79 @@ def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, 
     )
 
 
+def _paper_selection_hard_block(
+    turn: AutonomousTurn,
+    history: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """Only a failed host exact-candidate probe can substantiate a blocked turn."""
+    if (
+        turn.decision is not TraderDecision.NO_TRADE or turn.continuity_plan is not None
+        or not turn.paper_blocked_request_id or not turn.reasoning_summary.strip()
+    ):
+        return None
+    phases = list(history)
+    for index in range(len(phases) - 1, -1, -1):
+        item = phases[index]
+        payload = item.get("payload")
+        if (
+            item.get("type") != "research_result" or not isinstance(payload, dict)
+            or payload.get("request_id") != turn.paper_blocked_request_id
+            or payload.get("tool") != ResearchTool.BROKER_FEASIBILITY.value
+        ):
+            continue
+        before = decision_phase_from_history(phases[:index])
+        if (
+            before.trigger_request_id != turn.paper_blocked_request_id
+            or before.proposal_sha256 is None or payload.get("success") is not False
+        ):
+            return None
+        # A later candidate takes priority over an earlier failed probe.
+        later_results = [
+            entry.get("payload") for entry in phases[index + 1:]
+            if entry.get("type") == "research_result"
+        ]
+        if any(
+            isinstance(result, dict)
+            and result.get("tool") == ResearchTool.BROKER_FEASIBILITY.value
+            for result in later_results
+        ):
+            return None
+        return {
+            "request_id": turn.paper_blocked_request_id,
+            "proposal_sha256": before.proposal_sha256,
+            "broker_failure": payload,
+        }
+    return None
+
+
 def _validate_paper_selection(
     turn: AutonomousTurn, bundle: TraderInputBundle,
+    history: Sequence[Mapping[str, Any]] = (),
 ) -> str | None:
     eligible = _paper_selection_sleeves(bundle)
     if not eligible or turn.mode is AutonomousTurnMode.RESEARCH:
         return None
+    if turn.paper_blocked_request_id is not None:
+        return (
+            None if _paper_selection_hard_block(turn, history) is not None
+            else "PAPER_SELECTION_HARD_BLOCK_EVIDENCE_REQUIRED"
+        )
+    if turn.decision is TraderDecision.PAUSE_FOR_REVIEW:
+        return (
+            None if "PAPER_EMERGENCY_SAFETY_PAUSE" in turn.reason_codes
+            and turn.reasoning_summary.strip()
+            else "PAPER_SELECTION_SAFETY_PAUSE_REASON_REQUIRED"
+        )
     if turn.decision in {TraderDecision.NO_TRADE, TraderDecision.MONITOR_POSITION}:
+        if (
+            turn.decision is TraderDecision.NO_TRADE
+            and turn.continuity_plan is not None
+            and turn.continuity_plan.order_binding.binding_type is OrderBindingType.EXISTING_ORDER
+        ):
+            # The provider and loop independently validate provenance and the owned order.
+            return None
         return "PAPER_CYCLE_ACTION_REQUIRED"
-    # Safety pauses and actual candidate-specific management keep their own gates.
+    # Candidate-specific position and order management retains its own gates.
     if turn.decision is not TraderDecision.PROPOSE_TRADE:
         return None
     accountability = turn.economic_accountability
@@ -1255,10 +1327,16 @@ def _validate_paper_selection(
         or row.method_family.strip().upper() != proposal.method_family.strip().upper()
     ):
         return "PAPER_SELECTION_PROPOSAL_MISMATCH"
-    if row.direction != "UNKNOWN" and row.direction != proposal.direction.strip().upper():
+    if (
+        row.direction != proposal.direction.strip().upper()
+        or row.direction == "UNKNOWN"
+        or row.proposal_sha256 != sha256_json(proposal)
+    ):
         return "PAPER_SELECTION_PROPOSAL_MISMATCH"
     if (
-        not row.reason.strip()
+        not (any(item.strip() for item in proposal.alternatives_considered)
+             or (row.only_one_variant_reason or "").strip())
+        or not row.reason.strip()
         or not turn.reasoning_summary.strip()
         or not accountability.aggregate_assessment.strip()
     ):
@@ -1621,7 +1699,9 @@ class CodexAutonomousCLIProvider:
         toolbox_manifest: list[dict[str, Any]],
     ) -> AutonomousTurn:
         turn_deadline_monotonic = self._turn_deadline(request)
-        decision_phase = decision_phase_from_history(history)
+        decision_phase = decision_phase_from_history(
+            history, require_full_fallback=not bool(_paper_selection_sleeves(bundle)),
+        )
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
@@ -2249,6 +2329,18 @@ class CodexAutonomousCLIProvider:
     ) -> dict[str, Any]:
         selection_sleeves = _paper_selection_sleeves(bundle)
         require_paper_selection = bool(selection_sleeves)
+        phase = decision_phase_from_history(history, require_full_fallback=not require_paper_selection)
+        opportunity = global_opportunity_policy()
+        if require_paper_selection:
+            preference = opportunity["instrument_preference"]
+            preference["feasibility_requirements"].remove(
+                "POSITIVE_UNCERTAINTY_ADJUSTED_AFTER_COST_EXPECTANCY"
+            )
+            preference["fallback_comparison_required_if_options_infeasible"] = False
+            preference["interpretation"] = (
+                "If the option is infeasible, advance the best relevant executable fallback "
+                "from the variants examined and explain its comparative economics."
+            )
         context = bundle.continuity_context
         host_provenance_bindings = {
             "created_by_model": request.actual_model,
@@ -2384,7 +2476,9 @@ class CodexAutonomousCLIProvider:
                 "instruction": (
                     "You decide how to pursue the objective. You may decide what markets to investigate, what instruments "
                     "to consider, what strategies to formulate, what time horizons to use, what evidence matters, how much "
-                    "research has marginal value, when to change methodology, what tools "
+                    "research has marginal value, "
+                    + ("" if require_paper_selection else "when to trade, when not to trade, ")
+                    + "when to change methodology, what tools "
                     "to build, what hypotheses to test, what information to retain, and how to learn from previous "
                     "observations and outcomes. There is no prescribed trading strategy, predefined universe, required "
                     "setup type, required research sequence, or required asset class.\n"
@@ -2414,16 +2508,30 @@ class CodexAutonomousCLIProvider:
                     "comparison. Prefer a single option or defined-risk multi-leg structure only when exact identity, "
                     "liquidity, spread, fresh quotes, bounded maximum loss, exit path, buying power, costs, and broker "
                     "what-if are acceptable and its uncertainty-adjusted after-cost expectancy is superior or "
-                    "complementary to the direct instrument. Option infeasibility alone is not sufficient justification "
-                    "for NO_TRADE: immediately compare the authorized non-option families that are relevant and available "
-                    "(stocks, ETFs, futures, crypto, or other supported instruments), not merely one convenient fallback. "
-                    "This preference does not require choosing an option.\n"
-                    f"Treat doubling each ${per_sleeve_allocation:,.0f} sleeve to "
-                    f"${per_sleeve_target:,.0f} and aggregate ${aggregate_allocation:,.0f} "
-                    f"to ${aggregate_target:,.0f} as an aspirational "
-                    "benchmark, not threshold utility. Never weaken evidence or increase risk just to cross the benchmark. "
-                    "Track the distance to it and adapt your process when the trajectory is insufficient. The PAPER "
-                    "selection mandate, when present, governs whether to trade.\n"
+                    "complementary to the direct instrument. "
+                    + (
+                        "If the option is not executable, compare relevant alternatives and advance the best "
+                        "supported fallback within the remaining cycle budget.\n"
+                        if require_paper_selection else
+                        "Option infeasibility alone is not sufficient justification for NO_TRADE: immediately "
+                        "compare the authorized non-option families that are relevant and available (stocks, ETFs, "
+                        "futures, crypto, or other supported instruments), not merely one convenient fallback. "
+                        "This preference does not require an option trade or any trade.\n"
+                    )
+                    + (
+                        f"Treat doubling each ${per_sleeve_allocation:,.0f} sleeve to "
+                        f"${per_sleeve_target:,.0f} and aggregate ${aggregate_allocation:,.0f} "
+                        f"to ${aggregate_target:,.0f} as an aspirational benchmark, not threshold utility. "
+                        + (
+                            "Never weaken evidence or increase risk just to cross the benchmark. Track the "
+                            "distance and adapt your process. The PAPER selection mandate governs whether to trade.\n"
+                            if require_paper_selection else
+                            "You must not sacrifice expected terminal equity, accept negative expectancy, "
+                            "manufacture activity, or weaken evidence to cross it. Track distance to the benchmark "
+                            "and adapt your process when the current trajectory is insufficient.\n"
+                        )
+                    )
+                    +
                     "Use the effective sleeve capital reported in the current bundle when judging affordability, "
                     "sizing, and opportunity cost; do not continue reasoning from a historical small-capital "
                     "constraint after the allocation changes. Nominal share price is not evidence of opportunity "
@@ -2595,18 +2703,12 @@ class CodexAutonomousCLIProvider:
                 "trading_skill_kits_2026_11_23": trading_skill_kits_prior(),
                 "quantconnect_hive": hive_research_prior(),
             },
-            "global_opportunity_policy": global_opportunity_policy(),
+            "global_opportunity_policy": opportunity,
             "decision_timing": {
-                "phase": decision_phase_from_history(history).phase.value,
-                "latency_target_seconds": decision_phase_from_history(
-                    history
-                ).latency_target_seconds,
-                "trigger_request_id": decision_phase_from_history(
-                    history
-                ).trigger_request_id,
-                "proposal_sha256": decision_phase_from_history(
-                    history
-                ).proposal_sha256,
+                "phase": phase.phase.value,
+                "latency_target_seconds": phase.latency_target_seconds,
+                "trigger_request_id": phase.trigger_request_id,
+                "proposal_sha256": phase.proposal_sha256,
                 "instruction": (
                     "DISCOVERY may compare broadly. FAST_ACTIVATION means an exact proposal "
                     "passed broker feasibility: return FINAL immediately with that exact proposal "
@@ -2803,18 +2905,21 @@ class CodexAutonomousCLIProvider:
                     "Owner-directed PAPER data collection. In each eligible cycle choose and propose one best "
                     "broker-executable alternative among the actual variants assessed across eligible sleeves. "
                     "You choose the instrument, exact structure, side, size, timing and method. Mark exactly one "
-                    "candidate row SELECTED_FOR_PAPER with the same sleeve, symbol, sec_type and method_family as "
-                    "the proposal. In its reason and aggregate_assessment explain why it outranks the alternatives "
-                    "you examined. If only one was assessable, explain the exclusion of the others without inventing "
-                    "a comparison. Compare spreads, fees, liquidity, exit and downside. Report expected economics "
+                    "candidate row SELECTED_FOR_PAPER with the same sleeve, symbol, sec_type, direction and "
+                    "method_family as the proposal. Copy the exact decision_timing.proposal_sha256 into that row. "
+                    "Name the other variants examined in proposal.alternatives_considered and explain why the "
+                    "winner outranks them in the selected row and aggregate_assessment. If only one variant "
+                    "was assessable, explain why in the selected row's only_one_variant_reason. Compare spreads, fees, liquidity, exit and downside. Report expected economics "
                     "and uncertainty honestly, including a negative estimate when supported. Cash preference or "
                     "limited evidence of edge alone is not a valid reason to abstain. Choose a practical lower-risk "
                     "sized alternative when available. Prioritize exact quotes and the required exact what-if early "
                     "within the existing budget. Return the matching FINAL PROPOSE_TRADE. Preserve genuine safety "
                     "pauses and required order or position management, using their existing validated actions. "
-                    "If no proposal can pass a hard gate, report the best provisional candidate and the precise "
-                    "technical blocker. Never fabricate data or submit an ineligible order. The host records "
-                    "that cycle as blocked rather than accepting elective abstention."
+                    "Use PAUSE_FOR_REVIEW with PAPER_EMERGENCY_SAFETY_PAUSE only for an urgent integrity or safety "
+                    "incident requiring owner review; explain the observed incident. If no candidate can pass "
+                    "after an exact feasibility rejection, use FINAL NO_TRADE with paper_blocked_request_id set to "
+                    "the last exact failed broker probe and explain the best provisional candidate and hard block. "
+                    "It is recorded as a failed execution gate. Never fabricate data or submit an ineligible order."
                 ),
             }
             payload["output_contract"]["final_turn_instruction"] = (
@@ -3285,7 +3390,9 @@ class AutonomousResearchLoop:
             )
 
         for round_index in range(1, self.max_rounds + 1):
-            phase_before_turn = decision_phase_from_history(history)
+            phase_before_turn = decision_phase_from_history(
+                history, require_full_fallback=not bool(_paper_selection_sleeves(bundle)),
+            )
             remaining_seconds = deadline_monotonic - time.monotonic()
             if remaining_seconds <= 0:
                 raise TimeoutError("autonomous research invocation timed out")
@@ -3370,7 +3477,7 @@ class AutonomousResearchLoop:
                     "type": "source_provenance",
                     "payload": {"native_tools": native_tool_provenance(native_events)},
                 })
-            accountability_error = _validate_paper_selection(turn, bundle) or validate_economic_feedback_turn(
+            accountability_error = _validate_paper_selection(turn, bundle, history) or validate_economic_feedback_turn(
                 turn,
                 _economic_feedback_context(self.provider),
                 history=history,
@@ -3500,10 +3607,10 @@ class AutonomousResearchLoop:
 
             decision = turn.decision or TraderDecision.NO_TRADE
             if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
-                if decision not in {
-                    TraderDecision.PROPOSE_TRADE,
-                    TraderDecision.NO_TRADE,
-                }:
+                permitted = {TraderDecision.PROPOSE_TRADE, TraderDecision.NO_TRADE}
+                if _paper_selection_sleeves(bundle):
+                    permitted.add(TraderDecision.PAUSE_FOR_REVIEW)
+                if decision not in permitted:
                     append_activation_completion("INVALID_TERMINAL_DECISION")
                     return self._blocked(
                         history,
@@ -3626,6 +3733,17 @@ class AutonomousResearchLoop:
                 )
 
             if decision != TraderDecision.PROPOSE_TRADE:
+                if _paper_selection_sleeves(bundle):
+                    hard_block = _paper_selection_hard_block(turn, history)
+                    if hard_block is not None:
+                        return self._finish(
+                            telemetry=telemetry, history=history, rounds=round_index,
+                            decision=TraderDecision.NO_TRADE, proposal=None, position_action=None,
+                            accepted=False, validation="BLOCK",
+                            reason_codes=("PAPER_SELECTION_VERIFIED_EXECUTION_BLOCK",),
+                            broker_validation=hard_block,
+                            economic_accountability=turn.economic_accountability,
+                        )
                 if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                     if activation_deadline_exceeded():
                         append_activation_completion("DEADLINE_EXCEEDED")
@@ -3765,7 +3883,7 @@ class AutonomousResearchLoop:
             return None
         if bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
             return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
-        return _validate_paper_selection(turn, bundle) or validate_economic_feedback_turn(
+        return _validate_paper_selection(turn, bundle, history) or validate_economic_feedback_turn(
             turn,
             feedback_policy,
             history=history,

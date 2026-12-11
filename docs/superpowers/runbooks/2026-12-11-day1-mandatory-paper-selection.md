@@ -9,8 +9,8 @@ The host emits a versioned rollout marker in the current V4 PAPER portfolio. The
 ## Implementation and verification
 
 1. Emit the same mandate for discovery, final turns and bounded repairs.
-2. Reject passive decisions at both the provider and research loop when the mandate applies. Require one selected economic assessment for a new entry. Bind its sleeve, instrument, method and declared direction to the proposed order. Preserve actual management actions and genuine safety pauses under their existing controls.
-3. Keep the economic estimate honest even when negative or uncertain. The host still requires the existing authorization, current references, broker what-if, order and product identity, position and capital checks. The rule does not create orders, broker authority or fills. A cycle with no valid proposal is a block or a provider failure and is never counted as an order.
+2. Reject passive decisions at both the provider and research loop when the mandate applies. Require one selected economic assessment for a new entry. Bind the ranked choice to the exact broker feasibility proposal hash. Record the examined alternatives or why just one could be assessed. Preserve exact owned-order continuity, position management and emergency pauses. A pilot cycle that already ran technical execution is exempt from the mandatory selection.
+3. Keep the economic estimate honest even when negative or uncertain. The host still requires the existing authorization, current references, broker what-if, order and product identity, position and capital checks. The rule does not create orders, broker authority or fills. A failed exact feasibility result can be cited by request ID and is persisted as an unaccepted host block. After a failed option probe, advance the best supported fallback within the cycle budget. Any cycle lacking an actual submission is excluded from order and fill counts.
 4. Verify forced decision, mismatch rejection, the broker gate, legacy/canary behavior and manifest integrity on Windows before adoption. Run the existing synchronization and recertification procedure for the exact published SHA.
 
 ## Measurement
