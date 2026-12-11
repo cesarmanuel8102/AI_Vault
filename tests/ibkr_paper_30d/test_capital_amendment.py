@@ -151,7 +151,9 @@ def test_amend_two_sleeve_capital_preserves_pnl_and_is_idempotent(tmp_path) -> N
             db,
             target_principal_usd=Decimal("10000"),
             amendment_id="owner-capital-10k-20261110",
-            now_utc=now + timedelta(minutes=5),
+            # The test checks idempotence. Stay inside the freshness window
+            # independently of the fractional second used in reconciliation.
+            now_utc=now + timedelta(minutes=4),
             expires_at_utc=now + timedelta(days=20),
             previous_head=OLD_HEAD,
             new_head=NEW_HEAD,
