@@ -20,3 +20,9 @@ Compare eligible cycles, accepted proposals, host blocks by reason, orders, exec
 ## Activation timing
 
 At the first PAPER rollout, five regular-sleeve feasibility probes passed in 0.14 to 0.81 seconds. The following model turn exhausted the 30-second target in every case, before any submission. For eligible mandatory PAPER cycles, keep instrument-specific targets in telemetry and give the final turn the remaining existing invocation budget. Exact-candidate binding, the overall invocation deadline and fresh execution-time quote, what-if and control checks still apply.
+
+## Bounded feasibility at the end of a cycle
+
+At 17:23 ET the first cycle after the latency correction selected BTC provisionally after comparing five quotes. Discovery filled the research rounds before the broker could check the exact order. The model returned an emergency pause and the runtime activated the kill switch. No order was submitted.
+
+An eligible PAPER cycle can use its last ordinary turn for one exact broker feasibility request if it has reached discovery without a viable final action. Only one additional terminal turn follows, within the existing total cycle deadline. Unfinished pre-entry research cannot issue an emergency pause. Actual safety emergencies and the existing exact-contract and broker validation checks still apply.

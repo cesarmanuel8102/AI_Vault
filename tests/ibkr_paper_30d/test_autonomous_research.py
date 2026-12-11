@@ -2022,3 +2022,65 @@ def test_paper_selection_activation_uses_cycle_budget_and_keeps_broker_gate(
     assert measurement["latency_target_seconds"] == 30
     assert measurement["target_met"] is False
     assert measurement["elapsed_seconds"] == elapsed
+
+
+
+def test_paper_selection_exhausted_research_is_not_emergency_pause():
+    value = _mandatory_selection_bundle()
+    turn = _selection_turn(
+        decision=TraderDecision.PAUSE_FOR_REVIEW,
+        reasoning_summary="I reached the final turn before running the exact broker check.",
+        reason_codes=[
+            "PAPER_EMERGENCY_SAFETY_PAUSE",
+            "EXECUTION_INTEGRITY_CONTRACT_DEADLOCK",
+            "FINAL_TURN_RESEARCH_PROHIBITED",
+            "EXACT_BROKER_FEASIBILITY_NOT_COMPLETED",
+        ],
+    )
+    outcome = AutonomousResearchLoop(SequenceProvider([turn]), FakeToolbox()).run(request(value), value)
+    assert not outcome.accepted
+    assert outcome.reason_codes == ("PAPER_SELECTION_ACTIVATION_NOT_COMPLETED",)
+
+
+@pytest.mark.parametrize("probe_tool", [ResearchTool.BROKER_FEASIBILITY, ResearchTool.QUOTE])
+def test_paper_selection_reserves_bounded_exact_probe_before_final(probe_tool):
+    value = _mandatory_selection_bundle()
+    final = _selection_turn()
+    initial = AutonomousTurn(
+        mode="RESEARCH", confidence="0.6", reasoning_summary="Compare currently executable prices.",
+        research_requests=[ResearchRequest(
+            request_id="quote", tool=ResearchTool.QUOTE, purpose="Check exact candidate", arguments={},
+        )],
+    )
+    probe = AutonomousTurn(
+        mode="RESEARCH", confidence="0.6", reasoning_summary="Use the remaining route for the exact candidate.",
+        research_requests=[ResearchRequest(
+            request_id="best-exact", tool=probe_tool,
+            phase=ResearchPhase.FAST_ACTIVATION if probe_tool is ResearchTool.BROKER_FEASIBILITY else ResearchPhase.DISCOVERY,
+            purpose="Check the chosen candidate", arguments={"proposal": final.proposal.model_dump(mode="json")},
+        )],
+    )
+
+    class BoundedProvider(SequenceProvider):
+        def __init__(self):
+            super().__init__([initial, probe, final])
+            self.activation_only = []
+            self.final_required = []
+
+        def set_paper_activation_only(self, required):
+            self.activation_only.append(required)
+
+        def set_final_turn_required(self, required):
+            self.final_required.append(required)
+
+    provider = BoundedProvider()
+    toolbox = FakeToolbox()
+    outcome = AutonomousResearchLoop(provider, toolbox, max_rounds=2).run(request(value), value)
+    if probe_tool is ResearchTool.BROKER_FEASIBILITY:
+        assert outcome.accepted, outcome.reason_codes
+        assert provider.activation_only == [False, True, False]
+        assert provider.final_required == [False, False, True]
+    else:
+        assert not outcome.accepted
+        assert outcome.reason_codes == ("PAPER_SELECTION_EXACT_PROBE_REQUIRED",)
+        assert [req.tool for req in toolbox.requests] == [ResearchTool.QUOTE]

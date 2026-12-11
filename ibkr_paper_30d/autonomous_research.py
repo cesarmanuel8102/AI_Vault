@@ -1206,6 +1206,12 @@ class CanaryDiscoveryTurn(BaseModel, frozen=True):
 
 
 PAPER_SELECTION_POLICY = "REQUIRE_BEST_EXECUTABLE_PAPER_V1"
+_PAPER_PRE_ENTRY_BLOCK_REASONS = frozenset({
+    "EXECUTION_INTEGRITY_CONTRACT_DEADLOCK",
+    "FINAL_TURN_RESEARCH_PROHIBITED",
+    "EXACT_BROKER_FEASIBILITY_NOT_COMPLETED",
+    "RESEARCH_ROUND_LIMIT_REACHED",
+})
 
 
 def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, ...]:
@@ -1287,6 +1293,8 @@ def _validate_paper_selection(
             else "PAPER_SELECTION_HARD_BLOCK_EVIDENCE_REQUIRED"
         )
     if turn.decision is TraderDecision.PAUSE_FOR_REVIEW:
+        if _PAPER_PRE_ENTRY_BLOCK_REASONS.intersection(turn.reason_codes):
+            return "PAPER_SELECTION_ACTIVATION_NOT_COMPLETED"
         return (
             None if "PAPER_EMERGENCY_SAFETY_PAUSE" in turn.reason_codes
             and turn.reasoning_summary.strip()
@@ -1535,6 +1543,7 @@ class CodexAutonomousCLIProvider:
         self._first_process_bootstrap: dict[str, Any] | None = None
         self._turn_timeout_budget_seconds: int | None = None
         self._final_turn_required = False
+        self._paper_activation_only = False
         self.deduplicate_context = deduplicate_context
         self.attempt_observer: Callable[[dict[str, Any]], None] | None = None
         self.attempt_start_observer: Callable[[dict[str, Any]], None] | None = None
@@ -1661,6 +1670,9 @@ class CodexAutonomousCLIProvider:
     def set_final_turn_required(self, required: bool) -> None:
         self._final_turn_required = bool(required)
 
+    def set_paper_activation_only(self, required: bool) -> None:
+        self._paper_activation_only = bool(required)
+
     def _turn_deadline(self, request: InvocationRequest) -> float:
         budget = min(
             request.timeout_seconds,
@@ -1724,6 +1736,7 @@ class CodexAutonomousCLIProvider:
                 workspace_context=getattr(self, "workspace_context", None),
                 first_process_bootstrap=self._take_first_process_bootstrap(),
                 final_turn_required=self._final_turn_required,
+                paper_activation_only=self._paper_activation_only,
                 deduplicate_context=self.deduplicate_context,
             )
             repair_context: dict[str, Any] | None = None
@@ -2325,6 +2338,7 @@ class CodexAutonomousCLIProvider:
         workspace_context: dict[str, Any] | None = None,
         first_process_bootstrap: dict[str, Any] | None = None,
         final_turn_required: bool = False,
+        paper_activation_only: bool = False,
         deduplicate_context: bool = False,
     ) -> dict[str, Any]:
         selection_sleeves = _paper_selection_sleeves(bundle)
@@ -2937,8 +2951,11 @@ class CodexAutonomousCLIProvider:
                     "sized alternative when available. Prioritize exact quotes and the required exact what-if early "
                     "within the existing budget. Return the matching FINAL PROPOSE_TRADE. Preserve genuine safety "
                     "pauses and required order or position management, using their existing validated actions. "
-                    "Use PAUSE_FOR_REVIEW with PAPER_EMERGENCY_SAFETY_PAUSE only for an urgent integrity or safety "
-                    "incident requiring owner review; explain the observed incident. If no candidate can pass "
+                    "Use PAUSE_FOR_REVIEW with PAPER_EMERGENCY_SAFETY_PAUSE only for an observed integrity or safety "
+                    "incident requiring owner review. An exhausted research budget, missing pre-entry feasibility "
+                    "or missing pre-entry continuity bindings blocks this entry; it is not a safety emergency. "
+                    "Prioritize the exact candidate quote and broker feasibility ahead of optional method experiments. "
+                    "If no candidate can pass "
                     "after an exact feasibility rejection, use FINAL NO_TRADE with paper_blocked_request_id set to "
                     "the last exact failed broker probe and explain the best provisional candidate and hard block. "
                     "It is recorded as a failed execution gate. Never fabricate data or submit an ineligible order."
@@ -2951,6 +2968,13 @@ class CodexAutonomousCLIProvider:
                 if final_turn_required else
                 "Research is bounded. Prioritize the exact quote and feasibility of the leading executable PAPER candidate."
             )
+            if paper_activation_only:
+                payload["output_contract"]["final_turn_instruction"] = (
+                    "Last chance to validate the leading PAPER alternative. Emit exactly one RESEARCH request "
+                    "with phase FAST_ACTIVATION and tool BROKER_FEASIBILITY for the exact candidate, or FINAL "
+                    "using an action already supported by existing evidence. This turn cannot perform any "
+                    "other research. One terminal turn follows that one exact probe within the cycle budget."
+                )
             payload["output_contract"]["convergence_instruction"] = (
                 "The timeout is shared across all turns. Normally finalize by turn 3. Preserve time for exact "
                 "what-if and existing continuity bindings. Stop unrelated research. Use the PAPER selection mandate "
@@ -3416,9 +3440,18 @@ class AutonomousResearchLoop:
                 > activation_started_monotonic + activation_target_seconds
             )
 
-        for round_index in range(1, self.max_rounds + 1):
+        exact_probe_used = False
+        round_limit = self.max_rounds + int(paper_selection_active)
+        for round_index in range(1, round_limit + 1):
+            if round_index > self.max_rounds and not exact_probe_used:
+                break
             phase_before_turn = decision_phase_from_history(
                 history, require_full_fallback=not paper_selection_active,
+            )
+            exact_probe_only = (
+                paper_selection_active
+                and round_index == self.max_rounds
+                and phase_before_turn.phase is ResearchPhase.DISCOVERY
             )
             remaining_seconds = deadline_monotonic - time.monotonic()
             if remaining_seconds <= 0:
@@ -3462,7 +3495,10 @@ class AutonomousResearchLoop:
                 self.provider, "set_final_turn_required", None
             )
             if callable(final_turn_setter):
-                final_turn_setter(round_index == self.max_rounds)
+                final_turn_setter(round_index >= self.max_rounds and not exact_probe_only)
+            activation_only_setter = getattr(self.provider, "set_paper_activation_only", None)
+            if callable(activation_only_setter):
+                activation_only_setter(exact_probe_only)
             try:
                 turn = self.provider.next_turn(
                     request, bundle, history, manifest
@@ -3516,6 +3552,17 @@ class AutonomousResearchLoop:
                     history, telemetry, round_index, accountability_error
                 )
             if turn.mode == AutonomousTurnMode.RESEARCH:
+                if exact_probe_only:
+                    if (
+                        len(turn.research_requests) != 1
+                        or turn.research_requests[0].phase is not ResearchPhase.FAST_ACTIVATION
+                    ):
+                        return self._blocked(
+                            history, telemetry, round_index, "PAPER_SELECTION_EXACT_PROBE_REQUIRED",
+                        )
+                    exact_probe_used = True
+                if round_index > self.max_rounds:
+                    return self._blocked(history, telemetry, round_index, "RESEARCH_ROUND_LIMIT_REACHED")
                 if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                     return self._blocked(
                         history,
@@ -3895,7 +3942,7 @@ class AutonomousResearchLoop:
                 continuity_reviews=tuple(turn.continuity_reviews),
             )
 
-        return self._blocked(history, telemetry, self.max_rounds, "RESEARCH_ROUND_LIMIT_REACHED")
+        return self._blocked(history, telemetry, round_index, "RESEARCH_ROUND_LIMIT_REACHED")
 
     @staticmethod
     def _validate_economic_accountability_turn(
