@@ -64,7 +64,9 @@ def test_default_codex_runner_times_out_when_descendant_inherits_output_pipe():
             check=False,
         )
 
-    assert time.monotonic() - started < 3.0
+    # The runner allows up to three 5-second Windows cleanup steps. Check
+    # that inherited handles cannot keep it waiting for the 30-second child.
+    assert time.monotonic() - started < 20.0
 
 
 def test_default_codex_runner_never_uses_unbounded_timeout_cleanup(

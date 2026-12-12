@@ -2377,3 +2377,20 @@ def test_failed_acquisition_matches_requested_workspace_script(tmp_path, operati
     error = validate_economic_feedback_turn(turn, build_economic_feedback_policy(_projection(), _process_observation(0)),
                                             history=history, bundle=bundle)
     assert error == (None if matches else "INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:attempt")
+
+
+
+@pytest.mark.parametrize("parent_available", [False, True])
+def test_paper_catalog_exposes_only_verified_methodology_bindings(parent_available):
+    from ibkr_paper_30d.economic_feedback import paper_evidence_catalog
+
+    revision, history, definitions = _adaptation_revision()
+    policy = {"method_definitions": definitions if parent_available else {}}
+    rows = paper_evidence_catalog(history, _v4_bundle(), policy)["verified_methodology_revisions"]
+    if not parent_available:
+        assert rows == []
+        return
+    assert rows == [{
+        "capital_sleeve": "REGULAR_SLEEVE",
+        "binding": revision.model_dump(exclude={"change_summary", "validation_plan"}, mode="json"),
+    }]

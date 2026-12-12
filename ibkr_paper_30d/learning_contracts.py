@@ -203,12 +203,20 @@ def observed_method_artifacts(history: Sequence[Mapping[str, Any]]) -> list[dict
 
 
 def validate_methodology_revision(revision: Any, *, history=(), definitions=None) -> str | None:
-    from .economic_feedback import canonical_method_identity
     try:
         revision = revision.model_dump(mode="json") if hasattr(revision, "model_dump") else revision
         parsed = MethodologyRevision.model_validate(revision).model_dump(mode="json")
     except (ValueError, TypeError):
         return "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
+    return methodology_revision_binding_error(parsed, history=history, definitions=definitions)
+
+
+def methodology_revision_binding_error(
+    parsed: Mapping[str, Any], *, history=(), definitions=None,
+) -> str | None:
+    """Verify structured artifact identity separately from model-authored prose."""
+    from .economic_feedback import canonical_method_identity
+
     observed = observed_method_artifacts(history)
     known = {key: value for key, value in (definitions or {}).items()
              if isinstance(value, dict) and sha256_json(value) == key}

@@ -1,0 +1,34 @@
+# Day1 PAPER selection mandate
+
+## Owner change
+
+On December 11, 2026 ET the owner required Day1 to choose and justify the best executable alternative from each eligible cycle and attempt the order in PAPER. The terminal equity objective remains in force. The model chooses the strategy, instrument, exact contract, direction, size, research and exit. The existing action contract permits one action per cycle across both sleeves. Both sleeves remain in the economic assessment, even when only one is eligible.
+
+The host emits a versioned rollout marker in the current V4 PAPER portfolio. The rule activates only with reconciled state, a clear kill switch and a sleeve with a currently eligible product family. An owner-authorized technical canary keeps its own contract. Historic bundles without the marker retain their prior action policy.
+
+## Implementation and verification
+
+1. Emit the same mandate for discovery, final turns and bounded repairs.
+2. Reject passive decisions at both the provider and research loop when the mandate applies. Require one selected economic assessment for a new entry. Bind the ranked choice to the exact broker feasibility proposal hash. Record the examined alternatives or why just one could be assessed. Preserve exact owned-order continuity, position management and emergency pauses. A pilot cycle that already ran technical execution is exempt from the mandatory selection.
+3. Keep the economic estimate honest even when negative or uncertain. The host still requires the existing authorization, current references, broker what-if, order and product identity, position and capital checks. The rule does not create orders, broker authority or fills. A failed exact feasibility result can be cited by request ID and is persisted as an unaccepted host block. After a failed option probe, advance the best supported fallback within the cycle budget. Any cycle lacking an actual submission is excluded from order and fill counts.
+4. Verify forced decision, mismatch rejection, the broker gate, legacy/canary behavior and manifest integrity on Windows before adoption. Run the existing synchronization and recertification procedure for the exact published SHA.
+
+## Measurement
+
+Compare eligible cycles, accepted proposals, host blocks by reason, orders, executable fills, costs, research latency and net realized outcomes separately by sleeve. Track PAPER_CYCLE_ACTION_REQUIRED and PAPER_SELECTION_* codes and keep ordinary orders separate from technical canaries. Do not report activity itself as positive expectancy. Maintain the existing clock. Any prospective screener comparison should record this changed action policy and use it consistently across comparable arms.
+
+## Activation timing
+
+At the first PAPER rollout, five regular-sleeve feasibility probes passed in 0.14 to 0.81 seconds. The following model turn exhausted the 30-second target in every case, before any submission. For eligible mandatory PAPER cycles, keep instrument-specific targets in telemetry and give the final turn the remaining existing invocation budget. Exact-candidate binding, the overall invocation deadline and fresh execution-time quote, what-if and control checks still apply.
+
+## Bounded feasibility at the end of a cycle
+
+At 17:23 ET the first cycle after the latency correction selected BTC provisionally after comparing five quotes. Discovery filled the research rounds before the broker could check the exact order. The model returned an emergency pause and the runtime activated the kill switch. No order was submitted.
+
+An eligible PAPER cycle can use its last ordinary turn for one exact broker feasibility request if it has reached discovery without a viable final action. Only one additional terminal turn follows, within the existing total cycle deadline. Unfinished pre-entry research cannot issue an emergency pause. Actual safety emergencies and the existing exact-contract and broker validation checks still apply.
+
+## December 12 credit and evidence incident
+
+The weekly window began at 23:00 ET on December 11. The overnight PAPER pilot logged 283 provider attempts, 35.7 million input tokens and 797,000 output tokens in the first measured period, with 122 rejected attempts, 38 timeouts, zero orders, and zero fills. Usage was missing on 36 attempts. These are provider token observations and do not assign a percentage of the account-wide quota. The pilot and supervisor were paused during maintenance after PAPER was independently reconciled flat.
+
+The reserved probe on a flat account now uses a single structured feasibility request with no native search and the existing activation reasoning effort. The terminal decision remains a separate turn. The model receives a host-derived catalog of exact evidence references, including indicative quotes, failed acquisition attempts, and validated methodology revision bindings. Existing evidence, adaptation, quote, account and submission validators still apply. Rejected feasibility evidence does not support an executable claim. PAPER PAXOS BUY LMT proposals explicitly require IOC under the existing broker routing rule.

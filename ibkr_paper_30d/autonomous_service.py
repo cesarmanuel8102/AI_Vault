@@ -874,6 +874,12 @@ class AutonomousExperimentService:
                 # to run_autonomous_cycle for REGULAR_SLEEVE management.
                 if canary_phase != "DUAL_SLEEVE_ACTIVE":
                     return canary_result
+                if "paper_selection_policy" in portfolio:
+                    # The already-authorized technical pilot owns this cycle's
+                    # new entry decision. Retain the existing management path.
+                    portfolio = dict(portfolio)
+                    portfolio.pop("paper_selection_policy", None)
+                    bundle = bundle.model_copy(update={"multi_sleeve_portfolio": portfolio})
         state_reasons: list[str] = []
         if bundle.reconciliation_receipt.get("status") != "PASS":
             state_reasons.append("BROKER_RECONCILIATION_REQUIRED")
