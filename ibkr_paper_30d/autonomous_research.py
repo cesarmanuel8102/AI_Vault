@@ -41,6 +41,7 @@ from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import (
     downgrade_unsupported_no_trade_after_cost_claims,
     normalize_no_trade_gap_evidence,
+    paper_evidence_catalog,
     validate_economic_feedback_turn,
 )
 from .repositories import utc_now
@@ -1714,12 +1715,20 @@ class CodexAutonomousCLIProvider:
         decision_phase = decision_phase_from_history(
             history, require_full_fallback=not bool(_paper_selection_sleeves(bundle)),
         )
+        exact_probe_only = (
+            self._paper_activation_only and _paper_selection_sleeves(bundle)
+            and not bundle.positions_snapshot and not bundle.open_orders_snapshot
+        )
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
             output_path = workdir / "autonomous_turn.json"
             schema_path.write_text(
-                json.dumps(self.strict_output_schema(), sort_keys=True), encoding="utf-8"
+                json.dumps(
+                    self.paper_exact_probe_schema() if exact_probe_only else self.strict_output_schema(),
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
             )
             executable = self.codex_executable
             if executable is None:
@@ -1746,11 +1755,11 @@ class CodexAutonomousCLIProvider:
                 # A repair corrects the existing response against existing evidence.
                 repair = repair_context is not None
                 effort = reasoning_effort_for_phase(
-                    ResearchPhase.FAST_ACTIVATION if repair else decision_phase.phase,
+                    ResearchPhase.FAST_ACTIVATION if repair or exact_probe_only else decision_phase.phase,
                     request.reasoning_effort,
                 )
                 command = [executable]
-                if not repair and native_search_enabled_for_phase(decision_phase.phase):
+                if not repair and not exact_probe_only and native_search_enabled_for_phase(decision_phase.phase):
                     command.append("--search")
                 command.extend([
                     "exec", "--ephemeral", "--ignore-rules",
@@ -1771,7 +1780,8 @@ class CodexAutonomousCLIProvider:
                     try:
                         completed = self._run_recorded_attempt(
                             command,
-                            request=request, payload=payload, phase=decision_phase.phase.value,
+                            request=request, payload=payload,
+                            phase=ResearchPhase.FAST_ACTIVATION.value if exact_probe_only else decision_phase.phase.value,
                             reasoning_effort=effort,
                             semantic_attempt=semantic_attempt + 1, process_attempt=attempt + 1,
                             text=True,
@@ -1831,6 +1841,15 @@ class CodexAutonomousCLIProvider:
                 raw: Any = None
                 try:
                     raw = json.loads(output_path.read_text(encoding="utf-8"))
+                    if exact_probe_only:
+                        if not isinstance(raw, dict) or set(raw) != {
+                            "research_request", "confidence", "reasoning_summary",
+                        }:
+                            raise ValueError("PAPER_SELECTION_EXACT_PROBE_REQUIRED")
+                        raw = {
+                            "mode": "RESEARCH", "research_requests": [raw["research_request"]],
+                            "confidence": raw["confidence"], "reasoning_summary": raw["reasoning_summary"],
+                        }
                     if isinstance(raw, dict):
                         raw.setdefault("economic_accountability", None)
                     for item in raw.get("research_requests", []):
@@ -2934,6 +2953,8 @@ class CodexAutonomousCLIProvider:
             },
         }
         if require_paper_selection:
+            feedback = (workspace_context or {}).get("economic_feedback_policy") or {}
+            payload["paper_evidence_catalog"] = paper_evidence_catalog(history, bundle, feedback)
             payload["mandate"]["paper_trade_selection"] = {
                 "policy": PAPER_SELECTION_POLICY,
                 "eligible_sleeves": [sleeve.value for sleeve in selection_sleeves],
@@ -2955,7 +2976,15 @@ class CodexAutonomousCLIProvider:
                     "incident requiring owner review. An exhausted research budget, missing pre-entry feasibility "
                     "or missing pre-entry continuity bindings blocks this entry; it is not a safety emergency. "
                     "Prioritize the exact candidate quote and broker feasibility ahead of optional method experiments. "
-                    "If no candidate can pass "
+                    "A PAXOS CRYPTO BUY LMT must explicitly use time_in_force IOC. "
+                    "Use paper_evidence_catalog to select current citations for the exact sleeve and symbol. "
+                    "A failed check is an acquisition attempt only. An indicative quote is not executable or "
+                    "modeled after-cost evidence. Set unsupported evidence levels to NONE. "
+                    "Before optional research, if economic_feedback_policy requires adaptation, use WORKSPACE "
+                    "to read the parent and write the actual revision for the required sleeve. Copy the complete "
+                    "binding from paper_evidence_catalog.verified_methodology_revisions into methodology_revision "
+                    "and write your own change_summary and validation_plan. "
+                    "Do not create an unrelated method or invent artifact hashes. If no candidate can pass "
                     "after an exact feasibility rejection, use FINAL NO_TRADE with paper_blocked_request_id set to "
                     "the last exact failed broker probe and explain the best provisional candidate and hard block. "
                     "It is recorded as a failed execution gate. Never fabricate data or submit an ineligible order."
@@ -2968,12 +2997,17 @@ class CodexAutonomousCLIProvider:
                 if final_turn_required else
                 "Research is bounded. Prioritize the exact quote and feasibility of the leading executable PAPER candidate."
             )
-            if paper_activation_only:
+            if paper_activation_only and not bundle.positions_snapshot and not bundle.open_orders_snapshot:
                 payload["output_contract"]["final_turn_instruction"] = (
-                    "Last chance to validate the leading PAPER alternative. Emit exactly one RESEARCH request "
-                    "with phase FAST_ACTIVATION and tool BROKER_FEASIBILITY for the exact candidate, or FINAL "
-                    "using an action already supported by existing evidence. This turn cannot perform any "
-                    "other research. One terminal turn follows that one exact probe within the cycle budget."
+                    "Return one research_request for the model-selected leading candidate using "
+                    "BROKER_FEASIBILITY and phase FAST_ACTIVATION. Include its exact order and complete "
+                    "proposal in the arguments JSON. The host records this probe and provides a separate "
+                    "terminal turn for evidence and the final decision. Do not create a decision here."
+                )
+            elif paper_activation_only:
+                payload["output_contract"]["final_turn_instruction"] = (
+                    "Use the remaining turn for one exact BROKER_FEASIBILITY request in FAST_ACTIVATION "
+                    "or for a supported FINAL management action."
                 )
             payload["output_contract"]["convergence_instruction"] = (
                 "The timeout is shared across all turns. Normally finalize by turn 3. Preserve time for exact "
@@ -3054,6 +3088,26 @@ class CodexAutonomousCLIProvider:
                     "Keep the exact validated contract and order terms in the final proposal."
                 )
         return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
+
+    @staticmethod
+    def paper_exact_probe_schema() -> dict[str, Any]:
+        def object_schema(properties: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "type": "object", "properties": properties,
+                "required": list(properties), "additionalProperties": False,
+            }
+
+        return object_schema({
+            "research_request": object_schema({
+                "request_id": {"type": "string"},
+                "tool": {"type": "string", "enum": ["BROKER_FEASIBILITY"]},
+                "phase": {"type": "string", "enum": ["FAST_ACTIVATION"]},
+                "arguments": {"type": "string", "description": "JSON object with the exact proposal"},
+                "purpose": {"type": "string"},
+            }),
+            "confidence": {"type": "number"},
+            "reasoning_summary": {"type": "string"},
+        })
 
     @staticmethod
     def strict_output_schema() -> dict[str, Any]:

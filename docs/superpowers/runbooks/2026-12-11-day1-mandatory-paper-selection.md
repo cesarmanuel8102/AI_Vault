@@ -26,3 +26,9 @@ At the first PAPER rollout, five regular-sleeve feasibility probes passed in 0.1
 At 17:23 ET the first cycle after the latency correction selected BTC provisionally after comparing five quotes. Discovery filled the research rounds before the broker could check the exact order. The model returned an emergency pause and the runtime activated the kill switch. No order was submitted.
 
 An eligible PAPER cycle can use its last ordinary turn for one exact broker feasibility request if it has reached discovery without a viable final action. Only one additional terminal turn follows, within the existing total cycle deadline. Unfinished pre-entry research cannot issue an emergency pause. Actual safety emergencies and the existing exact-contract and broker validation checks still apply.
+
+## December 12 credit and evidence incident
+
+The weekly window began at 23:00 ET on December 11. The overnight PAPER pilot logged 283 provider attempts, 35.7 million input tokens and 797,000 output tokens in the first measured period, with 122 rejected attempts, 38 timeouts, zero orders, and zero fills. Usage was missing on 36 attempts. These are provider token observations and do not assign a percentage of the account-wide quota. The pilot and supervisor were paused during maintenance after PAPER was independently reconciled flat.
+
+The reserved probe on a flat account now uses a single structured feasibility request with no native search and the existing activation reasoning effort. The terminal decision remains a separate turn. The model receives a host-derived catalog of exact evidence references, including indicative quotes, failed acquisition attempts, and validated methodology revision bindings. Existing evidence, adaptation, quote, account and submission validators still apply. Rejected feasibility evidence does not support an executable claim. PAPER PAXOS BUY LMT proposals explicitly require IOC under the existing broker routing rule.

@@ -2084,3 +2084,86 @@ def test_paper_selection_reserves_bounded_exact_probe_before_final(probe_tool):
         assert not outcome.accepted
         assert outcome.reason_codes == ("PAPER_SELECTION_EXACT_PROBE_REQUIRED",)
         assert [req.tool for req in toolbox.requests] == [ResearchTool.QUOTE]
+
+
+
+def test_paper_evidence_catalog_distinguishes_failed_probe_and_indicative_quote():
+    value = _mandatory_selection_bundle()
+    history = [
+        {"round": 1, "type": "research_result", "payload": {
+            "request_id": "btc-indicative", "tool": "QUOTE", "success": True, "data": {
+                "contract": {"symbol": "BTC", "secType": "CRYPTO", "conId": 123},
+                "bid": "100", "ask": "101", "market_data_type": 1,
+                "source_price_time_status": "UNKNOWN", "price_time_evidence": [],
+            },
+        }},
+        {"round": 2, "type": "research_result", "payload": {
+            "request_id": "btc-failed", "tool": "BROKER_FEASIBILITY",
+            "success": False, "error": "BROKER_CRYPTO_BUY_IOC_REQUIRED", "data": {},
+        }},
+        {"round": 3, "type": "research_result", "payload": {
+            "request_id": "btc-margins", "tool": "BROKER_FEASIBILITY",
+            "success": True, "data": {
+                "contract": {"symbol": "BTC", "secType": "CRYPTO", "conId": 123},
+                "whatIf": True, "commission": "1.75",
+            },
+        }},
+    ]
+    payload = CodexAutonomousCLIProvider._prompt_payload(
+        request(value), value, history, [], paper_activation_only=True,
+    )
+    catalog = payload["paper_evidence_catalog"]["results"]
+    by_ref = {item["ref"]: item for item in catalog}
+    assert by_ref["btc-indicative"]["citation"] == "INDICATIVE_ONLY"
+    assert by_ref["btc-failed"]["citation"] == "ACQUISITION_ATTEMPT_ONLY"
+    assert by_ref["btc-failed"]["failure_codes"] == ["BROKER_CRYPTO_BUY_IOC_REQUIRED"]
+    assert by_ref["btc-margins"]["citation"] == "EXECUTABLE_IF_RELEVANT"
+    decision_text = payload["output_contract"]["final_turn_instruction"]
+    assert "research_request" in decision_text
+    assert "IOC" in payload["mandate"]["paper_trade_selection"]["instruction"]
+
+
+def test_flat_paper_activation_schema_has_exactly_one_feasibility_request():
+    schema = CodexAutonomousCLIProvider.paper_exact_probe_schema()
+    fields = schema["properties"]
+    assert set(fields) == {"research_request", "confidence", "reasoning_summary"}
+    tool = fields["research_request"]["properties"]
+    assert tool["tool"]["enum"] == ["BROKER_FEASIBILITY"]
+    assert tool["phase"]["enum"] == ["FAST_ACTIVATION"]
+
+
+
+def test_flat_paper_exact_probe_round_uses_narrow_provider_and_research_turn():
+    import json
+    from pathlib import Path
+    from test_autonomous_codex_provider import _consumption_response
+
+    value = _mandatory_selection_bundle()
+    captured = []
+
+    def runner(command, **kwargs):
+        captured.append((command, json.loads(kwargs["input"])))
+        response = _consumption_response(command)
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps({
+            "research_request": {
+                "request_id": "btc-exact", "tool": "BROKER_FEASIBILITY",
+                "phase": "FAST_ACTIVATION",
+                "arguments": json.dumps({"proposal": _selection_turn().proposal.model_dump(mode="json")}),
+                "purpose": "Exact order feasibility",
+            },
+            "confidence": 0.7, "reasoning_summary": "Check the selected alternative.",
+        }), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.set_paper_activation_only(True)
+    invocation = request(value).model_copy(update={
+        "requested_model": "gpt-5.6-sol", "actual_model": "gpt-5.6-sol",
+    })
+    turn = provider.next_turn(invocation, value, [], [])
+    assert turn.mode is AutonomousTurnMode.RESEARCH
+    assert turn.research_requests[0].phase is ResearchPhase.FAST_ACTIVATION
+    assert turn.economic_accountability is None
+    assert len(captured) == 1
+    assert "--search" not in captured[0][0]
+    assert 'model_reasoning_effort="medium"' in captured[0][0]

@@ -7,7 +7,12 @@ import re
 from typing import Any, Mapping, Sequence
 
 from .canonical import sha256_json
-from .learning_contracts import observed_method_artifacts, parse_method_definition, validate_methodology_revision
+from .learning_contracts import (
+    methodology_revision_binding_error,
+    observed_method_artifacts,
+    parse_method_definition,
+    validate_methodology_revision,
+)
 from .research_telemetry import (
     SLEEVES, build_telemetry_summary_from_history, evidence_contract, evidence_sleeve, evidence_time,
     finite_decimal, script_stdout_status, usable_feasibility_evidence, usable_quote_evidence, usable_script_output,
@@ -957,6 +962,73 @@ def _research_result_index(
                 ambiguous.add(request_id)
             results[request_id] = payload
     return results, ambiguous
+
+
+def paper_evidence_catalog(
+    history: Sequence[Mapping[str, Any]],
+    bundle: Any,
+    policy: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Expose citation limits using the same facts checked by the host."""
+    indexed, ambiguous = _research_result_index(history)
+    results = []
+    for ref, payload in indexed.items():
+        data = payload.get("data")
+        data = data if isinstance(data, Mapping) else {}
+        tool = str(payload.get("tool") or "")
+        if ref in ambiguous:
+            citation = "AMBIGUOUS_DO_NOT_CITE"
+        elif payload.get("success") is not True:
+            citation = "ACQUISITION_ATTEMPT_ONLY"
+        elif tool == "QUOTE":
+            citation = ("EXECUTABLE_IF_RELEVANT" if usable_quote_evidence(
+                data, reference_time=getattr(bundle, "utc_timestamp", None),
+            ) else "INDICATIVE_ONLY")
+        elif tool == "BROKER_FEASIBILITY":
+            citation = ("EXECUTABLE_IF_RELEVANT" if usable_feasibility_evidence(data)
+                        else "INDICATIVE_ONLY")
+        elif tool in {"HISTORICAL_BARS", "RUN_RESEARCH_SCRIPT", "QUANTCONNECT"}:
+            citation = "MODELED_IF_RELEVANT"
+        else:
+            citation = "REFERENCE_IF_RELEVANT"
+        results.append({
+            "ref": ref,
+            "tool": tool,
+            "citation": citation,
+            "capital_sleeve": evidence_sleeve(data, bundle=bundle),
+            "symbols": sorted(_research_evidence_symbols(data)),
+            "failure_codes": sorted(_research_result_gap_codes(payload)),
+        })
+
+    policy = policy if isinstance(policy, Mapping) else {}
+    verified_revisions = []
+    for item in observed_method_artifacts(history):
+        definition = item["definition"]
+        if definition["parent_version_sha256"] is None:
+            continue
+        revision = {
+            "method_id": definition["method_id"],
+            "version": definition["version"],
+            "definition_sha256": item["definition_sha256"],
+            "parent_version_sha256": definition["parent_version_sha256"],
+            "artifact_path": item["path"],
+            "artifact_sha256": item["artifact_sha256"],
+        }
+        if methodology_revision_binding_error(
+            revision, history=history, definitions=policy.get("method_definitions"),
+        ) is None:
+            verified_revisions.append({
+                "capital_sleeve": definition["capital_sleeve"],
+                "binding": revision,
+            })
+
+    return {
+        "results": results,
+        "available_bundle_refs": sorted(
+            ref for ref in _BUNDLE_EVIDENCE_REFS if _bundle_evidence_ref_available(ref, bundle)
+        ),
+        "verified_methodology_revisions": verified_revisions,
+    }
 
 
 def _research_result_failure_codes(payload: Mapping[str, Any]) -> set[str]:
