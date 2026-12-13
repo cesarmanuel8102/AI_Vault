@@ -900,14 +900,13 @@ def _validate_prior_information_followup(
     sleeve_name: str,
     prior_information_obligations: Mapping[str, Any],
 ) -> str | None:
-    if str(getattr(sleeve, "availability", "")) != "AVAILABLE":
-        return None
-    prior_sleeves = prior_information_obligations.get("sleeves")
-    if not isinstance(prior_sleeves, Mapping):
-        return None
-    prior = prior_sleeves.get(sleeve_name)
-    if not isinstance(prior, Mapping):
-        return None
+    available = str(getattr(sleeve, "availability", "")) == "AVAILABLE"
+    prior_sleeves = prior_information_obligations.get("sleeves") or {}
+    prior = prior_sleeves.get(sleeve_name) if isinstance(prior_sleeves, Mapping) else None
+    prior_gaps = {
+        str(gap.get("gap_id") or ""): gap
+        for gap in (prior.get("unresolved_gaps") or ()) if isinstance(gap, Mapping)
+    } if isinstance(prior, Mapping) else {}
     current_gaps = {
         str(getattr(gap, "gap_id", "") or ""): gap
         for gap in getattr(sleeve, "information_gaps", ()) or ()
@@ -918,11 +917,25 @@ def _validate_prior_information_followup(
         for item in getattr(sleeve, "resolved_information_gaps", ()) or ()
         if str(getattr(item, "gap_id", "") or "")
     }
-    for raw_gap in prior.get("unresolved_gaps", []) or []:
-        if not isinstance(raw_gap, Mapping):
-            continue
-        gap_id = str(raw_gap.get("gap_id") or "")
-        if gap_id in resolved_gap_ids:
+    deferred_ids: set[str] = set()
+    for item in getattr(sleeve, "deferred_information_gaps", ()) or ():
+        gap_id = item.gap_id
+        prior_gap = prior_gaps.get(gap_id)
+        if (
+            not available
+            or prior_gap is None
+            or prior_gap.get("classification") != "TEMPORARILY_UNAVAILABLE"
+            or not str(prior_gap.get("retry_trigger") or "").strip()
+            or gap_id in current_gaps
+            or gap_id in resolved_gap_ids
+            or gap_id in deferred_ids
+        ):
+            return f"INFORMATION_GAP_DEFERRAL_UNSUPPORTED:{sleeve_name}:{gap_id}"
+        deferred_ids.add(gap_id)
+    if not available:
+        return None
+    for gap_id, raw_gap in prior_gaps.items():
+        if gap_id in resolved_gap_ids or gap_id in deferred_ids:
             continue
         current = current_gaps.get(gap_id)
         if current is None:

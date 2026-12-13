@@ -955,6 +955,15 @@ class InformationGapResolution(BaseModel, frozen=True):
     resolution_evidence_refs: list[str] = Field(min_length=1)
 
 
+class InformationGapDeferral(BaseModel, frozen=True):
+    """An acknowledged prior gap which remains open until its existing retry trigger."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gap_id: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=600, pattern=r"\S")
+
+
 class SleeveEconomicAccountability(BaseModel, frozen=True):
     """Model-authored economic evidence for one independently funded sleeve."""
 
@@ -1000,6 +1009,9 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
     quality_limitations: list[str] = Field(default_factory=list)
     information_gaps: list[InformationGapAcquisition] = Field(default_factory=list)
     resolved_information_gaps: list[InformationGapResolution] = Field(
+        default_factory=list
+    )
+    deferred_information_gaps: list[InformationGapDeferral] = Field(
         default_factory=list
     )
 
@@ -3003,6 +3015,18 @@ class CodexAutonomousCLIProvider:
                     "regular session is closed, use SESSION_UNAVAILABLE with the "
                     "exact evidence to collect and retry trigger while assessing the continuous "
                     "sleeve independently."
+                ),
+                "information_gap_followup": (
+                    "Before FAST_ACTIVATION, inspect prior_information_obligations by sleeve and "
+                    "attempt obtainable, decision-relevant gaps while research tools are available. "
+                    "Every available sleeve must disposition each prior open gap in FINAL. "
+                    "Use information_gaps with matched current attempts, or resolved_information_gaps "
+                    "with genuinely new supporting evidence. For a prior TEMPORARILY_UNAVAILABLE gap "
+                    "whose recorded retry trigger has not occurred, use deferred_information_gaps "
+                    "with the exact gap_id and a short reason why it remains pending and the current "
+                    "decision does not rely on it. The host retains the existing retry trigger; "
+                    "a deferral is neither acquisition evidence nor a resolution. Use one "
+                    "disposition per gap. No new research is allowed on a terminal turn."
                 ),
                 "economic_feedback_policy": (
                     "workspace_context.economic_feedback_policy is host-enforced process discipline. "

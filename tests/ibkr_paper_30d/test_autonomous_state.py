@@ -1924,6 +1924,27 @@ def test_reliability_durable_gap_keeps_original_need_on_legacy_restatement(tmp_p
     assert state["REGULAR_SLEEVE"]["unresolved_gaps"][0]["required_information"] == "Current executable evidence for fresh-chain."
 
 
+def test_deferred_gap_keeps_original_retry_trigger_and_acquisition_count(tmp_path):
+    original = _quality_accountability_payload(continuous_gap="independent-test")
+    pending = _quality_accountability_payload()
+    pending["sleeves"][1]["deferred_information_gaps"] = [{
+        "gap_id": "independent-test",
+        "reason": "New independent observations have not arrived.",
+    }]
+    with Database.open(tmp_path / "pending-gap.sqlite3") as db:
+        for index, payload in enumerate((original, pending), 1):
+            _persist_completed_cycle(
+                db, index=index, trigger="SCHEDULED_SCAN", decision="NO_TRADE",
+                accepted=True, symbols=[], tools=[], economic_accountability=payload,
+            )
+        state = builder(db, FakeToolbox())._durable_information_quality_obligations()
+    gap, = state["CONTINUOUS_SLEEVE"]["unresolved_gaps"]
+    assert gap["gap_id"] == "independent-test"
+    assert gap["retry_trigger"] == original["sleeves"][1]["information_gaps"][0]["retry_trigger"]
+    assert gap["repeated_count"] == 1
+    assert gap["latest_cycle_id"] == "cycle-observation-1"
+
+
 def test_process_observation_projects_repeated_information_gaps_by_sleeve(tmp_path):
     with Database.open(tmp_path / "state.sqlite3") as db:
         _persist_completed_cycle(

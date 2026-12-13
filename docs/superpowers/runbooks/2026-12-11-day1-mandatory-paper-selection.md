@@ -48,3 +48,9 @@ After two consecutive matching entry-path failures with the same eligible produc
 3. Verify Gateway on loopback PAPER 4002, authenticated PAPER identity, reconciliation, executable quote data and a single available writer and execution lock.
 4. With explicit authorization, run a bounded PAPER qualification through the real agent and broker for both sleeves, using a regular session for the diurnal sleeve. Capture the exact proposal, fresh final validation, one order reference, fills, exit and flat reconciliation. Record latency, repairs, and usage per cycle. Verify the same submission is never retried on ambiguous broker state.
 5. Only after both qualifications, assess enabling the automatic pilot and supervisor. Simulated Windows results do not establish execution or returns in PAPER.
+
+## December 13 follow-up for unavailable evidence
+
+The continuous PAPER qualification acquired the execution lock and passed the Gateway identity and quote gates. The terminal repair was rejected with `INFORMATION_GAP_FOLLOWUP_REQUIRED` for independent, non-overlapping evaluation of a 10-session crypto continuation rule. That prior requirement was projected as temporarily unavailable pending new observations. The attempt produced zero orders and fills.
+
+The terminal contract now supports `deferred_information_gaps` per sleeve. A deferral explicitly acknowledges a prior verified temporarily unavailable gap and gives the reason it remains pending and why the current decision does not rely on it. The host requires the prior record and its retry trigger. It rejects unknown IDs, obtainable gaps, duplicate deferrals and conflicting dispositions. Deferral does not create evidence or close the gap. The original acquisition and retry state remains durable across cycles. Open gaps still need a disposition and all order, evidence and safety checks remain in force.

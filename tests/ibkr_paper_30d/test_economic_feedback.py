@@ -1823,6 +1823,43 @@ def test_prior_gap_cannot_disappear_without_explicit_resolution():
     ) == "INFORMATION_GAP_FOLLOWUP_REQUIRED:REGULAR_SLEEVE:fresh-chain"
 
 
+@pytest.mark.parametrize(
+    ("recorded_classification", "gap_id", "expected"),
+    [
+        ("TEMPORARILY_UNAVAILABLE", "fresh-chain", None),
+        (
+            "OBTAINABLE_NOW", "fresh-chain",
+            "INFORMATION_GAP_DEFERRAL_UNSUPPORTED:REGULAR_SLEEVE:fresh-chain",
+        ),
+        (
+            "TEMPORARILY_UNAVAILABLE", "different-gap",
+            "INFORMATION_GAP_DEFERRAL_UNSUPPORTED:REGULAR_SLEEVE:different-gap",
+        ),
+    ],
+)
+def test_prior_unavailable_gap_can_be_explicitly_deferred_without_evidence(
+    recorded_classification, gap_id, expected
+):
+    observation = _process_observation_with_prior_gap()
+    observation["information_quality_obligations"]["sleeves"]["REGULAR_SLEEVE"][
+        "unresolved_gaps"
+    ][0]["classification"] = recorded_classification
+    policy = build_economic_feedback_policy(_projection(), observation)
+    accountability = _quality_accountability(
+        evidence_refs=("bundle:market_data_snapshot",),
+        method_names=("MEAN_REVERSION",),
+    ).model_dump(mode="python")
+    accountability["sleeves"][0]["deferred_information_gaps"] = [
+        {
+            "gap_id": gap_id,
+            "reason": "The recorded retry trigger has not occurred and the current method does not use this evidence.",
+        }
+    ]
+    turn = _no_trade(EconomicDecisionAccountability.model_validate(accountability))
+
+    assert validate_economic_feedback_turn(turn, policy, bundle=_bundle()) == expected
+
+
 def test_prior_gap_accepts_explicit_evidence_backed_resolution():
     policy = build_economic_feedback_policy(
         _projection(), _process_observation_with_prior_gap()
