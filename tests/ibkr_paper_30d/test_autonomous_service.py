@@ -3285,3 +3285,63 @@ def test_run_forever_recovers_from_multi_cycle_invalid_jsonl_without_orders(
     assert submitted == 0
     assert alerts == 1
     assert failure_count[0] == 0
+
+
+@pytest.mark.parametrize("initial_sleeve", ["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"])
+@pytest.mark.parametrize("change", ["time", "eligibility", "position", "open_order"])
+def test_repeated_paper_entry_block_limits_calls_and_leaves_management_available(
+    tmp_path, monkeypatch, initial_sleeve, change,
+):
+    from test_autonomous_research import _mandatory_selection_bundle
+
+    value = _mandatory_selection_bundle()
+    entries = value.multi_sleeve_portfolio["entry_eligibility"]
+    scoped = {
+        key: row if key == initial_sleeve else {**row, "status": "BLOCK"}
+        for key, row in entries.items()
+    }
+    snapshot = [value.model_copy(update={
+        "multi_sleeve_portfolio": {**value.multi_sleeve_portfolio, "entry_eligibility": scoped},
+    })]
+    calls = []
+
+    def fail_once_per_cycle(bundle, **kwargs):
+        calls.append(bundle)
+        return {"outcome": {
+            "validation": "BLOCK", "decision": "NO_TRADE",
+            "reason_codes": ["FAST_ACTIVATION_DEADLINE_EXCEEDED"],
+        }}
+
+    monkeypatch.setattr(service_module, "run_autonomous_cycle", fail_once_per_cycle)
+    clock = Clock()
+    with Database.open(tmp_path / "entry-retry.sqlite3") as db:
+        subject = make_service(db, clock)
+        subject.runtime_auditor_gate = PassGate()
+        subject._builder = lambda: SimpleNamespace(build=lambda **kwargs: snapshot[0])
+        subject._with_physical_canary_directive = lambda bundle: bundle
+
+        def cycle(trigger="SCHEDULED_SCAN", *, allow_execution=None):
+            return AutonomousExperimentService._run_cycle(subject, trigger, allow_execution=allow_execution)
+
+        cycle()
+        cycle()
+        subject._run_cycle = cycle
+        deferred = subject._run_cycle_with_lifecycle("SCHEDULED_SCAN")
+        assert len(calls) == 2
+        completed = db.execute(
+            "select payload_json from state_events where event_type = 'AUTONOMOUS_CYCLE_COMPLETED'"
+        ).fetchone()[0]
+        assert json.loads(completed)["gate_status"] == "BLOCK"
+        assert deferred["status"] == "PAPER_ENTRY_RETRY_DEFERRED"
+        assert deferred["blocking_reason_code"] == "FAST_ACTIVATION_DEADLINE_EXCEEDED"
+        if change == "time":
+            clock.value += service_module.PROVIDER_COOLDOWN_SECONDS
+        elif change == "eligibility":
+            snapshot[0] = value
+        elif change == "position":
+            snapshot[0] = snapshot[0].model_copy(update={"positions_snapshot": [{"symbol": "SPY"}]})
+        else:
+            snapshot[0] = snapshot[0].model_copy(update={"open_orders_snapshot": [{"order_ref": "existing"}]})
+
+        cycle()
+        assert len(calls) == 3

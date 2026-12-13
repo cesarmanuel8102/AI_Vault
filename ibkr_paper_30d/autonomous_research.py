@@ -368,6 +368,9 @@ OPTION_FALLBACK_RESEARCH_TOOLS = frozenset(
 )
 MAX_RESEARCH_REQUESTS_PER_TURN = 8
 DISCOVERY_TURN_TIMEOUT_SECONDS = 240
+RESEARCH_SCRIPT_TIMEOUT_SECONDS = 60.0
+PAPER_DISCOVERY_BUDGET_FRACTION = 0.60
+PAPER_EXACT_PROBE_DEADLINE_FRACTION = 0.75
 
 
 @dataclass(frozen=True)
@@ -579,6 +582,25 @@ class ResearchRequest(BaseModel, frozen=True):
         elif self.fallback_family is not None:
             raise ValueError("OPTION_FALLBACK_FAMILY_PHASE_MISMATCH")
         return self
+
+
+def _discovery_tool_timeout(request: ResearchRequest) -> float:
+    if request.tool is ResearchTool.RUN_RESEARCH_SCRIPT:
+        default = RESEARCH_SCRIPT_TIMEOUT_SECONDS
+    elif (
+        request.tool is ResearchTool.QUANTCONNECT
+        and str(request.arguments.get("operation", "")).strip().upper() == "RUN_LOCAL_BACKTEST"
+    ):
+        from .autonomy_toolbox import QUANTCONNECT_TIMEOUT_SECONDS
+
+        default = QUANTCONNECT_TIMEOUT_SECONDS
+    else:
+        return 0.0
+    try:
+        timeout = float(request.arguments.get("timeout_seconds", default))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0  # The tool reports malformed arguments through its normal validation.
+    return timeout if math.isfinite(timeout) else math.inf
 
 
 class ResearchResult(BaseModel, frozen=True):
@@ -1236,6 +1258,100 @@ def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, 
     )
 
 
+def _bind_exact_paper_facts(
+    raw: dict[str, Any],
+    request: InvocationRequest,
+    history: Sequence[Mapping[str, Any]],
+    phase: DecisionPhaseContext,
+) -> None:
+    """Fill omitted host fields; keep conflicting values for the revalidator."""
+    if raw.get("mode") != "FINAL" or raw.get("decision") != "PROPOSE_TRADE":
+        return
+    if phase.phase is not ResearchPhase.FAST_ACTIVATION or not phase.trigger_request_id:
+        return
+    try:
+        proposal = AutonomousTradeProposal.model_validate(raw.get("proposal"))
+    except ValidationError:
+        return
+    digest = sha256_json(proposal)
+    if phase.proposal_sha256 != digest:
+        return
+
+    results = []
+    for entry in history:
+        payload = entry.get("payload")
+        if (
+            entry.get("type") == "research_result" and isinstance(payload, Mapping)
+            and payload.get("request_id") == phase.trigger_request_id
+        ):
+            results.append(payload)
+    if len(results) != 1:
+        return
+    (result,) = results
+    facts = result.get("data")
+    if (
+        result.get("tool") != ResearchTool.BROKER_FEASIBILITY.value or result.get("success") is not True
+        or not isinstance(facts, Mapping) or facts.get("continuity_proposal_sha256") != digest
+    ):
+        return
+    try:
+        validated = AutonomousTradeProposal.model_validate(facts.get("validated_proposal"))
+    except ValidationError:
+        return
+    if sha256_json(validated) != digest:
+        return
+
+    accountability = raw.get("economic_accountability")
+    if isinstance(accountability, dict) and proposal.capital_sleeve:
+        sleeves = accountability.get("sleeves")
+        for sleeve in sleeves if isinstance(sleeves, list) else ():
+            if not isinstance(sleeve, dict) or sleeve.get("capital_sleeve") != proposal.capital_sleeve.value:
+                continue
+            rows = sleeve.get("strongest_alternatives_examined")
+            for row in rows if isinstance(rows, list) else ():
+                if (
+                    isinstance(row, dict) and row.get("disposition") == "SELECTED_FOR_PAPER"
+                    and row.get("proposal_sha256") is None
+                    and all(
+                        isinstance(row.get(key), str)
+                        and row[key].strip().upper() == getattr(proposal, key).strip().upper()
+                        for key in ("symbol", "sec_type", "direction", "method_family")
+                    )
+                ):
+                    row["proposal_sha256"] = digest
+
+    plan = raw.get("continuity_plan")
+    if not isinstance(plan, dict) or plan.get("schema") != "CODEX_ORDER_CONTINUITY_PLAN_V4":
+        return
+    binding = plan.get("order_binding")
+    host_identity = facts.get("continuity_host_bindings")
+    host_v4 = facts.get("continuity_v4_host_bindings")
+    if (
+        not isinstance(binding, dict) or binding.get("binding_type") != "NEW_PROPOSAL"
+        or not isinstance(host_identity, Mapping) or not isinstance(host_v4, Mapping)
+    ):
+        return
+    for key in (
+        "capital_sleeve", "canonical_contract_sha256", "ownership_group_sha256",
+        "product_family_sha256", "position_identity_sha256",
+        "sleeve_authority_sha256", "ownership_projection_sha256",
+    ):
+        if plan.get(key) is None and host_v4.get(key) is not None:
+            plan[key] = host_v4[key]
+    order_facts = {
+        "order_ref": f"{EXPERIMENT_ORDER_PREFIX}-a-{request.decision_cycle_id[-12:]}",
+        "proposal_sha256": digest,
+        "original_intent_sha256": digest,
+        **{
+            key: host_identity.get(key) for key in
+            ("account_identity_sha256", "contract_identity_sha256", "execution_client_id")
+        },
+    }
+    for key, value in order_facts.items():
+        if binding.get(key) is None and value is not None:
+            binding[key] = value
+
+
 def _paper_selection_hard_block(
     turn: AutonomousTurn,
     history: Sequence[Mapping[str, Any]],
@@ -1715,17 +1831,18 @@ class CodexAutonomousCLIProvider:
         decision_phase = decision_phase_from_history(
             history, require_full_fallback=not bool(_paper_selection_sleeves(bundle)),
         )
-        exact_probe_only = (
-            self._paper_activation_only and _paper_selection_sleeves(bundle)
-            and not bundle.positions_snapshot and not bundle.open_orders_snapshot
-        )
+        flat_paper = bool(_paper_selection_sleeves(bundle)) and not bundle.positions_snapshot and not bundle.open_orders_snapshot
+        exact_probe_only = self._paper_activation_only and flat_paper
+        paper_final = flat_paper and self._final_turn_required and decision_phase.trigger_request_id is not None
+        bounded_turn = exact_probe_only or paper_final
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
             output_path = workdir / "autonomous_turn.json"
             schema_path.write_text(
                 json.dumps(
-                    self.paper_exact_probe_schema() if exact_probe_only else self.strict_output_schema(),
+                    self.paper_exact_probe_schema() if exact_probe_only
+                    else self.strict_output_schema(paper_final=paper_final),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
@@ -1749,17 +1866,17 @@ class CodexAutonomousCLIProvider:
                 deduplicate_context=self.deduplicate_context,
             )
             repair_context: dict[str, Any] | None = None
-            maximum_repairs = 2
+            maximum_repairs = 1 if flat_paper else 2
             evidence_repair_attempted = False
             for semantic_attempt in range(maximum_repairs + 1):
                 # A repair corrects the existing response against existing evidence.
                 repair = repair_context is not None
                 effort = reasoning_effort_for_phase(
-                    ResearchPhase.FAST_ACTIVATION if repair or exact_probe_only else decision_phase.phase,
+                    ResearchPhase.FAST_ACTIVATION if repair or bounded_turn else decision_phase.phase,
                     request.reasoning_effort,
                 )
                 command = [executable]
-                if not repair and not exact_probe_only and native_search_enabled_for_phase(decision_phase.phase):
+                if not repair and not bounded_turn and native_search_enabled_for_phase(decision_phase.phase):
                     command.append("--search")
                 command.extend([
                     "exec", "--ephemeral", "--ignore-rules",
@@ -1781,7 +1898,7 @@ class CodexAutonomousCLIProvider:
                         completed = self._run_recorded_attempt(
                             command,
                             request=request, payload=payload,
-                            phase=ResearchPhase.FAST_ACTIVATION.value if exact_probe_only else decision_phase.phase.value,
+                            phase=ResearchPhase.FAST_ACTIVATION.value if bounded_turn else decision_phase.phase.value,
                             reasoning_effort=effort,
                             semantic_attempt=semantic_attempt + 1, process_attempt=attempt + 1,
                             text=True,
@@ -1852,6 +1969,10 @@ class CodexAutonomousCLIProvider:
                         }
                     if isinstance(raw, dict):
                         raw.setdefault("economic_accountability", None)
+                        if paper_final:
+                            _bind_exact_paper_facts(raw, request, history, decision_phase)
+                        if exact_probe_only and not isinstance(raw["research_requests"][0], dict):
+                            raise ValueError("PAPER_SELECTION_EXACT_PROBE_REQUIRED")
                     for item in raw.get("research_requests", []):
                         if isinstance(item, dict) and isinstance(
                             item.get("arguments"), str
@@ -2997,11 +3118,25 @@ class CodexAutonomousCLIProvider:
                 if final_turn_required else
                 "Research is bounded. Prioritize the exact quote and feasibility of the leading executable PAPER candidate."
             )
+            if (
+                final_turn_required and not bundle.positions_snapshot and not bundle.open_orders_snapshot
+                and phase.phase is ResearchPhase.FAST_ACTIVATION
+            ):
+                payload["output_contract"]["verified_exact_facts"] = (
+                    "For the unchanged, successful exact proposal only, leave the selected row proposal_sha256 "
+                    "and the continuity host fields null. The host fills and revalidates these fields from that "
+                    "probe: order_ref, account_identity_sha256, contract_identity_sha256, execution_client_id, "
+                    "original_intent_sha256, proposal_sha256 and the seven continuity_v4_host_bindings. "
+                    "Keep your own exit and all other economic and continuity terms."
+                )
             if paper_activation_only and not bundle.positions_snapshot and not bundle.open_orders_snapshot:
+                payload["output_contract"]["research_request_arguments"] = (
+                    "Provide a typed arguments object with the complete exact proposal."
+                )
                 payload["output_contract"]["final_turn_instruction"] = (
                     "Return one research_request for the model-selected leading candidate using "
                     "BROKER_FEASIBILITY and phase FAST_ACTIVATION. Include its exact order and complete "
-                    "proposal in the arguments JSON. The host records this probe and provides a separate "
+                    "proposal in arguments.proposal. The host records this probe and provides a separate "
                     "terminal turn for evidence and the final decision. Do not create a decision here."
                 )
             elif paper_activation_only:
@@ -3097,20 +3232,26 @@ class CodexAutonomousCLIProvider:
                 "required": list(properties), "additionalProperties": False,
             }
 
-        return object_schema({
+        schema = object_schema({
             "research_request": object_schema({
                 "request_id": {"type": "string"},
                 "tool": {"type": "string", "enum": ["BROKER_FEASIBILITY"]},
                 "phase": {"type": "string", "enum": ["FAST_ACTIVATION"]},
-                "arguments": {"type": "string", "description": "JSON object with the exact proposal"},
+                "arguments": object_schema({"proposal": {"$ref": "#/$defs/AutonomousTradeProposal"}}),
                 "purpose": {"type": "string"},
             }),
             "confidence": {"type": "number"},
             "reasoning_summary": {"type": "string"},
         })
+        definitions = CodexAutonomousCLIProvider.strict_output_schema()["$defs"]
+        schema["$defs"] = {
+            name: definitions[name]
+            for name in ("AutonomousTradeProposal", "CapitalSleeve", "ProposalLeg", "TimeInForce")
+        }
+        return schema
 
     @staticmethod
-    def strict_output_schema() -> dict[str, Any]:
+    def strict_output_schema(*, paper_final: bool = False) -> dict[str, Any]:
         schema = AutonomousTurn.model_json_schema()
 
         def normalize(node: object) -> None:
@@ -3155,6 +3296,14 @@ class CodexAutonomousCLIProvider:
                 ),
             }
         )
+        if paper_final:
+            schema["properties"]["mode"] = {"type": "string", "enum": ["FINAL"]}
+            binding_properties = schema["$defs"]["ContinuityOrderBinding"]["properties"]
+            for key in (
+                "order_ref", "account_identity_sha256", "contract_identity_sha256",
+                "execution_client_id", "original_intent_sha256",
+            ):
+                binding_properties[key] = {"anyOf": [binding_properties[key], {"type": "null"}]}
         return schema
 
     @staticmethod
@@ -3441,7 +3590,8 @@ class AutonomousResearchLoop:
     ) -> AutonomousResearchOutcome:
         history: list[dict[str, Any]] = []
         telemetry = ResearchTelemetryAccumulator()
-        deadline_monotonic = time.monotonic() + request.timeout_seconds
+        started_monotonic = time.monotonic()
+        deadline_monotonic = started_monotonic + request.timeout_seconds
         if request.decision_cycle_id != bundle.decision_cycle_id:
             return self._blocked(history, telemetry, 0, "CYCLE_MISMATCH")
         if request.input_bundle_sha256 != bundle.sha256:
@@ -3455,6 +3605,10 @@ class AutonomousResearchLoop:
 
         manifest = self.toolbox.manifest()
         paper_selection_active = bool(_paper_selection_sleeves(bundle))
+        bounded_entry = paper_selection_active and not bundle.positions_snapshot and not bundle.open_orders_snapshot
+        discovery_deadline = started_monotonic + request.timeout_seconds * PAPER_DISCOVERY_BUDGET_FRACTION
+        probe_deadline = started_monotonic + request.timeout_seconds * PAPER_EXACT_PROBE_DEADLINE_FRACTION
+        discovery_exhausted = False
         activation_started_monotonic: float | None = None
         activation_target_seconds: int | None = None
         activation_proposal_sha256: str | None = None
@@ -3502,13 +3656,29 @@ class AutonomousResearchLoop:
             phase_before_turn = decision_phase_from_history(
                 history, require_full_fallback=not paper_selection_active,
             )
+            now = time.monotonic()
+            discovery = phase_before_turn.phase is ResearchPhase.DISCOVERY
             exact_probe_only = (
-                paper_selection_active
-                and round_index == self.max_rounds
-                and phase_before_turn.phase is ResearchPhase.DISCOVERY
+                paper_selection_active and discovery and not exact_probe_used
+                and (
+                    round_index == self.max_rounds
+                    or (bounded_entry and (discovery_exhausted or now + 1 > discovery_deadline))
+                )
             )
-            remaining_seconds = deadline_monotonic - time.monotonic()
+            terminal_entry = bounded_entry and (exact_probe_used or not discovery)
+            remaining_seconds = deadline_monotonic - now
+            if bounded_entry and not terminal_entry:
+                stage_deadline = probe_deadline if exact_probe_only else discovery_deadline
+                remaining_seconds = stage_deadline - now
+                if remaining_seconds < 1:
+                    return self._blocked(
+                        history, telemetry, round_index - 1, "PAPER_EXACT_PROBE_BUDGET_EXHAUSTED",
+                    )
             if remaining_seconds <= 0:
+                if terminal_entry:
+                    return self._blocked(
+                        history, telemetry, round_index - 1, "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                    )
                 raise TimeoutError("autonomous research invocation timed out")
             if (
                 not paper_selection_active
@@ -3535,21 +3705,24 @@ class AutonomousResearchLoop:
             )
             if callable(timeout_setter):
                 turn_budget = remaining_seconds
-                if phase_before_turn.phase is ResearchPhase.DISCOVERY:
+                if discovery and not terminal_entry:
                     turn_budget = min(
                         turn_budget, DISCOVERY_TURN_TIMEOUT_SECONDS
                     )
                 timeout_setter(
                     max(
                         1,
-                        min(request.timeout_seconds, math.ceil(turn_budget)),
+                        min(
+                            request.timeout_seconds,
+                            math.floor(turn_budget) if bounded_entry else math.ceil(turn_budget),
+                        ),
                     )
                 )
             final_turn_setter = getattr(
                 self.provider, "set_final_turn_required", None
             )
             if callable(final_turn_setter):
-                final_turn_setter(round_index >= self.max_rounds and not exact_probe_only)
+                final_turn_setter(terminal_entry or (round_index >= self.max_rounds and not exact_probe_only))
             activation_only_setter = getattr(self.provider, "set_paper_activation_only", None)
             if callable(activation_only_setter):
                 activation_only_setter(exact_probe_only)
@@ -3558,22 +3731,33 @@ class AutonomousResearchLoop:
                     request, bundle, history, manifest
                 )
             except TimeoutError:
-                if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
+                if terminal_entry or phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                     append_activation_completion("DEADLINE_EXCEEDED")
                     return self._blocked(
-                        history,
-                        telemetry,
-                        round_index - 1,
-                        "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+                        history, telemetry, round_index - 1, "FAST_ACTIVATION_DEADLINE_EXCEEDED",
                     )
-                raise
+                if not bounded_entry:
+                    raise
+                if exact_probe_only:
+                    return self._blocked(history, telemetry, round_index - 1, "PAPER_EXACT_PROBE_BUDGET_EXHAUSTED")
+                if not any(
+                    item.get("type") == "research_result" and item["payload"].get("success") is True
+                    for item in history
+                ):
+                    return self._blocked(history, telemetry, round_index - 1, "PAPER_DISCOVERY_BUDGET_EXHAUSTED")
+                discovery_exhausted = True
+                history.append({
+                    "round": round_index, "type": "paper_discovery_budget_exhausted",
+                    "payload": {"reason": "DISCOVERY_TIMEOUT", "next_phase": "EXACT_BROKER_FEASIBILITY"},
+                })
+                continue
             history.append({
                 "round": round_index,
                 "type": "model_turn",
                 "payload": turn.model_dump(mode="json"),
             })
             if (
-                phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
+                (terminal_entry or phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION)
                 and activation_deadline_exceeded()
             ):
                 append_activation_completion("DEADLINE_EXCEEDED")
@@ -3606,6 +3790,8 @@ class AutonomousResearchLoop:
                     history, telemetry, round_index, accountability_error
                 )
             if turn.mode == AutonomousTurnMode.RESEARCH:
+                if terminal_entry:
+                    return self._blocked(history, telemetry, round_index, "FAST_ACTIVATION_RESEARCH_FORBIDDEN")
                 if exact_probe_only:
                     if (
                         len(turn.research_requests) != 1
@@ -3639,6 +3825,27 @@ class AutonomousResearchLoop:
                     return self._blocked(history, telemetry, round_index, "RESEARCH_REQUEST_BATCH_TOO_LARGE"
                     )
                 for research_request in turn.research_requests:
+                    if bounded_entry:
+                        if research_request.phase is ResearchPhase.FAST_ACTIVATION:
+                            if time.monotonic() >= probe_deadline:
+                                return self._blocked(
+                                    history, telemetry, round_index, "PAPER_EXACT_PROBE_BUDGET_EXHAUSTED",
+                                )
+                        else:
+                            discovery_remaining = discovery_deadline - time.monotonic()
+                            if discovery_remaining <= 0:
+                                discovery_exhausted = True
+                                break
+                            if _discovery_tool_timeout(research_request) > discovery_remaining:
+                                history.append({
+                                    "round": round_index, "type": "paper_discovery_request_deferred",
+                                    "payload": {
+                                        "request_id": research_request.request_id,
+                                        "tool": research_request.tool.value,
+                                        "reason": "OPTIONAL_TOOL_TIMEOUT_EXCEEDS_DISCOVERY_BUDGET",
+                                    },
+                                })
+                                continue
                     if research_request.phase is ResearchPhase.FAST_ACTIVATION:
                         candidate = _validated_activation_proposal(
                             research_request.arguments
@@ -3735,6 +3942,10 @@ class AutonomousResearchLoop:
                 )
 
             decision = turn.decision or TraderDecision.NO_TRADE
+            if terminal_entry and discovery and decision is TraderDecision.PROPOSE_TRADE:
+                return self._blocked(
+                    history, telemetry, round_index, "PAPER_SELECTION_EXACT_PROBE_REJECTED",
+                )
             if phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                 permitted = {TraderDecision.PROPOSE_TRADE, TraderDecision.NO_TRADE}
                 if _paper_selection_sleeves(bundle):

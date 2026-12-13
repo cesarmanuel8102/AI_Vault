@@ -15,6 +15,7 @@ from typing import Any, Callable
 from .autonomous_research import (
     CodexAutonomousCLIProvider,
     ProviderOutputContractError,
+    _paper_selection_sleeves,
 )
 from .autonomous_runtime import run_autonomous_cycle
 from .autonomous_state import (
@@ -52,12 +53,24 @@ from .session_orchestration import (
     decide_multi_universe_orchestration,
     decide_session_orchestration,
 )
-from .trader_invocation import TraderDecision
+from .trader_invocation import TraderDecision, TraderInputBundle
 from .types import new_uuid7
 
 
 _SESSION_EVIDENCE_UNSET = object()
 PROVIDER_COOLDOWN_SECONDS = 900.0
+_PAPER_ENTRY_REPEAT_FAILURES = frozenset({
+    "FAST_ACTIVATION_DEADLINE_EXCEEDED",
+    "PAPER_DISCOVERY_BUDGET_EXHAUSTED",
+    "PAPER_EXACT_PROBE_BUDGET_EXHAUSTED",
+    "PAPER_SELECTION_EXACT_PROBE_REQUIRED",
+    "PAPER_SELECTION_EXACT_PROBE_REJECTED",
+    "INFORMATION_QUALITY_EVIDENCE_REF_INVALID",
+    "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED",
+    "ECONOMIC_FEEDBACK_ADAPTATION_ARTIFACT_NOT_VERIFIED",
+    "ECONOMIC_ACCOUNTABILITY_INVALID",
+    "OUTPUT_INVALID",
+})
 
 
 class AutonomousServiceError(RuntimeError):
@@ -329,6 +342,10 @@ class AutonomousExperimentService:
         self._provider_cooldown_failure: str | None = None
         self._provider_resume_after_utc: str | None = None
         self._restore_provider_cooldown()
+        self._paper_entry_scope: tuple[tuple[str, tuple[str, ...]], ...] = ()
+        self._paper_entry_retry_reason: str | None = None
+        self._paper_entry_failures = 0
+        self._paper_entry_retry_until = 0.0
         self.canary_fair_cycle_limit = (
             canary_fair_cycle_limit
             if canary_fair_cycle_limit is not None
@@ -732,6 +749,33 @@ class AutonomousExperimentService:
             account_identity_sha256=self.provider_account_identity_sha256,
         )
 
+    def _paper_entry_retry_remaining(self, bundle: TraderInputBundle) -> float:
+        scope = ()
+        if isinstance(bundle, TraderInputBundle) and not bundle.positions_snapshot and not bundle.open_orders_snapshot:
+            entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+            scope = tuple(
+                (sleeve.value, tuple(sorted(entries[sleeve.value]["eligible_family_sha256"])))
+                for sleeve in _paper_selection_sleeves(bundle)
+            )
+        if scope != self._paper_entry_scope:
+            self._paper_entry_scope = scope
+            self._record_paper_entry_outcome(())
+        return max(0.0, self._paper_entry_retry_until - self.monotonic())
+
+    def _record_paper_entry_outcome(self, reason_codes: tuple[str, ...]) -> None:
+        reason = next(
+            (base for code in reason_codes if (base := code.partition(":")[0]) in _PAPER_ENTRY_REPEAT_FAILURES),
+            None,
+        ) if self._paper_entry_scope else None
+        if reason is None or reason != self._paper_entry_retry_reason:
+            self._paper_entry_retry_reason = reason
+            self._paper_entry_failures = 0
+            self._paper_entry_retry_until = 0.0
+        if reason is not None:
+            self._paper_entry_failures += 1
+            if self._paper_entry_failures >= 2:
+                self._paper_entry_retry_until = self.monotonic() + PROVIDER_COOLDOWN_SECONDS
+
     def _run_cycle(
         self,
         trigger: str,
@@ -909,6 +953,19 @@ class AutonomousExperimentService:
                 "auditor": auditor,
             }
 
+        paper_retry_remaining = self._paper_entry_retry_remaining(bundle)
+        if paper_retry_remaining > 0:
+            return {
+                "schema": "CODEX_IBKR_AUTONOMOUS_SERVICE_CYCLE_V2",
+                "status": "PAPER_ENTRY_RETRY_DEFERRED",
+                "gate": "PAPER_ENTRY_RETRY",
+                "model_invoked": False,
+                "blocking_reason_code": self._paper_entry_retry_reason,
+                "retry_after_seconds": paper_retry_remaining,
+                "reason_codes": ["PAPER_ENTRY_RETRY_DEFERRED", self._paper_entry_retry_reason],
+                "auditor_gate": auditor,
+            }
+
         execution_allowed = (
             self.execute_paper if allow_execution is None else bool(allow_execution)
         )
@@ -943,6 +1000,8 @@ class AutonomousExperimentService:
             if _is_recoverable_provider_failure(
                 exc, provider_failure_code, provider_failure_detail
             ):
+                if isinstance(provider_failure_code, str):
+                    self._record_paper_entry_outcome((provider_failure_code,))
                 if provider_failure_code != self._last_recoverable_provider_failure_code:
                     _append_alert(
                         self.db,
@@ -963,6 +1022,10 @@ class AutonomousExperimentService:
                 raise RecoverableProviderInvocationError(str(exc)) from exc
             raise
         outcome = result.get("outcome") or {}
+        self._record_paper_entry_outcome(
+            tuple(str(code) for code in outcome.get("reason_codes") or ())
+            if outcome.get("validation") == "BLOCK" else (),
+        )
         execution = result.get("execution")
         if isinstance(execution, dict) and execution.get("success") is False:
             execution_status = str(execution.get("status") or "BLOCKED").upper()
@@ -1386,6 +1449,8 @@ class AutonomousExperimentService:
             gate_evidence = result.get("auditor") or {}
         elif gate == "EXECUTION":
             gate_evidence = result.get("execution") or {}
+        elif gate == "PAPER_ENTRY_RETRY":
+            gate_evidence = {"gate_status": "BLOCK"}
         else:
             gate_evidence = result.get("auditor_gate") or {}
         gate_status = str(

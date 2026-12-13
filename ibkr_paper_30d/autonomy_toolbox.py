@@ -33,6 +33,7 @@ from .autonomous_research import (
     ResearchRequest,
     ResearchResult,
     ResearchTool,
+    RESEARCH_SCRIPT_TIMEOUT_SECONDS,
 )
 from .autonomy_workspace import AutonomyWorkspace
 from .source_provenance import tolerant_sha256
@@ -874,7 +875,7 @@ class AutonomyToolbox:
             run = self.workspace.run_script(
                 str(arguments["path"]),
                 cycle_id=cycle_id,
-                timeout_seconds=float(arguments.get("timeout_seconds", 60)),
+                timeout_seconds=float(arguments.get("timeout_seconds", RESEARCH_SCRIPT_TIMEOUT_SECONDS)),
                 arguments=script_arguments,
             )
         except Exception as exc:

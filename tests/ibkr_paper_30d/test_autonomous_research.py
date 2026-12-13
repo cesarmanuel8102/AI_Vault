@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from ibkr_paper_30d.canonical import sha256_json
+from ibkr_paper_30d.continuity_models import TimeInForce
 from ibkr_paper_30d.autonomous_research import (
     AdvisoryPriorAttribution,
     AutonomousOpenOrderAction,
@@ -2167,3 +2168,225 @@ def test_flat_paper_exact_probe_round_uses_narrow_provider_and_research_turn():
     assert len(captured) == 1
     assert "--search" not in captured[0][0]
     assert 'model_reasoning_effort="medium"' in captured[0][0]
+
+
+@pytest.mark.parametrize("sleeve", [CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE])
+@pytest.mark.parametrize("validation", [True, False])
+def test_flat_paper_discovery_timeout_protects_exact_check_and_terminal_turn(
+    monkeypatch, sleeve, validation,
+):
+    clock = [0.0]
+    monkeypatch.setattr("ibkr_paper_30d.autonomous_research.time.monotonic", lambda: clock[0])
+    value = _mandatory_selection_bundle()
+    final = _selection_turn()
+    original = final.proposal
+    if sleeve is CapitalSleeve.CONTINUOUS_SLEEVE:
+        candidate = original.model_copy(update={
+            "capital_sleeve": sleeve, "symbol": "BTC", "sec_type": "CRYPTO",
+            "expiry": None, "strike": None, "right": None, "time_in_force": TimeInForce.IOC,
+        })
+    else:
+        candidate = original
+    account = final.economic_accountability
+    winner = account.sleeves[0].strongest_alternatives_examined[0].model_copy(update={
+        "symbol": candidate.symbol, "sec_type": candidate.sec_type,
+        "proposal_sha256": sha256_json(candidate),
+    })
+    final = final.model_copy(update={
+        "proposal": candidate,
+        "economic_accountability": account.model_copy(update={"sleeves": [
+            row.model_copy(update={
+                "strongest_alternatives_examined": [winner] if row.capital_sleeve is sleeve else [],
+                "no_identifiable_candidate": row.capital_sleeve is not sleeve,
+            })
+            for row in account.sleeves
+        ]}),
+    })
+    discover = AutonomousTurn(
+        mode="RESEARCH", confidence="0.6", reasoning_summary="Compare prices.",
+        research_requests=[
+            ResearchRequest(
+                request_id="optional-script", tool=ResearchTool.RUN_RESEARCH_SCRIPT,
+                purpose="Optional deeper comparison", arguments={"path": "slow.py", "timeout_seconds": 90},
+            ),
+            ResearchRequest(
+                request_id="optional-backtest", tool=ResearchTool.QUANTCONNECT,
+                purpose="Optional historical comparison", arguments={"operation": "RUN_LOCAL_BACKTEST"},
+            ),
+            ResearchRequest(
+                request_id="quote", tool=ResearchTool.QUOTE, purpose="Compare prices", arguments={},
+            ),
+        ],
+    )
+    probe = AutonomousTurn(
+        mode="RESEARCH", confidence="0.7", reasoning_summary="Check the selected variant.",
+        research_requests=[ResearchRequest(
+            request_id="exact", tool=ResearchTool.BROKER_FEASIBILITY,
+            phase=ResearchPhase.FAST_ACTIVATION, purpose="Check feasibility",
+            arguments={"proposal": candidate.model_dump(mode="json")},
+        )],
+    )
+
+    class TimedProvider(SequenceProvider):
+        def __init__(self):
+            super().__init__([discover, probe, final])
+            self.budgets = []
+            self.exact = []
+
+        def set_turn_timeout_budget(self, seconds):
+            self.budgets.append(seconds)
+
+        def set_paper_activation_only(self, required):
+            self.exact.append(required)
+
+        def next_turn(self, *args):
+            if len(self.budgets) == 2:
+                clock[0] += self.budgets[-1]
+                raise TimeoutError("scripted shared-budget exhaustion")
+            turn = super().next_turn(*args)
+            clock[0] += (12, 14, 25)[len(self.histories) - 1]
+            return turn
+
+    provider = TimedProvider()
+    toolbox = FakeToolbox(validation=validation)
+    invocation = request(value).model_copy(update={"timeout_seconds": 120})
+    outcome = AutonomousResearchLoop(provider, toolbox, max_rounds=5).run(invocation, value)
+    assert provider.exact == [False, False, True, False]
+    assert provider.budgets[0:3] == [72, 60, 18]
+    assert provider.budgets[-1] >= 25
+    assert [item.tool for item in toolbox.requests] == [ResearchTool.QUOTE, ResearchTool.BROKER_FEASIBILITY]
+    deferred = [item["payload"]["request_id"] for item in outcome.transcript
+                if item["type"] == "paper_discovery_request_deferred"]
+    assert deferred == ["optional-script", "optional-backtest"]
+    assert outcome.accepted is validation, outcome.reason_codes
+    expected = () if validation else ("BROKER_FEASIBILITY_FAILED",)
+    assert outcome.reason_codes == expected
+
+
+def test_paper_exact_probe_schema_describes_the_complete_typed_proposal():
+    schema = CodexAutonomousCLIProvider.paper_exact_probe_schema()
+    arguments = schema["properties"]["research_request"]["properties"]["arguments"]
+    assert arguments["type"] == "object"
+    assert arguments["properties"]["proposal"]["$ref"] == "#/$defs/AutonomousTradeProposal"
+    assert schema["$defs"]["AutonomousTradeProposal"]["additionalProperties"] is False
+
+
+
+@pytest.mark.parametrize("sleeve", [CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE])
+@pytest.mark.parametrize("matching_result", [True, False])
+def test_paper_final_binds_only_missing_facts_from_the_successful_exact_probe(sleeve, matching_result):
+    from ibkr_paper_30d.autonomous_research import _bind_exact_paper_facts, decision_phase_from_history
+
+    value = _mandatory_selection_bundle()
+    candidate = _selection_turn().proposal.model_copy(update={"capital_sleeve": sleeve})
+    payload = candidate.model_dump(mode="json")
+    exact_hash = sha256_json(candidate)
+    probe = ResearchRequest(
+        request_id="chosen", tool=ResearchTool.BROKER_FEASIBILITY,
+        phase=ResearchPhase.FAST_ACTIVATION, purpose="Check the exact candidate",
+        arguments={"proposal": payload},
+    )
+    history = [
+        {"type": "model_turn", "payload": {"research_requests": [probe.model_dump(mode="json")]}},
+        {"type": "research_result", "payload": ResearchResult(
+            request_id="chosen", tool=probe.tool, success=True,
+            data={
+                "validated_proposal": payload,
+                "continuity_proposal_sha256": exact_hash if matching_result else "7" * 64,
+                "continuity_v4_host_bindings": {"ownership_group_sha256": "5" * 64},
+                "continuity_host_bindings": {
+                    "account_identity_sha256": "4" * 64,
+                    "contract_identity_sha256": "6" * 64,
+                    "execution_client_id": 19761,
+                },
+            },
+        ).model_dump(mode="json")},
+    ]
+    row = {
+        "disposition": "SELECTED_FOR_PAPER", "symbol": candidate.symbol,
+        "sec_type": candidate.sec_type, "direction": candidate.direction,
+        "method_family": candidate.method_family, "proposal_sha256": None,
+    }
+    fresh = {
+        "mode": "FINAL", "decision": "PROPOSE_TRADE", "proposal": payload,
+        "economic_accountability": {"sleeves": [
+            {"capital_sleeve": sleeve.value, "strongest_alternatives_examined": [row]},
+        ]},
+        "continuity_plan": {
+            "schema": "CODEX_ORDER_CONTINUITY_PLAN_V4",
+            "order_binding": {
+                "binding_type": "NEW_PROPOSAL", "contract_identity_sha256": "9" * 64,
+                "original_intent_sha256": None,
+            },
+        },
+    }
+    _bind_exact_paper_facts(fresh, request(value), history, decision_phase_from_history(history))
+    plan = fresh["continuity_plan"]
+    binding = plan["order_binding"]
+    assert binding["contract_identity_sha256"] == "9" * 64
+    if matching_result:
+        assert binding["account_identity_sha256"] == "4" * 64
+        assert binding["original_intent_sha256"] == exact_hash
+        assert plan["ownership_group_sha256"] == "5" * 64
+        assert row["proposal_sha256"] == exact_hash
+    else:
+        assert row["proposal_sha256"] is None
+        assert "account_identity_sha256" not in binding
+        assert "ownership_group_sha256" not in plan
+
+
+def test_flat_paper_exact_probe_limits_invalid_responses_to_one_repair():
+    import json
+    from pathlib import Path
+    from test_autonomous_codex_provider import _consumption_response
+
+    value = _mandatory_selection_bundle()
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(json.loads(kwargs["input"]))
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            '{"research_request": null, "confidence": 0.7, "reasoning_summary": "invalid probe"}',
+            encoding="utf-8",
+        )
+        return _consumption_response(command)
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.set_paper_activation_only(True)
+    invocation = request(value).model_copy(update={
+        "requested_model": "gpt-5.6-sol", "actual_model": "gpt-5.6-sol",
+    })
+    with pytest.raises(RuntimeError, match="AUTONOMOUS_CODEX_OUTPUT_INVALID"):
+        provider.next_turn(invocation, value, [], [])
+    assert len(calls) == 2
+    assert "semantic_repair" in calls[-1]
+
+
+
+def test_flat_paper_cannot_reuse_a_rejected_reserved_probe_for_a_proposal():
+    value = _mandatory_selection_bundle()
+    final = _selection_turn()
+    probe = AutonomousTurn(
+        mode="RESEARCH", confidence="0.7", reasoning_summary="Check exact economics.",
+        research_requests=[ResearchRequest(
+            request_id="changed-price", tool=ResearchTool.BROKER_FEASIBILITY,
+            phase=ResearchPhase.FAST_ACTIVATION, purpose="Check feasibility",
+            arguments={"proposal": final.proposal.model_dump(mode="json")},
+        )],
+    )
+
+    class RejectedProbe(FakeToolbox):
+        def execute(self, request, bundle):
+            return ResearchResult(
+                request_id=request.request_id, tool=request.tool,
+                success=False, error="STALE_QUOTE",
+            )
+
+        def validate_proposal(self, proposal, bundle):
+            pytest.fail("The terminal turn tried to advance a failed reserved broker probe.")
+
+    outcome = AutonomousResearchLoop(
+        SequenceProvider([probe, final]), RejectedProbe(), max_rounds=1,
+    ).run(request(value), value)
+    assert not outcome.accepted
+    assert outcome.reason_codes == ("PAPER_SELECTION_EXACT_PROBE_REJECTED",)
