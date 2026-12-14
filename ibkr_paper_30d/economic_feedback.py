@@ -810,6 +810,11 @@ def _validate_information_quality(
             complete = bool(requirements) and _gap_resolution_supported(requirements[0], refs, results, history, bundle)
             if not complete:
                 return f"INFORMATION_GAP_RESOLUTION_UNSUPPORTED:{sleeve_name}:{gap_id}"
+        if sleeve.carries_closed_regular_obligations:
+            expected_ids = closed_regular_obligation_ids(bundle, prior_information_obligations)
+            if tuple(item.gap_id for item in sleeve.deferred_information_gaps) != expected_ids:
+                return f"INFORMATION_GAP_DEFERRAL_UNSUPPORTED:{sleeve_name}:session"
+            continue
         followup_error = _validate_prior_information_followup(
             sleeve,
             sleeve_name=sleeve_name,
@@ -892,6 +897,40 @@ def _validated_information_obligations(
         "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES",
         "sleeves": sleeves,
     }
+
+
+def closed_regular_obligation_ids(bundle: Any, obligations: Mapping[str, Any]) -> tuple[str, ...]:
+    """Only a reconciled, flat, closed regular session can carry verified open IDs."""
+    if (
+        not getattr(bundle, "multi_sleeve_v4_active", False)
+        or bundle.market_session_state not in {"AFTER_HOURS", "CLOSED", "PREMARKET"}
+        or bundle.positions_snapshot or bundle.open_orders_snapshot
+        or bundle.physical_canary_directive is not None
+        or bundle.kill_switch_state != "KILL_SWITCH_CLEAR"
+        or bundle.reconciliation_receipt.get("status") != "PASS"
+        or obligations.get("schema") != "INFORMATION_QUALITY_OBLIGATIONS_V1"
+        or obligations.get("source") != "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES"
+    ):
+        return ()
+    gates = bundle.multi_sleeve_portfolio.get("entry_eligibility") or {}
+    regular = gates.get("REGULAR_SLEEVE") or {}
+    if (
+        regular.get("status") != "BLOCK"
+        or regular.get("reason_codes") != ["FAMILY_SESSION_CLOSED"]
+        or (gates.get("CONTINUOUS_SLEEVE") or {}).get("status") != "PASS"
+    ):
+        return ()
+    gaps = ((obligations.get("sleeves") or {}).get("REGULAR_SLEEVE") or {}).get("unresolved_gaps") or ()
+    ids = []
+    for gap in gaps:
+        if not isinstance(gap, Mapping):
+            return ()
+        gap_id = gap.get("gap_id")
+        if (not isinstance(gap_id, str) or not gap_id.strip() or len(gap_id) > 128
+                or not all(gap.get(key) for key in ("required_information", "expected_source", "retry_trigger"))):
+            return ()
+        ids.append(gap_id)
+    return tuple(ids) if len(set(ids)) == len(ids) else ()
 
 
 def _validate_prior_information_followup(

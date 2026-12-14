@@ -2335,6 +2335,70 @@ def test_paper_final_binds_only_missing_facts_from_the_successful_exact_probe(sl
         assert "ownership_group_sha256" not in plan
 
 
+def test_provider_binds_closed_regular_record_and_continuous_proposal_reaches_broker_gate():
+    import json
+    from pathlib import Path
+    from jsonschema import Draft202012Validator
+    from test_autonomous_codex_provider import _consumption_response
+    from test_economic_feedback import _process_observation_with_prior_gap
+
+    value = _mandatory_selection_bundle().model_copy(update={"market_session_state": "AFTER_HOURS"})
+    value.multi_sleeve_portfolio["entry_eligibility"]["REGULAR_SLEEVE"].update(
+        status="BLOCK", reason_codes=["FAMILY_SESSION_CLOSED"],
+    )
+    policy = {"prior_information_obligations": _process_observation_with_prior_gap()["information_quality_obligations"]}
+    base = _selection_turn()
+    selected = base.proposal.model_copy(update={
+        "capital_sleeve": CapitalSleeve.CONTINUOUS_SLEEVE, "symbol": "BTC", "sec_type": "CRYPTO",
+    })
+    account = base.economic_accountability.sleeves[0]
+    ranked = account.strongest_alternatives_examined[0].model_copy(update={
+        "symbol": "BTC", "sec_type": "CRYPTO", "proposal_sha256": sha256_json(selected),
+    })
+    active = account.model_copy(update={"capital_sleeve": CapitalSleeve.CONTINUOUS_SLEEVE,
+                                         "strongest_alternatives_examined": [ranked]})
+    proposal_data = selected.model_dump(mode="json")
+    probe = ResearchRequest(request_id="exact", tool=ResearchTool.BROKER_FEASIBILITY,
+                            phase=ResearchPhase.FAST_ACTIVATION, purpose="Check exact crypto order",
+                            arguments={"proposal": proposal_data})
+    history = [
+        {"type": "model_turn", "payload": {"research_requests": [probe.model_dump(mode="json")]}},
+        {"type": "research_result", "payload": ResearchResult(request_id="exact", tool=probe.tool,
+         success=True, data={"validated_proposal": proposal_data,
+                            "continuity_proposal_sha256": sha256_json(selected)}).model_dump(mode="json")},
+    ]
+
+    def runner(command, **kwargs):
+        response = _consumption_response(command)
+        schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
+        validation = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/EconomicDecisionAccountability"})
+        raw = base.model_dump(mode="json")
+        raw["proposal"] = proposal_data
+        raw["economic_accountability"]["sleeves"] = [active.model_dump(mode="json")]
+        validation.validate(raw["economic_accountability"])
+        assert not validation.is_valid(base.economic_accountability.model_dump(mode="json"))
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(raw), encoding="utf-8")
+        return response
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.workspace_context = {"economic_feedback_policy": policy}
+    provider.set_final_turn_required(True)
+    inv = request(value).model_copy(update={"requested_model": "gpt-5.6-sol", "actual_model": "gpt-5.6-sol"})
+    turn = provider.next_turn(inv, value, history, [])
+    regular, continuous = turn.economic_accountability.sleeves
+    assert regular.carries_closed_regular_obligations
+    assert continuous == active and turn.proposal == selected
+    for passed in (False, True):
+        sequence = SequenceProvider([turn])
+        sequence.workspace_context = provider.workspace_context
+        outcome = AutonomousResearchLoop(sequence, FakeToolbox(validation=passed)).run(inv, value)
+        assert outcome.accepted is passed
+        if passed:
+            assert outcome.proposal == selected
+        else:
+            assert outcome.reason_codes == ("BROKER_FEASIBILITY_FAILED",)
+
+
 def test_flat_paper_exact_probe_limits_invalid_responses_to_one_repair():
     import json
     from pathlib import Path

@@ -1662,6 +1662,9 @@ class AutonomousStateBuilder:
             except (TypeError, ValueError):
                 continue
             for sleeve_record in accountability.sleeves:
+                if sleeve_record.carries_closed_regular_obligations:
+                    # A session closure contributes no new research, attempts, or resolutions.
+                    continue
                 sleeve = sleeve_record.capital_sleeve.value
                 state = states.setdefault(
                     sleeve,

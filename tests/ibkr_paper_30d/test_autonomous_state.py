@@ -1924,6 +1924,32 @@ def test_reliability_durable_gap_keeps_original_need_on_legacy_restatement(tmp_p
     assert state["REGULAR_SLEEVE"]["unresolved_gaps"][0]["required_information"] == "Current executable evidence for fresh-chain."
 
 
+def test_regular_session_carry_preserves_entire_ledger_obligation_on_reopen(tmp_path):
+    from ibkr_paper_30d.autonomous_research import _closed_regular_accountability
+    from test_economic_feedback import _v4_bundle
+
+    original = _quality_accountability_payload(regular_gap="regular-session-priority-and-executable-evidence")
+    with Database.open(tmp_path / "closed.sqlite3") as db:
+        def persist(index, payload):
+            _persist_completed_cycle(db, index=index, trigger="SCHEDULED_SCAN", decision="PROPOSE_TRADE",
+                                     accepted=True, symbols=[], tools=[], economic_accountability=payload)
+
+        persist(1, original)
+        state = builder(db, FakeToolbox())
+        before = state._durable_information_quality_obligations()
+        policy = {"prior_information_obligations": {
+            "schema": "INFORMATION_QUALITY_OBLIGATIONS_V1",
+            "source": "HASH_VERIFIED_ACCEPTED_FINAL_OUTCOMES", "sleeves": before,
+        }}
+        closed = _v4_bundle(regular_status="BLOCK").model_copy(update={"market_session_state": "AFTER_HOURS"})
+        payload = _quality_accountability_payload(continuous_gap="new-crypto-gap")
+        payload["sleeves"][0] = _closed_regular_accountability(closed, policy).model_dump(mode="json")
+        persist(2, payload)
+        after = state._durable_information_quality_obligations()
+        assert before["REGULAR_SLEEVE"] == after["REGULAR_SLEEVE"]
+        assert after["CONTINUOUS_SLEEVE"]["unresolved_gaps"][0]["gap_id"] == "new-crypto-gap"
+
+
 def test_deferred_gap_keeps_original_retry_trigger_and_acquisition_count(tmp_path):
     original = _quality_accountability_payload(continuous_gap="independent-test")
     pending = _quality_accountability_payload()

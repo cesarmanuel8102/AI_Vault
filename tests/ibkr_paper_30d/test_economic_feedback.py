@@ -640,6 +640,37 @@ def test_prior_gap_accepts_attempt_provider_transition_or_quantified_deprioritiz
     ) is None
 
 
+def test_host_carries_closed_regular_gap_and_reopening_requires_followup():
+    from ibkr_paper_30d.autonomous_research import _closed_regular_accountability
+
+    policy = build_economic_feedback_policy(_projection(), _process_observation_with_prior_gap())
+    closed = _v4_bundle(regular_status="BLOCK").model_copy(update={"market_session_state": "AFTER_HOURS"})
+    regular = _closed_regular_accountability(closed, policy)
+    assert [item.gap_id for item in regular.deferred_information_gaps] == ["fresh-chain"]
+    assert not regular.information_gaps and not regular.resolved_information_gaps
+    account = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    continuous = account.sleeves[1]
+    turn = _no_trade(account.model_copy(update={"sleeves": [regular, continuous]}))
+    assert validate_economic_feedback_turn(turn, policy, bundle=closed) is None
+    invalid = continuous.model_copy(update={"decision_scope": "INCOMPLETE_SEARCH", "information_gaps": []})
+    invalid_turn = _no_trade(account.model_copy(update={"sleeves": [regular, invalid]}))
+    assert validate_economic_feedback_turn(invalid_turn, policy, bundle=closed) is not None
+    assert _closed_regular_accountability(_v4_bundle(), policy) is None
+    assert _closed_regular_accountability(closed.model_copy(update={"open_orders_snapshot": [{}]}), policy) is None
+    wrong = regular.deferred_information_gaps[0].model_copy(update={"gap_id": "unrelated"})
+    forged = regular.model_copy(update={"deferred_information_gaps": [wrong]})
+    forged_turn = _no_trade(account.model_copy(update={"sleeves": [forged, continuous]}))
+    assert validate_economic_feedback_turn(forged_turn, policy, bundle=closed) == (
+        "INFORMATION_GAP_DEFERRAL_UNSUPPORTED:REGULAR_SLEEVE:session"
+    )
+    mixed = closed.model_copy(deep=True)
+    mixed.multi_sleeve_portfolio["entry_eligibility"]["REGULAR_SLEEVE"]["reason_codes"].append("UNKNOWN")
+    assert _closed_regular_accountability(mixed, policy) is None
+    assert validate_economic_feedback_turn(_no_trade(account), policy, bundle=_v4_bundle()) == (
+        "INFORMATION_GAP_FOLLOWUP_REQUIRED:REGULAR_SLEEVE:fresh-chain"
+    )
+
+
 def test_closed_regular_prior_gap_does_not_block_continuous_assessment():
     policy = build_economic_feedback_policy(
         _projection(), _process_observation_with_prior_gap()

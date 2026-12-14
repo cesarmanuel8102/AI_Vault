@@ -39,6 +39,7 @@ from .continuity_models import (
 )
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import (
+    closed_regular_obligation_ids,
     downgrade_unsupported_no_trade_after_cost_claims,
     normalize_no_trade_gap_evidence,
     paper_evidence_catalog,
@@ -1015,6 +1016,15 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
         default_factory=list
     )
 
+    @property
+    def carries_closed_regular_obligations(self) -> bool:
+        return (
+            self.capital_sleeve == CapitalSleeve.REGULAR_SLEEVE
+            and self.availability == "CLOSED" and self.decision_scope == "SESSION_UNAVAILABLE"
+            and bool(self.deferred_information_gaps)
+            and not self.information_gaps and not self.resolved_information_gaps
+        )
+
     @model_validator(mode="after")
     def validate_accountability(self) -> "SleeveEconomicAccountability":
         if self.evidence_as_of_utc.tzinfo is None or self.evidence_as_of_utc.utcoffset() is None:
@@ -1042,11 +1052,31 @@ class SleeveEconomicAccountability(BaseModel, frozen=True):
                 raise ValueError(
                     "SESSION_UNAVAILABLE cannot accompany AVAILABLE sleeve"
                 )
-            if not self.information_gaps:
+            if not self.information_gaps and not self.carries_closed_regular_obligations:
                 raise ValueError(
                     "SESSION_UNAVAILABLE requires an exact deferred information gap"
                 )
         return self
+
+
+def _closed_regular_accountability(
+    bundle: TraderInputBundle, policy: Mapping[str, Any],
+) -> SleeveEconomicAccountability | None:
+    gap_ids = closed_regular_obligation_ids(bundle, policy.get("prior_information_obligations") or {})
+    if not gap_ids:
+        return None
+    return SleeveEconomicAccountability(
+        capital_sleeve=CapitalSleeve.REGULAR_SLEEVE, availability="CLOSED",
+        no_identifiable_candidate=True, evidence_as_of_utc=bundle.utc_timestamp,
+        staleness_condition="The authenticated regular entry gate changes.",
+        next_recheck_trigger="Reassess the original obligations when the regular session opens.",
+        methodology_assessment="INSUFFICIENT_EVIDENCE", decision_scope="SESSION_UNAVAILABLE",
+        primary_sources_used=["bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"],
+        deferred_information_gaps=[
+            InformationGapDeferral(gap_id=gap_id, reason="Host carried the open obligation while the regular session was closed.")
+            for gap_id in gap_ids
+        ],
+    )
 
 
 class EconomicDecisionAccountability(BaseModel, frozen=True):
@@ -1846,6 +1876,11 @@ class CodexAutonomousCLIProvider:
         flat_paper = bool(_paper_selection_sleeves(bundle)) and not bundle.positions_snapshot and not bundle.open_orders_snapshot
         exact_probe_only = self._paper_activation_only and flat_paper
         paper_final = flat_paper and self._final_turn_required and decision_phase.trigger_request_id is not None
+        closed_regular = (
+            _closed_regular_accountability(bundle, _economic_feedback_context(self))
+            if paper_final and _paper_selection_sleeves(bundle) == (CapitalSleeve.CONTINUOUS_SLEEVE,)
+            else None
+        )
         bounded_turn = exact_probe_only or paper_final
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
@@ -1854,7 +1889,7 @@ class CodexAutonomousCLIProvider:
             schema_path.write_text(
                 json.dumps(
                     self.paper_exact_probe_schema() if exact_probe_only
-                    else self.strict_output_schema(paper_final=paper_final),
+                    else self.strict_output_schema(paper_final=paper_final, continuous_only=closed_regular is not None),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
@@ -1877,6 +1912,12 @@ class CodexAutonomousCLIProvider:
                 paper_activation_only=self._paper_activation_only,
                 deduplicate_context=self.deduplicate_context,
             )
+            if closed_regular is not None:
+                base_payload["output_contract"]["closed_regular_session"] = (
+                    "Return only the CONTINUOUS_SLEEVE economic assessment in sleeves. "
+                    "The host appends the closed REGULAR_SLEEVE record and carries every "
+                    "outstanding regular obligation from the ledger. Assess the full continuous case."
+                )
             repair_context: dict[str, Any] | None = None
             maximum_repairs = 1 if flat_paper else 2
             evidence_repair_attempted = False
@@ -1981,6 +2022,12 @@ class CodexAutonomousCLIProvider:
                         }
                     if isinstance(raw, dict):
                         raw.setdefault("economic_accountability", None)
+                        if closed_regular is not None and isinstance(raw["economic_accountability"], dict):
+                            rows = raw["economic_accountability"].get("sleeves")
+                            if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                                    or rows[0].get("capital_sleeve") != "CONTINUOUS_SLEEVE"):
+                                raise ValueError("CONTINUOUS_ASSESSMENT_REQUIRED_WITH_HOST_CLOSED_REGULAR")
+                            rows.insert(0, closed_regular.model_dump(mode="json"))
                         if paper_final:
                             _bind_exact_paper_facts(raw, request, history, decision_phase)
                         if exact_probe_only and not isinstance(raw["research_requests"][0], dict):
@@ -3275,7 +3322,7 @@ class CodexAutonomousCLIProvider:
         return schema
 
     @staticmethod
-    def strict_output_schema(*, paper_final: bool = False) -> dict[str, Any]:
+    def strict_output_schema(*, paper_final: bool = False, continuous_only: bool = False) -> dict[str, Any]:
         schema = AutonomousTurn.model_json_schema()
 
         def normalize(node: object) -> None:
@@ -3334,6 +3381,12 @@ class CodexAutonomousCLIProvider:
             closed["required"] = list(closed["properties"])
             sleeve["properties"]["decision_scope"]["enum"].remove("SESSION_UNAVAILABLE")
             schema["$defs"]["SleeveEconomicAccountability"] = {"anyOf": [closed, sleeve]}
+            if continuous_only:
+                assessment = schema["$defs"]["EconomicDecisionAccountability"]["properties"]["sleeves"]
+                assessment.update(minItems=1, maxItems=1)
+                sleeve["properties"]["capital_sleeve"] = {"type": "string", "enum": ["CONTINUOUS_SLEEVE"]}
+                sleeve["properties"]["availability"] = {"type": "string", "enum": ["AVAILABLE"]}
+                schema["$defs"]["SleeveEconomicAccountability"] = sleeve
             binding_properties = schema["$defs"]["ContinuityOrderBinding"]["properties"]
             for key in (
                 "order_ref", "account_identity_sha256", "contract_identity_sha256",
