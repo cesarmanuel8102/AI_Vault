@@ -236,6 +236,25 @@ def test_information_gap_resolution_requires_evidence():
         )
 
 
+def test_paper_final_provider_schema_enforces_closed_session_gap():
+    from jsonschema import Draft202012Validator
+    from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
+
+    schema = CodexAutonomousCLIProvider.strict_output_schema(paper_final=True)
+    validator = Draft202012Validator({
+        "$ref": "#/$defs/SleeveEconomicAccountability", "$defs": schema["$defs"],
+    })
+    regular = _quality_accountability().sleeves[0].model_dump(mode="json")
+    regular.update(availability="CLOSED", decision_scope="SESSION_UNAVAILABLE", information_gaps=[])
+    assert not validator.is_valid(regular)
+    regular["information_gaps"] = [_gap("TEMPORARILY_UNAVAILABLE").model_dump(mode="json")]
+    validator.validate(regular)
+    regular["availability"] = "AVAILABLE"
+    assert not validator.is_valid(regular)
+    regular.update(decision_scope="METHOD_FAMILY_ONLY", information_gaps=[])
+    validator.validate(regular)
+
+
 def test_session_unavailable_requires_exact_deferred_information_gap():
     now = datetime(2026, 11, 27, 22, 0, tzinfo=timezone.utc)
     payload = {

@@ -3322,6 +3322,18 @@ class CodexAutonomousCLIProvider:
         )
         if paper_final:
             schema["properties"]["mode"] = {"type": "string", "enum": ["FINAL"]}
+            # Encode the existing session validator in the provider's constrained output.
+            # Distinct first keys also distinguish the two nested object alternatives.
+            sleeve = schema["$defs"]["SleeveEconomicAccountability"]
+            closed = copy.deepcopy(sleeve)
+            fields = closed["properties"]
+            fields["decision_scope"]["enum"] = ["SESSION_UNAVAILABLE"]
+            fields["availability"]["enum"].remove("AVAILABLE")
+            fields["information_gaps"]["minItems"] = 1
+            closed["properties"] = {"decision_scope": fields["decision_scope"], **fields}
+            closed["required"] = list(closed["properties"])
+            sleeve["properties"]["decision_scope"]["enum"].remove("SESSION_UNAVAILABLE")
+            schema["$defs"]["SleeveEconomicAccountability"] = {"anyOf": [closed, sleeve]}
             binding_properties = schema["$defs"]["ContinuityOrderBinding"]["properties"]
             for key in (
                 "order_ref", "account_identity_sha256", "contract_identity_sha256",
