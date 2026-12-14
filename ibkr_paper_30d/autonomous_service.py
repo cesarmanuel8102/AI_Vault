@@ -305,6 +305,7 @@ class AutonomousExperimentService:
         self.contract_ownership_store = contract_ownership_store
         self.product_certification_store = product_certification_store
         self.multi_universe_runtime_authority = multi_universe_runtime_authority
+        self.physical_canary_scope: tuple[str, str] | None = None
         self.canary_pilot_orchestrator = canary_pilot_orchestrator
         self.contract_order_quarantine_store = contract_order_quarantine_store
         self._last_orchestration_action: OrchestrationAction | None = None
@@ -828,6 +829,34 @@ class AutonomousExperimentService:
             and callable(getattr(self.canary_pilot_orchestrator, "recertification_required", None))
             and self.canary_pilot_orchestrator.recertification_required() is True
         )
+        if self.physical_canary_scope is not None:
+            canary_id, approved_head = self.physical_canary_scope
+            projection = self.physical_canary_store.projection(canary_id)
+            visible = bundle.physical_canary_directive or {}
+            if projection is None or projection.directive.approved_head != approved_head:
+                reason = "IDENTITY_UNVERIFIED"
+            elif projection.state not in {
+                PhysicalCanaryState.REQUESTED, PhysicalCanaryState.BROKER_BOUND,
+                PhysicalCanaryState.ACTIVE_MANAGEMENT,
+            }:
+                reason = projection.state.value
+            elif not bundle.multi_sleeve_v4_active:
+                reason = "V4_REQUIRED"
+            elif visible.get("canary_id") != canary_id:
+                reason = ("FLAT_ELIGIBLE_ENTRY_REQUIRED" if projection.state is PhysicalCanaryState.REQUESTED
+                          else "BROKER_IDENTITY_REQUIRED")
+            elif canary_phase != "ACTIVE" or active_recertification:
+                reason = "AUTHORITY_NOT_READY"
+            else:
+                reason = None
+            if reason is not None:
+                self.stop_event.set()
+                return {
+                    "schema": "CODEX_IBKR_AUTONOMOUS_SERVICE_CYCLE_V2",
+                    "status": "STATE_GATE_BLOCK",
+                    "gate": "PHYSICAL_CANARY_SCOPE",
+                    "reason_codes": ["PHYSICAL_CANARY_SCOPE_" + reason],
+                }
         if self.canary_pilot_orchestrator is not None and (active_recertification or canary_phase in {
             "SUPERVISION_BOUND",
             "CANARY_EXCLUSIVE",
@@ -1159,18 +1188,40 @@ class AutonomousExperimentService:
         self, bundle: TraderInputBundle
     ) -> TraderInputBundle:
         projection = self.physical_canary_store.active()
-        if (
-            projection is None
-            or projection.state is not PhysicalCanaryState.REQUESTED
-        ):
+        scope = self.physical_canary_scope
+        scoped_fields = {}
+        if scope is not None and bundle.physical_canary_directive is not None:
+            bundle = bundle.model_copy(update={"physical_canary_directive": None})
+        if projection is None:
             return bundle
         directive = projection.directive
+        if scope is None:
+            if projection.state is not PhysicalCanaryState.REQUESTED:
+                return bundle
+        elif scope != (directive.canary_id, directive.approved_head):
+            return bundle
+        elif projection.state is PhysicalCanaryState.REQUESTED:
+            scoped_fields["management_only"] = False
+        elif projection.state in {PhysicalCanaryState.BROKER_BOUND, PhysicalCanaryState.ACTIVE_MANAGEMENT}:
+            evidence = self.physical_canary_store.latest_evidence(directive.canary_id)
+            contract = evidence.get("contract")
+            contract_id = contract.get("conId") if isinstance(contract, dict) else None
+            if not evidence.get("order_ref") or not str(contract_id).isdigit() or int(contract_id) <= 0:
+                return bundle
+            scoped_fields = {"management_only": True, "managed_contract_id": int(contract_id)}
+        else:
+            return bundle
         portfolio = bundle.multi_sleeve_portfolio or {}
         eligibility = (portfolio.get("entry_eligibility") or {}).get(
             directive.capital_sleeve.value, {}
         )
+        if scope is not None and projection.state is PhysicalCanaryState.REQUESTED:
+            if (eligibility.get("status") != "PASS" or bundle.positions_snapshot
+                    or bundle.open_orders_snapshot):
+                return bundle
         if (
-            eligibility.get("status") == "BLOCK"
+            not scoped_fields.get("management_only")
+            and eligibility.get("status") == "BLOCK"
             and "FAMILY_SESSION_CLOSED" in (eligibility.get("reason_codes") or ())
         ):
             return bundle
@@ -1181,6 +1232,7 @@ class AutonomousExperimentService:
                     **directive.model_dump(mode="json"),
                     "state": projection.state.value,
                     "purpose": "TECHNICAL_E2E_VALIDATION",
+                    **scoped_fields,
                 }
             }
         )

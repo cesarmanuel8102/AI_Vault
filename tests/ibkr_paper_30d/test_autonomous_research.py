@@ -1116,6 +1116,29 @@ def test_physical_canary_rejects_a_proposal_for_the_other_sleeve():
     )
 
 
+def test_scoped_canary_management_requires_the_bound_contract_and_disallows_entries():
+    action = open_order_action().model_copy(update={
+        "capital_sleeve": CapitalSleeve.REGULAR_SLEEVE, "product_family_sha256": "f" * 64,
+    })
+    value = bundle().model_copy(update={
+        "multi_sleeve_portfolio": {"schema": "MULTI_SLEEVE_PORTFOLIO_V4"},
+        "contract_ownership_snapshot": {"contract_sleeves": {str(action.contract_id): "REGULAR_SLEEVE"}},
+        "physical_canary_directive": {
+            "management_only": True, "capital_sleeve": "REGULAR_SLEEVE",
+            "managed_contract_id": action.contract_id,
+        },
+    })
+    entry = proposal().model_copy(update={"capital_sleeve": CapitalSleeve.REGULAR_SLEEVE})
+    assert validate_multi_sleeve_payload(value, entry) == "PHYSICAL_CANARY_MANAGEMENT_ONLY"
+    assert validate_multi_sleeve_payload(value, action) is None
+    wrong = action.model_copy(update={"contract_id": action.contract_id + 1})
+    assert validate_multi_sleeve_payload(value, wrong) == "PHYSICAL_CANARY_CONTRACT_MISMATCH"
+    entering = value.model_copy(update={
+        "physical_canary_directive": {"management_only": False, "capital_sleeve": "REGULAR_SLEEVE"},
+    })
+    assert validate_multi_sleeve_payload(entering, action) == "PHYSICAL_CANARY_ENTRY_ONLY"
+
+
 def test_full_experimental_equity_may_be_risked():
     value = bundle("500.00")
     final = AutonomousTurn(
@@ -2134,6 +2157,41 @@ def test_flat_paper_activation_schema_has_exactly_one_feasibility_request():
 
 
 
+def test_exact_paper_probe_checks_registered_version_before_candidate_is_frozen():
+    from test_learning_contracts import definition
+
+    value = _mandatory_selection_bundle()
+    document = definition(capital_sleeve="CONTINUOUS_SLEEVE")
+    digest = sha256_json(document)
+    policy = {"method_definitions": {digest: document}}
+    for version, family, error in (
+        ("0" * 64, "BREAKOUT", "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"),
+        (digest, "OTHER", "ECONOMIC_FEEDBACK_METHOD_VERSION_SCOPE_MISMATCH"),
+        (digest, "BREAKOUT", None),
+        (None, "OTHER", None),
+    ):
+        candidate = _selection_turn().proposal.model_copy(update={
+            "method_family": family, "method_version_sha256": version,
+            "capital_sleeve": CapitalSleeve.CONTINUOUS_SLEEVE,
+        })
+        probe = ResearchRequest(
+            request_id="exact", tool="BROKER_FEASIBILITY", phase="FAST_ACTIVATION",
+            arguments={"proposal": candidate.model_dump(mode="json")}, purpose="Check exact order",
+        )
+        turn = AutonomousTurn(mode="RESEARCH", research_requests=[probe],
+                              confidence="0.7", reasoning_summary="Check feasibility.")
+        assert AutonomousResearchLoop._validate_economic_accountability_turn(
+            turn, bundle=value, feedback_policy=policy,
+        ) == error
+        if error:
+            toolbox = FakeToolbox()
+            provider = SequenceProvider([turn])
+            provider.learning_method_definitions = policy["method_definitions"]
+            outcome = AutonomousResearchLoop(provider, toolbox).run(request(value), value)
+            assert outcome.reason_codes == (error,)
+            assert not toolbox.requests
+
+
 def test_flat_paper_exact_probe_round_uses_narrow_provider_and_research_turn():
     import json
     from pathlib import Path
@@ -2335,12 +2393,14 @@ def test_paper_final_binds_only_missing_facts_from_the_successful_exact_probe(sl
         assert "ownership_group_sha256" not in plan
 
 
-def test_provider_binds_closed_regular_record_and_continuous_proposal_reaches_broker_gate():
+@pytest.mark.parametrize("versioned", [False, True])
+def test_provider_binds_closed_regular_record_and_continuous_proposal_reaches_broker_gate(versioned):
     import json
     from pathlib import Path
     from jsonschema import Draft202012Validator
     from test_autonomous_codex_provider import _consumption_response
     from test_economic_feedback import _process_observation_with_prior_gap
+    from test_learning_contracts import definition
 
     value = _mandatory_selection_bundle().model_copy(update={"market_session_state": "AFTER_HOURS"})
     value.multi_sleeve_portfolio["entry_eligibility"]["REGULAR_SLEEVE"].update(
@@ -2348,8 +2408,13 @@ def test_provider_binds_closed_regular_record_and_continuous_proposal_reaches_br
     )
     policy = {"prior_information_obligations": _process_observation_with_prior_gap()["information_quality_obligations"]}
     base = _selection_turn()
+    document = definition(capital_sleeve="CONTINUOUS_SLEEVE", method_family=base.proposal.method_family)
+    digest = sha256_json(document)
+    policy["method_definitions"] = {digest: document}
+    version = digest if versioned else None
     selected = base.proposal.model_copy(update={
         "capital_sleeve": CapitalSleeve.CONTINUOUS_SLEEVE, "symbol": "BTC", "sec_type": "CRYPTO",
+        "method_version_sha256": version,
     })
     account = base.economic_accountability.sleeves[0]
     ranked = account.strongest_alternatives_examined[0].model_copy(update={
@@ -2371,6 +2436,11 @@ def test_provider_binds_closed_regular_record_and_continuous_proposal_reaches_br
     def runner(command, **kwargs):
         response = _consumption_response(command)
         schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
+        version_field = schema["$defs"]["AutonomousTradeProposal"]["properties"]["method_version_sha256"]
+        allowed_version = Draft202012Validator(version_field)
+        assert allowed_version.is_valid(version)
+        assert not allowed_version.is_valid("0" * 64)
+        assert not allowed_version.is_valid(None if versioned else digest)
         validation = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/EconomicDecisionAccountability"})
         raw = base.model_dump(mode="json")
         raw["proposal"] = proposal_data

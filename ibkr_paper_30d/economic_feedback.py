@@ -290,6 +290,26 @@ def downgrade_unsupported_no_trade_after_cost_claims(
     )
 
 
+def proposal_method_version_error(proposal: Any, definitions: Any) -> str | None:
+    version = getattr(proposal, "method_version_sha256", None)
+    if version is None:
+        return None
+    raw_definition = definitions.get(version) if isinstance(definitions, Mapping) else None
+    try:
+        definition = parse_method_definition(raw_definition)
+    except (TypeError, ValueError):
+        return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
+    if sha256_json(definition) != version:
+        return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
+    if (
+        definition["capital_sleeve"] != _enum_value(getattr(proposal, "capital_sleeve", None))
+        or canonical_method_identity(definition["method_family"])
+        != canonical_method_identity(getattr(proposal, "method_family", "") or "")
+    ):
+        return "ECONOMIC_FEEDBACK_METHOD_VERSION_SCOPE_MISMATCH"
+    return None
+
+
 def validate_economic_feedback_turn(
     turn: Any,
     policy: Mapping[str, Any] | None,
@@ -366,23 +386,14 @@ def validate_economic_feedback_turn(
     proposal = getattr(turn, "proposal", None)
     if proposal is None:
         return None
+    version_error = proposal_method_version_error(proposal, policy.get("method_definitions"))
+    if version_error:
+        return version_error
+    if not policy_active:
+        return None
     proposal_sleeve = _enum_value(getattr(proposal, "capital_sleeve", None))
     proposal_family = str(getattr(proposal, "method_family", "") or "").strip().upper()
     proposal_identity = canonical_method_identity(proposal_family)
-    version = getattr(proposal, "method_version_sha256", None)
-    if version is not None:
-        definitions = policy.get("method_definitions") or {}
-        raw_definition = definitions.get(version) if isinstance(definitions, Mapping) else None
-        try:
-            definition = parse_method_definition(raw_definition)
-        except (TypeError, ValueError):
-            return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
-        if sha256_json(definition) != version:
-            return "ECONOMIC_FEEDBACK_METHOD_VERSION_UNVERIFIED"
-        if definition["capital_sleeve"] != proposal_sleeve or canonical_method_identity(definition["method_family"]) != proposal_identity:
-            return "ECONOMIC_FEEDBACK_METHOD_VERSION_SCOPE_MISMATCH"
-    if not policy_active:
-        return None
     for item in policy.get("quarantined_method_families") or ():
         if not isinstance(item, Mapping):
             continue

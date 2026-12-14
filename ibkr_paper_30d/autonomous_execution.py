@@ -1555,6 +1555,11 @@ class WriterOwnedModelExecutionMechanics:
         physical_projection = None
         physical_order_ref: str | None = None
         if physical_directive is not None:
+            if physical_directive.get("management_only"):
+                return PaperExecutionResult(
+                    success=False, status="BLOCKED", reason_codes=("PHYSICAL_CANARY_MANAGEMENT_ONLY",),
+                    order={}, broker_validation={},
+                )
             target_sleeve = str(
                 physical_directive.get("capital_sleeve") or ""
             )

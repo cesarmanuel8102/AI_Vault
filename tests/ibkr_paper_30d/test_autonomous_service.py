@@ -817,6 +817,57 @@ def test_physical_canary_directive_survives_service_restart(tmp_path):
     assert bundle.physical_canary_directive["state"] == "REQUESTED"
 
 
+@pytest.mark.parametrize("final_state", ["REQUESTED", "BROKER_BOUND", "ACTIVE_MANAGEMENT", "FLAT_RECONCILED", "UNCERTAIN"])
+def test_scoped_physical_canary_enforces_lifecycle(tmp_path, final_state):
+    with Database.open(tmp_path / "one-canary.sqlite3") as db:
+        service = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(service)
+        service.physical_canary_scope = (directive.canary_id, directive.approved_head)
+        path = ["ENTRY_SELECTED", "ISSUED_PRE_SEND", "BROKER_BOUND", "ACTIVE_MANAGEMENT", "FLAT_RECONCILED"]
+        if final_state == "UNCERTAIN":
+            path = ["UNCERTAIN"]
+        if final_state != "REQUESTED":
+            for name in path:
+                service.physical_canary_store.append_transition(
+                    directive.canary_id, PhysicalCanaryState(name), capital_sleeve=directive.capital_sleeve,
+                    evidence={"contract": {"conId": 123}, "order_ref": "test-order"},
+                )
+                if name == final_state:
+                    break
+        bundle = _physical_canary_bundle().model_copy(update={"multi_sleeve_portfolio": {
+            "schema": "MULTI_SLEEVE_PORTFOLIO_V4",
+            "entry_eligibility": {"REGULAR_SLEEVE": {"status": "PASS"}},
+        }})
+        visible = service._with_physical_canary_directive(bundle)
+        if final_state in {"REQUESTED", "BROKER_BOUND", "ACTIVE_MANAGEMENT"}:
+            assert visible.physical_canary_directive["state"] == final_state
+            assert visible.physical_canary_directive["capital_sleeve"] == "REGULAR_SLEEVE"
+            assert visible.physical_canary_directive["management_only"] is (final_state != "REQUESTED")
+        else:
+            service._builder = Mock(return_value=Mock(build=Mock(return_value=bundle)))
+            result = service._run_cycle("QUALIFICATION")
+            assert result["reason_codes"] == ["PHYSICAL_CANARY_SCOPE_" + final_state]
+            assert service.stop_event.is_set()
+
+
+def test_scoped_canary_stops_with_other_sleeve_open_and_target_closed(tmp_path):
+    with Database.open(tmp_path / "closed-canary.sqlite3") as db:
+        service = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(service)
+        service.physical_canary_scope = (directive.canary_id, directive.approved_head)
+        value = _physical_canary_bundle().model_copy(update={"multi_sleeve_portfolio": {
+            "schema": "MULTI_SLEEVE_PORTFOLIO_V4",
+            "entry_eligibility": {
+                "REGULAR_SLEEVE": {"status": "BLOCK", "reason_codes": ["FAMILY_SESSION_CLOSED"]},
+                "CONTINUOUS_SLEEVE": {"status": "PASS"},
+            },
+        }})
+        service._builder = Mock(return_value=Mock(build=Mock(return_value=value)))
+        result = service._run_cycle("QUALIFICATION")
+        assert result["reason_codes"] == ["PHYSICAL_CANARY_SCOPE_FLAT_ELIGIBLE_ENTRY_REQUIRED"]
+        assert service.stop_event.is_set()
+
+
 def test_closed_regular_canary_does_not_restrict_continuous_sleeve(tmp_path):
     with Database.open(tmp_path / "physical-canary-session.sqlite3") as db:
         service = _authorized_production_topology(db)

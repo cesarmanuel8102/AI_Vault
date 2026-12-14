@@ -1,5 +1,20 @@
 # Dual-sleeve physical PAPER canary
 
+## One-directive qualification run
+
+For a separately authorized, bounded invocation of the Day1 launcher, pass
+`DAY1_PHYSICAL_CANARY_ID` in that process environment only. Use the exact
+existing directive ID for the approved checkout. Ensure that the normal
+supervisor is paused and will not relaunch the pilot. The variable grants
+no order authority. Withdraw it when ending the bounded invocation.
+
+The scoped run requires V4 and ACTIVE authority. A new entry requires a flat
+snapshot and eligible target sleeve. After broker binding, only management of
+the bound contract on that sleeve is eligible. When the directive reaches a
+terminal or ambiguous state the scoped service stops. Inspect the durable
+directive, order references, entry and exit fills, final broker snapshot,
+execution lock and scheduler pause before recording the E2E result.
+
 This runbook validates the normal autonomous writer path. It never authorizes
 LIVE port 4001, a second writer, a prescribed symbol, or a fabricated economic
 signal.

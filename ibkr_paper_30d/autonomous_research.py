@@ -43,6 +43,7 @@ from .economic_feedback import (
     downgrade_unsupported_no_trade_after_cost_claims,
     normalize_no_trade_gap_evidence,
     paper_evidence_catalog,
+    proposal_method_version_error,
     validate_economic_feedback_turn,
 )
 from .repositories import utc_now
@@ -381,6 +382,7 @@ class DecisionPhaseContext:
     trigger_request_id: str | None = None
     proposal_sha256: str | None = None
     proposal_sec_type: str | None = None
+    method_version_sha256: str | None = None
 
 
 def _activation_target_seconds(arguments: dict[str, Any]) -> int:
@@ -520,6 +522,7 @@ def decision_phase_from_history(
         "trigger_request_id": request_id or None,
         "proposal_sha256": sha256_json(proposal),
         "proposal_sec_type": proposal.sec_type.strip().upper(),
+        "method_version_sha256": proposal.method_version_sha256,
     }
     if (
         require_full_fallback and feasibility_success is False
@@ -1442,9 +1445,21 @@ def _paper_selection_hard_block(
 def _validate_paper_selection(
     turn: AutonomousTurn, bundle: TraderInputBundle,
     history: Sequence[Mapping[str, Any]] = (),
+    feedback_policy: Mapping[str, Any] | None = None,
 ) -> str | None:
     eligible = _paper_selection_sleeves(bundle)
-    if not eligible or turn.mode is AutonomousTurnMode.RESEARCH:
+    if not eligible:
+        return None
+    if turn.mode is AutonomousTurnMode.RESEARCH:
+        # Activation freezes the complete proposal hash, including its method version.
+        for probe in turn.research_requests:
+            if probe.phase is ResearchPhase.FAST_ACTIVATION:
+                candidate = _validated_activation_proposal(probe.arguments)
+                error = proposal_method_version_error(
+                    candidate, (feedback_policy or {}).get("method_definitions"),
+                )
+                if error:
+                    return error
         return None
     if turn.paper_blocked_request_id is not None:
         return (
@@ -1523,6 +1538,13 @@ def validate_multi_sleeve_payload(
     target_sleeve = physical_canary.get("capital_sleeve")
     if target_sleeve and payload.capital_sleeve.value != str(target_sleeve):
         return "PHYSICAL_CANARY_SLEEVE_MISMATCH"
+    if physical_canary.get("management_only") is False and not isinstance(payload, AutonomousTradeProposal):
+        return "PHYSICAL_CANARY_ENTRY_ONLY"
+    if physical_canary.get("management_only"):
+        if isinstance(payload, AutonomousTradeProposal):
+            return "PHYSICAL_CANARY_MANAGEMENT_ONLY"
+        if payload.contract_id != physical_canary.get("managed_contract_id"):
+            return "PHYSICAL_CANARY_CONTRACT_MISMATCH"
     if payload.product_family_sha256 is None:
         return "V4_PRODUCT_FAMILY_BINDING_REQUIRED"
     portfolio = bundle.multi_sleeve_portfolio or {}
@@ -1886,14 +1908,15 @@ class CodexAutonomousCLIProvider:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
             output_path = workdir / "autonomous_turn.json"
-            schema_path.write_text(
-                json.dumps(
-                    self.paper_exact_probe_schema() if exact_probe_only
-                    else self.strict_output_schema(paper_final=paper_final, continuous_only=closed_regular is not None),
-                    sort_keys=True,
-                ),
-                encoding="utf-8",
+            schema = self.paper_exact_probe_schema() if exact_probe_only else self.strict_output_schema(
+                paper_final=paper_final, continuous_only=closed_regular is not None,
             )
+            if paper_final:
+                version = decision_phase.method_version_sha256
+                schema["$defs"]["AutonomousTradeProposal"]["properties"]["method_version_sha256"] = (
+                    {"type": "null"} if version is None else {"type": "string", "enum": [version]}
+                )
+            schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             executable = self.codex_executable
             if executable is None:
                 executable = (
@@ -3270,7 +3293,16 @@ class CodexAutonomousCLIProvider:
                     "does not impose an exit."
                 ),
             }
-            if capability_target.startswith("BAG_"):
+            if directive.get("management_only"):
+                payload["technical_e2e_canary"].update({
+                    "maximum_new_entries": 0,
+                    "instruction": (
+                        "Manage only the existing canary order or position on managed_contract_id "
+                        "in the target sleeve. Use the normal ownership and execution checks. "
+                        "Choose whether to hold, adjust or close it. No new entry is eligible."
+                    ),
+                })
+            elif capability_target.startswith("BAG_"):
                 payload["technical_e2e_canary"]["bounded_research_plan"] = [
                     "On the first research turn, select one liquid underlying independently "
                     "and request OPTION_CHAIN. Batch an underlying QUOTE if needed. Start "
@@ -3868,12 +3900,10 @@ class AutonomousResearchLoop:
                     "type": "source_provenance",
                     "payload": {"native_tools": native_tool_provenance(native_events)},
                 })
-            accountability_error = _validate_paper_selection(turn, bundle, history) or validate_economic_feedback_turn(
-                turn,
-                _economic_feedback_context(self.provider),
-                history=history,
-                bundle=bundle,
-            )
+            feedback_policy = _economic_feedback_context(self.provider)
+            accountability_error = _validate_paper_selection(
+                turn, bundle, history, feedback_policy,
+            ) or validate_economic_feedback_turn(turn, feedback_policy, history=history, bundle=bundle)
             if accountability_error is not None:
                 return self._blocked(
                     history, telemetry, round_index, accountability_error
@@ -4309,15 +4339,11 @@ class AutonomousResearchLoop:
         if turn.mode is AutonomousTurnMode.RESEARCH:
             if turn.economic_accountability is not None:
                 return "ECONOMIC_ACCOUNTABILITY_FORBIDDEN_DURING_RESEARCH"
-            return None
-        if bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
+        elif bundle.multi_sleeve_v4_active and turn.economic_accountability is None:
             return "ECONOMIC_ACCOUNTABILITY_REQUIRED"
-        return _validate_paper_selection(turn, bundle, history) or validate_economic_feedback_turn(
-            turn,
-            feedback_policy,
-            history=history,
-            bundle=bundle,
-        )
+        return _validate_paper_selection(
+            turn, bundle, history, feedback_policy,
+        ) or validate_economic_feedback_turn(turn, feedback_policy, history=history, bundle=bundle)
 
     @staticmethod
     def _validate_new_proposal_host_bindings(

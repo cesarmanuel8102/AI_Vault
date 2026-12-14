@@ -2548,6 +2548,11 @@ def run_day1_launch(config: Day1LaunchConfig, dependencies: LaunchDependencies) 
                 heartbeat.attach_service(service)
                 if heartbeat.failure_code is not None:
                     raise LaunchError("EXECUTION_LOCK_OWNER_ACTION_REQUIRED")
+                scope_id = os.environ.get("DAY1_PHYSICAL_CANARY_ID")
+                if scope_id is not None:
+                    service.physical_canary_scope = (
+                        scope_id, config.approved_head or _current_git_commit(config.repo_root)
+                    )
                 service.run_forever()
                 if heartbeat.failure_code is not None:
                     raise LaunchError("EXECUTION_LOCK_OWNER_ACTION_REQUIRED")
