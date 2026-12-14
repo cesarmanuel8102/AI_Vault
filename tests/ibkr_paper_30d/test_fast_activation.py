@@ -546,3 +546,65 @@ def test_scoped_entry_uses_remaining_cycle_time(monkeypatch, elapsed, allowed):
         assert outcome.reason_codes == ("FAST_ACTIVATION_DEADLINE_EXCEEDED",)
     completion = next(t["payload"] for t in outcome.transcript if t["type"] == "fast_activation_completion")
     assert completion["target_met"] is False
+
+
+@pytest.mark.parametrize("sleeve", ["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"])
+def test_direct_canary_final_uses_the_broker_verified_identity_and_terminal_context(sleeve):
+    from ibkr_paper_30d.autonomous_research import CodexAutonomousCLIProvider
+
+    symbol, security, venue = ("PFE", "STK", "SMART") if sleeve == "REGULAR_SLEEVE" else ("BTC", "CRYPTO", "PAXOS")
+    direct = _proposal(symbol=symbol, sec_type=security).model_dump(mode="json")
+    direct["capital_sleeve"] = sleeve
+    leg = {"symbol": symbol, "sec_type": security, "action": "BUY", "ratio": 1, "exchange": venue}
+    submitted = AutonomousTradeProposal.model_validate({**direct, "legs": [leg]})
+    probe = _feasibility_request(proposal=submitted)
+    history = [
+        {"type": "model_turn", "round": 1, "payload": {"research_requests": [probe.model_dump(mode="json")]}},
+        {"type": "research_result", "round": 1, "payload": {
+            "request_id": probe.request_id, "tool": "BROKER_FEASIBILITY", "success": True,
+            "data": {"broker_whatif_reached": True, "paper_only": True, "contract": {"exchange": venue},
+                     "validated_proposal": direct, "continuity_proposal_sha256": sha256_json(direct)},
+        }},
+    ]
+    bundle = _bundle().model_copy(update={
+        "physical_canary_directive": {"state": "REQUESTED", "management_only": False,
+                                      "purpose": "TECHNICAL_E2E_VALIDATION", "capital_sleeve": sleeve},
+        "relevant_previous_immutable_decisions": [{"decision": "NO_TRADE", "archive": "old" * 10000}, {"decision": "NO_TRADE", "recent": True}],
+    })
+    assert decision_phase_from_history(history).proposal_sha256 == sha256_json(direct)
+    payload = CodexAutonomousCLIProvider._prompt_payload(_request(bundle), bundle, history, [{"tool": "MARKET_SCANNER"}])
+    assert payload["output_contract"]["final_turn_required"] is True
+    assert payload["toolbox"] == []
+    assert payload["bundle"]["relevant_previous_immutable_decisions"][0]["compacted"] is True
+    assert payload["research_history"][-1]["payload"]["data"]["validated_proposal"] == direct
+    assert payload["bundle"]["relevant_previous_immutable_decisions"][-1]["recent"] is True
+    assert "archive" in bundle.relevant_previous_immutable_decisions[0]
+
+    import json
+    import subprocess
+    from pathlib import Path
+
+    def runner(command, **kwargs):
+        schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
+        assert schema["properties"]["mode"]["enum"] == ["FINAL"]
+        assert schema["properties"]["proposal"]["anyOf"][0]["enum"] == [sha256_json(direct)]
+        response = {"mode": "FINAL", "decision": "PROPOSE_TRADE", "proposal": sha256_json(direct),
+                    "confidence": "0.7", "reasoning_summary": "Use the verified technical canary."}
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(response))
+        events = [{"type": "thread.started", "actual_model": "gpt-5.6-sol"}, {"type": "turn.completed"}]
+        return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)), stderr="")
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    turn = provider.next_turn(_request(bundle), bundle, history, [])
+    assert turn.proposal.model_dump(mode="json") == direct
+
+    assert payload["output_contract"]["exact_proposal_reference"] == sha256_json(direct)
+    data = history[-1]["payload"]["data"]
+    for override in ({"contract": {"exchange": "OTHER"}}, {"broker_whatif_reached": False},
+                     {"validated_proposal": {**direct, "quantity": "2"}}):
+        changed = [history[0], {**history[-1], "payload": {
+            **history[-1]["payload"], "data": {**data, **override},
+        }}]
+        assert decision_phase_from_history(changed).proposal_sha256 == sha256_json(submitted)
+        rejected = CodexAutonomousCLIProvider._prompt_payload(_request(bundle), bundle, changed, [])
+        assert "exact_proposal_reference" not in rejected["output_contract"]

@@ -74,3 +74,16 @@ registry events, fills, and evidence without connecting to IBKR.
 
 Never infer flatness merely because an order or position is missing from one
 snapshot. Flatness requires reconciled order, position, and execution evidence.
+
+## Exact-probe finalization
+
+On December 14 the regular canary probed one PFE share with a redundant stock leg.
+The PAPER what-if normalized this to a direct stock order. The discovery and broker
+digests differed and the final turn timed out before an order was submitted.
+For a matching PAPER what-if the final comparison now accepts the equivalent direct
+representation only when the route, terms and verified digest agree. The scoped
+model selects or declines the exact proposal by reference and supplies its economic
+assessment and continuity terms. Live evidence, current learning context and the latest
+previous decision remain in the terminal turn; older decisions have immutable receipts.
+A successful offline replay validates transport only. Qualification requires new
+broker fills for entry and exit, a flat reconciliation, and the paused final state.

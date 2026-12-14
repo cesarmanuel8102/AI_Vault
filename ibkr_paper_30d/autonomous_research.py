@@ -398,6 +398,32 @@ def _activation_target_seconds(arguments: dict[str, Any]) -> int:
     return 30
 
 
+def normalize_singleton_direct_leg(
+    proposal: "AutonomousTradeProposal",
+) -> "AutonomousTradeProposal":
+    if len(proposal.legs) != 1:
+        return proposal
+
+    leg = proposal.legs[0]
+
+    def text(value: Any) -> str:
+        return str(value or "").strip().upper()
+
+    same_direct_identity = (
+        leg.ratio == 1
+        and text(leg.symbol) == text(proposal.symbol)
+        and text(leg.sec_type) == text(proposal.sec_type)
+        and text(leg.action) == text(proposal.action)
+        and text(leg.expiry) == text(proposal.expiry)
+        and leg.strike == proposal.strike
+        and text(leg.right) == text(proposal.right)
+        and text(leg.currency) == "USD"
+    )
+    if not same_direct_identity:
+        raise ValueError("SINGLE_LEG_PROPOSAL_CONFLICT")
+    return proposal.model_copy(update={"legs": []})
+
+
 def _validated_activation_proposal(arguments: dict[str, Any]) -> "AutonomousTradeProposal":
     proposal = arguments.get("proposal")
     if not isinstance(proposal, dict):
@@ -478,6 +504,22 @@ def decision_phase_from_history(
             payload = item.get("payload")
             if isinstance(payload, dict) and str(payload.get("request_id") or "") == request_id:
                 feasibility_success = payload.get("success") is True
+                # A direct order can reach what-if with its redundant leg removed.
+                # Adopt that identity only when the broker actually verified the same route and terms.
+                facts = payload.get("data")
+                if (feasibility_success and len(proposal.legs) == 1 and isinstance(facts, dict)
+                        and payload.get("tool") == ResearchTool.BROKER_FEASIBILITY.value
+                        and facts.get("broker_whatif_reached") is True and facts.get("paper_only") is True):
+                    contract = facts.get("contract") or {}
+                    if isinstance(contract, dict) and contract.get("exchange") == proposal.legs[0].exchange:
+                        try:
+                            normalized = normalize_singleton_direct_leg(proposal)
+                            validated = AutonomousTradeProposal.model_validate(facts.get("validated_proposal"))
+                        except ValueError:
+                            pass
+                        else:
+                            if normalized == validated and facts.get("continuity_proposal_sha256") == sha256_json(normalized):
+                                proposal = normalized
         if item.get("type") == "research_result":
             payload = item.get("payload")
             if isinstance(payload, dict):
@@ -1303,6 +1345,35 @@ def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, 
     )
 
 
+def _scoped_entry_probe(
+    bundle: TraderInputBundle, history: Sequence[Mapping[str, Any]], phase: DecisionPhaseContext,
+) -> AutonomousTradeProposal | None:
+    directive = bundle.physical_canary_directive or {}
+    if (phase.phase is not ResearchPhase.FAST_ACTIVATION or not phase.trigger_request_id
+            or directive.get("state") != "REQUESTED" or directive.get("management_only") is not False
+            or directive.get("purpose") != "TECHNICAL_E2E_VALIDATION"
+            or bundle.positions_snapshot or bundle.open_orders_snapshot):
+        return None
+    matches = [entry["payload"] for entry in history if entry.get("type") == "research_result"
+               and isinstance(entry.get("payload"), Mapping)
+               and entry["payload"].get("request_id") == phase.trigger_request_id]
+    if len(matches) != 1:
+        return None
+    result = matches[0]
+    facts = result.get("data")
+    if (result.get("success") is not True or result.get("tool") != "BROKER_FEASIBILITY"
+            or not isinstance(facts, Mapping) or facts.get("broker_whatif_reached") is not True
+            or facts.get("paper_only") is not True or facts.get("continuity_proposal_sha256") != phase.proposal_sha256):
+        return None
+    try:
+        proposal = AutonomousTradeProposal.model_validate(facts.get("validated_proposal"))
+    except ValidationError:
+        return None
+    if proposal.capital_sleeve != directive.get("capital_sleeve") or sha256_json(proposal) != phase.proposal_sha256:
+        return None
+    return proposal
+
+
 def _bind_exact_paper_facts(
     raw: dict[str, Any],
     request: InvocationRequest,
@@ -1897,7 +1968,10 @@ class CodexAutonomousCLIProvider:
         )
         flat_paper = bool(_paper_selection_sleeves(bundle)) and not bundle.positions_snapshot and not bundle.open_orders_snapshot
         exact_probe_only = self._paper_activation_only and flat_paper
-        paper_final = flat_paper and self._final_turn_required and decision_phase.trigger_request_id is not None
+        scoped_probe = _scoped_entry_probe(bundle, history, decision_phase)
+        paper_final = scoped_probe is not None or (
+            flat_paper and self._final_turn_required and decision_phase.trigger_request_id is not None
+        )
         closed_regular = (
             _closed_regular_accountability(bundle, _economic_feedback_context(self))
             if paper_final and _paper_selection_sleeves(bundle) == (CapitalSleeve.CONTINUOUS_SLEEVE,)
@@ -1916,6 +1990,11 @@ class CodexAutonomousCLIProvider:
                 schema["$defs"]["AutonomousTradeProposal"]["properties"]["method_version_sha256"] = (
                     {"type": "null"} if version is None else {"type": "string", "enum": [version]}
                 )
+            if scoped_probe is not None:
+                schema["properties"]["proposal"] = {"anyOf": [
+                    {"type": "string", "enum": [decision_phase.proposal_sha256]}, {"type": "null"},
+                ]}
+                schema["properties"]["research_requests"]["maxItems"] = 0
             schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             executable = self.codex_executable
             if executable is None:
@@ -1965,6 +2044,12 @@ class CodexAutonomousCLIProvider:
                 ])
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
+                    if scoped_probe is not None and isinstance(repair_context.get("invalid_output"), dict):
+                        invalid = repair_context["invalid_output"]
+                        if invalid.get("proposal") == scoped_probe.model_dump(mode="json"):
+                            repair_context = {**repair_context, "invalid_output": {
+                                **invalid, "proposal": decision_phase.proposal_sha256,
+                            }}
                     payload["semantic_repair"] = repair_context
                     payload = _fit_provider_prompt(payload)
                 completed = None
@@ -2051,6 +2136,10 @@ class CodexAutonomousCLIProvider:
                                     or rows[0].get("capital_sleeve") != "CONTINUOUS_SLEEVE"):
                                 raise ValueError("CONTINUOUS_ASSESSMENT_REQUIRED_WITH_HOST_CLOSED_REGULAR")
                             rows.insert(0, closed_regular.model_dump(mode="json"))
+                        if scoped_probe is not None and raw.get("proposal") is not None:
+                            if raw["proposal"] != decision_phase.proposal_sha256 or raw.get("decision") != "PROPOSE_TRADE":
+                                raise ValueError("SCOPED_CANARY_PROPOSAL_REFERENCE_INVALID")
+                            raw["proposal"] = scoped_probe.model_dump(mode="json")
                         if paper_final:
                             _bind_exact_paper_facts(raw, request, history, decision_phase)
                         if exact_probe_only and not isinstance(raw["research_requests"][0], dict):
@@ -3325,6 +3414,27 @@ class CodexAutonomousCLIProvider:
                     "Account for the overall SELL direction when defining the contract leg actions. "
                     "Keep the exact validated contract and order terms in the final proposal."
                 )
+        if _scoped_entry_probe(bundle, history, phase) is not None:
+            payload["toolbox"] = []
+            payload["global_opportunity_policy"]["two_speed_path"]["latency_target_is_hard_deadline"] = False
+            previous = payload["bundle"]["relevant_previous_immutable_decisions"]
+            payload["bundle"]["relevant_previous_immutable_decisions"] = [
+                *(_prior_decision_receipt(item) for item in previous[:-1]), *previous[-1:],
+            ]
+            payload["output_contract"].update({
+                "final_turn_required": True,
+                "maximum_research_requests_per_turn": 0,
+                "final_turn_instruction": (
+                    "Return FINAL now with the technical canary decision. To propose the unchanged "
+                    "broker-validated order, set proposal to the exact digest below. For a justified "
+                    "rejection use null. Provide your own economic assessments, evidence and continuity "
+                    "plan. DOMINATES requires supported global scope. An ADAPT assessment requires a "
+                    "verified prospective revision when the feedback policy requires one. Use the observed "
+                    "evidence and identify any real gap. Leave host-owned identity "
+                    "fields null when the verified probe supplies them."
+                ),
+                "exact_proposal_reference": phase.proposal_sha256,
+            })
         return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
 
     @staticmethod
