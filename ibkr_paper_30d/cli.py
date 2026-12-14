@@ -114,6 +114,7 @@ def request_physical_canary(
     canary_id: str,
     approved_head: str,
     owner_authorization_sha256: str,
+    regular_canary_id: str | None = None,
     capability_target: PhysicalCanaryCapabilityTarget = (
         PhysicalCanaryCapabilityTarget.LEGACY_ANY
     ),
@@ -123,7 +124,10 @@ def request_physical_canary(
     observed_head = current_head or _current_git_head()
     if observed_head != approved_head:
         raise PhysicalCanaryError("PHYSICAL_CANARY_APPROVED_HEAD_MISMATCH")
+    if regular_canary_id is not None and sleeve is not CapitalSleeve.CONTINUOUS_SLEEVE:
+        raise PhysicalCanaryError("REGULAR_CANARY_PARENT_ONLY_FOR_CONTINUOUS")
     directive = PhysicalCanaryDirective(
+        regular_canary_id=regular_canary_id,
         canary_id=canary_id,
         capital_sleeve=sleeve,
         owner_authorization_sha256=owner_authorization_sha256,
@@ -131,7 +135,7 @@ def request_physical_canary(
         approved_head=approved_head,
         capability_target=capability_target,
     )
-    with Database.open(Path(database_path)) as db:
+    with Database.open(Path(database_path)) as db, db.transaction():
         store = PhysicalCanaryStore(db)
         existing = store.projection(canary_id)
         if existing is not None:
@@ -139,6 +143,7 @@ def request_physical_canary(
                 existing.directive.canary_id != directive.canary_id
                 or existing.directive.capital_sleeve
                 is not directive.capital_sleeve
+                or (regular_canary_id is not None and existing.directive.regular_canary_id != regular_canary_id)
                 or existing.directive.owner_authorization_sha256
                 != directive.owner_authorization_sha256
                 or existing.directive.approved_head != directive.approved_head
@@ -156,16 +161,20 @@ def request_physical_canary(
                     is CapitalSleeve.REGULAR_SLEEVE
                 ]
                 if (
-                    len(regular) != 1
-                    or regular[0].state
-                    is not PhysicalCanaryState.FLAT_RECONCILED
+                    not regular
+                    or regular[-1].state is not PhysicalCanaryState.FLAT_RECONCILED
+                    or regular[-1].directive.approved_head != approved_head
+                    or (regular_canary_id is None and len(regular) != 1)
+                    or (regular_canary_id is not None and regular[-1].directive.canary_id != regular_canary_id)
                 ):
                     raise PhysicalCanaryError(
                         "REGULAR_PHYSICAL_CANARY_NOT_FLAT"
                     )
+                directive = directive.model_copy(update={"regular_canary_id": regular[-1].directive.canary_id})
             projection = store.request(directive)
     return {
         "schema": "PHYSICAL_CANARY_REQUEST_RESULT_V1",
+        "regular_canary_id": projection.directive.regular_canary_id,
         "canary_id": projection.directive.canary_id,
         "capital_sleeve": projection.directive.capital_sleeve.value,
         "state": projection.state.value,
@@ -1242,6 +1251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
     )
     physical_request_parser.add_argument("--canary-id", required=True)
+    physical_request_parser.add_argument("--regular-canary-id", help="Reconciled regular leg of this qualification")
     physical_request_parser.add_argument("--approved-head", required=True)
     physical_request_parser.add_argument(
         "--owner-authorization-sha256", required=True
@@ -1299,6 +1309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             database_path=args.database,
             sleeve=CapitalSleeve(args.sleeve),
             canary_id=args.canary_id,
+            regular_canary_id=args.regular_canary_id,
             approved_head=args.approved_head,
             owner_authorization_sha256=args.owner_authorization_sha256,
             capability_target=PhysicalCanaryCapabilityTarget(

@@ -30,7 +30,12 @@ signal.
   is terminal when Codex identifies an exact safety or feasibility blocker.
 - Technical-canary fees and P&L are attributed separately from strategy P&L.
 - Run `REGULAR_SLEEVE` first. Request `CONTINUOUS_SLEEVE` only after the regular
-  projection is `FLAT_RECONCILED`.
+  projection is `FLAT_RECONCILED`. Pass its exact ID as `--regular-canary-id` on
+  the continuous request. It must be the most recently requested regular canary
+  and must belong to the currently approved commit. Earlier directives stay in
+  the ledger. For a scoped entry the fast activation target is measured, while
+  the overall invocation deadline and the writer's fresh quote and what-if
+  checks remain binding.
 
 ## Request
 

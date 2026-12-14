@@ -518,3 +518,31 @@ def test_fast_activation_rejects_late_terminal_even_if_candidate_matches(monkeyp
     assert outcome.accepted is False
     assert outcome.reason_codes == ("FAST_ACTIVATION_DEADLINE_EXCEEDED",)
 
+
+
+@pytest.mark.parametrize("elapsed,allowed", [(46, True), (601, False)])
+def test_scoped_entry_uses_remaining_cycle_time(monkeypatch, elapsed, allowed):
+    clock = [0.]
+    monkeypatch.setattr("ibkr_paper_30d.autonomous_research.time.monotonic", lambda: clock[0])
+    value = _bundle().model_copy(update={"physical_canary_directive": {
+        "state": "REQUESTED", "management_only": False, "purpose": "TECHNICAL_E2E_VALIDATION",
+        "capital_sleeve": "REGULAR_SLEEVE", "canary_id": "clock-test",
+    }})
+
+    class Timed(_ExactFinalProvider):
+        def set_turn_timeout_budget(self, seconds):
+            self.budget = seconds
+
+        def next_turn(self, *args):
+            turn = super().next_turn(*args)
+            if turn.mode.value == "FINAL":
+                assert self.budget > 45
+                clock[0] += elapsed
+            return turn
+
+    outcome = AutonomousResearchLoop(Timed(_proposal()), _Toolbox()).run(_request(value), value)
+    assert outcome.accepted == allowed
+    if not allowed:
+        assert outcome.reason_codes == ("FAST_ACTIVATION_DEADLINE_EXCEEDED",)
+    completion = next(t["payload"] for t in outcome.transcript if t["type"] == "fast_activation_completion")
+    assert completion["target_met"] is False

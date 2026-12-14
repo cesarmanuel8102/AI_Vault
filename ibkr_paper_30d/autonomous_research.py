@@ -3726,6 +3726,13 @@ class AutonomousResearchLoop:
 
         manifest = self.toolbox.manifest()
         paper_selection_active = bool(_paper_selection_sleeves(bundle))
+        directive = bundle.physical_canary_directive or {}
+        scoped_entry = (
+            directive.get("state") == "REQUESTED"
+            and directive.get("purpose") == "TECHNICAL_E2E_VALIDATION"
+            and directive.get("management_only") is False
+        )
+        use_cycle_activation_deadline = paper_selection_active or scoped_entry
         bounded_entry = paper_selection_active and not bundle.positions_snapshot and not bundle.open_orders_snapshot
         discovery_deadline = started_monotonic + request.timeout_seconds * PAPER_DISCOVERY_BUDGET_FRACTION
         probe_deadline = started_monotonic + request.timeout_seconds * PAPER_EXACT_PROBE_DEADLINE_FRACTION
@@ -3758,7 +3765,7 @@ class AutonomousResearchLoop:
             activation_started_monotonic = None
 
         def activation_deadline_exceeded() -> bool:
-            if paper_selection_active:
+            if use_cycle_activation_deadline:
                 # Measure the fast target without censoring the terminal choice.
                 # Execution independently refreshes the exact quote and what-if.
                 return time.monotonic() >= deadline_monotonic
@@ -3802,7 +3809,7 @@ class AutonomousResearchLoop:
                     )
                 raise TimeoutError("autonomous research invocation timed out")
             if (
-                not paper_selection_active
+                not use_cycle_activation_deadline
                 and phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION
                 and activation_started_monotonic is not None
                 and activation_target_seconds is not None

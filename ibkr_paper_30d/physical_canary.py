@@ -45,6 +45,7 @@ class _PhysicalCanaryModel(BaseModel):
 
 class PhysicalCanaryDirective(_PhysicalCanaryModel):
     canary_id: str = Field(min_length=1)
+    regular_canary_id: str | None = Field(default=None, min_length=1)
     capital_sleeve: CapitalSleeve
     owner_authorization_sha256: str = Field(pattern=SHA256_PATTERN)
     requested_at_utc: datetime

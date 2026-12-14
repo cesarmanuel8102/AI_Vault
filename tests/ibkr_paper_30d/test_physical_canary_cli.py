@@ -151,3 +151,32 @@ def test_request_propagates_capability_target(tmp_path):
     )
 
     assert report["capability_target"] == "OPT_LONG"
+
+
+def test_continuous_requires_named_latest_reconciled_regular_on_current_release(tmp_path):
+    path = tmp_path / "repeat.sqlite3"
+    for name in ("old", "current"):
+        _request(path, sleeve=CapitalSleeve.REGULAR_SLEEVE, canary_id=name)
+        with Database.open(path) as db:
+            store = PhysicalCanaryStore(db)
+            for state in ("ENTRY_SELECTED", "ISSUED_PRE_SEND", "BROKER_BOUND",
+                          "ACTIVE_MANAGEMENT", "FLAT_RECONCILED"):
+                store.append_transition(name, PhysicalCanaryState(state),
+                                        capital_sleeve=CapitalSleeve.REGULAR_SLEEVE)
+
+    def continuous(parent, head=HEAD):
+        return request_physical_canary(
+            database_path=path, sleeve=CapitalSleeve.CONTINUOUS_SLEEVE,
+            canary_id="pair-continuous", approved_head=head, current_head=head,
+            owner_authorization_sha256=OWNER_AUTH, regular_canary_id=parent,
+        )
+
+    for parent, head in [(None, HEAD), ("old", HEAD), ("current", "c" * 40)]:
+        with pytest.raises(PhysicalCanaryError):
+            continuous(parent, head)
+    assert continuous("current")["regular_canary_id"] == "current"
+    assert continuous("current")["broker_calls_made"] == 0
+    with pytest.raises(PhysicalCanaryError, match="IDENTITY_CONFLICT"):
+        continuous("old")
+    with Database.open(path) as db:
+        assert len(PhysicalCanaryStore(db).projections()) == 3
