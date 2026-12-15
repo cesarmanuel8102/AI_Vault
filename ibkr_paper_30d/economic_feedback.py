@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import re
+from types import SimpleNamespace
 from typing import Any, Mapping, Sequence
 
 from .canonical import sha256_json
@@ -22,6 +23,7 @@ from .research_telemetry import (
 POLICY_SCHEMA = "CODEX_ECONOMIC_FEEDBACK_POLICY_V1"
 MINIMUM_CLOSED_TRADES_FOR_QUARANTINE = 5
 NO_CANDIDATE_CYCLES_FOR_ADAPTATION = 6
+_GLOBAL_MINIMUM_SYMBOLS = {"REGULAR_SLEEVE": 50, "CONTINUOUS_SLEEVE": 2}
 _BUNDLE_EVIDENCE_REFS = frozenset(
     {
         "bundle:positions_snapshot",
@@ -709,7 +711,7 @@ def _validate_information_quality(
                 for symbol in getattr(sleeve, "symbols_examined", ()) or ()
                 if str(symbol).strip()
             }
-            minimum_symbols = 50 if sleeve_name == "REGULAR_SLEEVE" else 2
+            minimum_symbols = _GLOBAL_MINIMUM_SYMBOLS.get(sleeve_name, 2)
             if (
                 len(declared_symbols) < minimum_symbols
                 or not declared_symbols.issubset(host_symbols)
@@ -1091,6 +1093,123 @@ def paper_evidence_catalog(
             ref for ref in _BUNDLE_EVIDENCE_REFS if _bundle_evidence_ref_available(ref, bundle)
         ),
         "verified_methodology_revisions": verified_revisions,
+    }
+
+
+def canary_assessment_contract(
+    history: Sequence[Mapping[str, Any]], bundle: Any, policy: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Project legal citations and scope prerequisites before the model authors its assessments."""
+    indexed, ambiguous = _research_result_index(history)
+    bundle_refs = {ref for ref in _BUNDLE_EVIDENCE_REFS if _bundle_evidence_ref_available(ref, bundle)}
+    # Reserved namespaces cannot serve as unambiguous raw request ids.
+    results = {ref: row for ref, row in sorted(indexed.items())
+               if ref not in ambiguous and ref not in _BUNDLE_EVIDENCE_REFS and _canonical_evidence_ref(ref) == ref}
+    refs = sorted((bundle_refs | results.keys()) - ambiguous)
+    successes = [ref for ref in refs if _successful_evidence_ref(ref, results, bundle)]
+    summary = build_telemetry_summary_from_history(list(history))
+    host_symbols = {str(s).strip().upper() for s in summary.get("symbols_examined", ()) if str(s).strip()}
+    entries = (getattr(bundle, "multi_sleeve_portfolio", None) or {}).get("entry_eligibility") or {}
+    obligations = ((policy or {}).get("prior_information_obligations") or {}).get("sleeves") or {}
+    sleeves = {}
+    for name in SLEEVES:
+        methods, candidates = {}, {}
+        sleeve_symbols = set()
+        cost_refs = set()
+        cost_symbols = set()
+        cost_contracts = set()
+        for ref in successes:
+            row = results.get(ref, {})
+            data = row.get("data")
+            data = data if isinstance(data, Mapping) else {}
+            scoped_symbols = _scoped_evidence_symbols(row, name, bundle) - {""}
+            # Attribute scanner constituents separately, including mixed-family scans.
+            contract = evidence_contract(data)
+            observed_symbol = str(contract.get("symbol") or "").strip().upper()
+            if row.get("tool") == "MARKET_SCANNER":
+                for hit in data.get("results") or ():
+                    if isinstance(hit, Mapping) and evidence_sleeve(hit, bundle=bundle) == name:
+                        sleeve_symbols.add(str(evidence_contract(hit).get("symbol") or "").strip().upper())
+            elif observed_symbol in scoped_symbols:
+                sleeve_symbols.add(observed_symbol)
+            for symbol in sorted(scoped_symbols):
+                candidates.setdefault(symbol, []).append(ref)
+            market = row.get("tool") in {"QUOTE", "BROKER_FEASIBILITY"}
+            symbol = str(evidence_contract(data).get("symbol") or "").upper() if market else None
+            declared = [symbol] if market else sorted(scoped_symbols)
+            sleeve = SimpleNamespace(capital_sleeve=name, symbols_examined=declared)
+            if not _method_evidence_ref_valid(ref, results, bundle, sleeve=sleeve):
+                continue
+            levels = [level for level in ("NONE", "MODELED", "EXECUTABLE")
+                      if _method_evidence_ref_supports_level(SimpleNamespace(after_cost_evidence=level),
+                                                             ref, results, bundle, sleeve=sleeve)]
+            method = {"after_cost_levels": levels}
+            if symbol:
+                method["symbol_if_examined"] = symbol
+            if not market and ref in results and "MODELED" in levels:
+                method["modeled_requires_any_symbol"] = declared
+            methods[ref] = method
+            if (ref in results and observed_symbol in scoped_symbols and observed_symbol in host_symbols
+                    and {"MODELED", "EXECUTABLE"}.intersection(levels)):
+                cost_refs.add(ref)
+                cost_symbols.add(observed_symbol)
+                cost_contracts.add(str(contract.get("conId") or contract.get("con_id") or observed_symbol))
+
+        sleeve_symbols.intersection_update(host_symbols)
+        scopes = ["METHOD_FAMILY_ONLY", "INCOMPLETE_SEARCH"]
+        if (entries.get(name) or {}).get("status") != "PASS":
+            scopes.append("SESSION_UNAVAILABLE")
+        minimum = _GLOBAL_MINIMUM_SYMBOLS[name]
+        if len(sleeve_symbols) >= minimum and len(cost_symbols) >= 2 and len(cost_contracts) >= 2:
+            scopes.append("GLOBAL_OPPORTUNITY_SET")
+
+        attempts = {}
+        for ref in refs:
+            row = results.get(ref, {})
+            codes = (_research_result_gap_codes(row) if row
+                     else _bundle_evidence_failure_codes(ref, bundle, sleeve_name=name))
+            if ref in results and row.get("success") is not True and not codes:
+                continue
+            optional = _redundant_script_failure_details(row)
+            attempts[ref] = {"required": sorted(_canonical_gap_codes(codes - optional)),
+                             "optional": sorted(optional)}
+        gaps = {}
+        for gap in (obligations.get(name) or {}).get("unresolved_gaps", ()):
+            if not isinstance(gap, Mapping) or not gap.get("gap_id"):
+                continue
+            components = [ref for ref in successes
+                          if _gap_evidence_matches(gap, ref, results, history, bundle, resolving=True)]
+            gaps[gap["gap_id"]] = {
+                "acquisition_attempt_refs": [ref for ref in attempts if _gap_evidence_matches(
+                    gap, ref, results, history, bundle, resolving=False, sleeve_name=name)],
+                "resolution_component_refs": components,
+                "complete_resolution_possible": _gap_resolution_supported(gap, components, results, history, bundle),
+            }
+        sleeves[name] = {
+            "entry_status": (entries.get(name) or {}).get("status"),
+            "conditional_decision_scopes": scopes, "global_minimum_declared_symbols": minimum,
+            "sleeve_symbols_examined": sorted(sleeve_symbols),
+            "global_cost_support_refs": sorted(cost_refs), "global_cost_support_symbols": sorted(cost_symbols),
+            "method_refs": methods, "candidate_support_refs_by_symbol": candidates,
+            "attempt_codes": attempts, "prior_gaps": gaps,
+        }
+    return {
+        "schema": "CANARY_ASSESSMENT_CONTRACT_V1", "sleeves": sleeves,
+        "host_symbols_examined": sorted(host_symbols), "candidate_context_refs": successes,
+        "rules": {
+            "scope": "INCOMPLETE_SEARCH requires a nonempty information_gaps list. SESSION_UNAVAILABLE requires "
+                     "an unavailable sleeve and an exact gap. CLOSED requires FAMILY_SESSION_CLOSED. DOMINATES requires GLOBAL_OPPORTUNITY_SET.",
+            "global": "Canary requires its sleeve minimum in sleeve_symbols_examined and cost-aware research on at least two distinct symbols and contracts. host_symbols_examined is cycle-wide. Declare only symbols actually assessed for this sleeve. "
+                      "Show at least two distinct canonical cost-aware method families. Every method needs a non-bundle "
+                      "ref and their union must have at least as many distinct non-bundle refs as method rows.",
+            "method": "Every evidence_ref must appear in method_refs and meet symbol_if_examined when declaring symbols. "
+                      "At least one ref must support the method's after_cost_evidence level, including any modeled_requires_any_symbol.",
+            "candidate": "Use successful candidate_context_refs. Economic claims require at least one candidate_support_ref "
+                         "for the exact symbol and sleeve. Relevance alone does not establish executable prices.",
+            "gap": "Cite only attempts matching the specific need. Combine all required outcome codes, plus only observed "
+                   "optional details, using the host's timeout aliases. Resolution needs successful matching components "
+                   "covering every required tool group and instrument. A component alone may leave the gap open.",
+        },
     }
 
 
@@ -1598,25 +1717,28 @@ def _evidence_matches_sleeve_and_symbols(
     expected_symbols: set[str],
     bundle: Any | None,
 ) -> bool:
+    return bool(expected_symbols & _scoped_evidence_symbols(payload, expected_sleeve, bundle))
+
+
+def _scoped_evidence_symbols(
+    payload: Mapping[str, Any], expected_sleeve: str, bundle: Any | None,
+) -> set[str]:
     data = payload.get("data") or {}
+    if not isinstance(data, Mapping):
+        return set()
     if payload.get("tool") == "RUN_RESEARCH_SCRIPT":
-        # The host attaches only the common input contract. Stdout and argv
-        # describe model-controlled work and cannot extend its economic scope.
+        # Stdout cannot extend the scope of the script's authenticated input contract.
         context = data.get("host_sleeve_context") or {}
         cycle = getattr(bundle, "decision_cycle_id", None)
-        return bool(
-            data.get("input_request_ids") and usable_script_output(data)
-            and cycle and context.get("decision_cycle_id") == cycle
-            and evidence_sleeve(data, bundle=bundle) == expected_sleeve
-            and str(evidence_contract(data).get("symbol") or "").upper() in expected_symbols
-        )
+        if (data.get("input_request_ids") and usable_script_output(data)
+                and cycle and context.get("decision_cycle_id") == cycle
+                and evidence_sleeve(data, bundle=bundle) == expected_sleeve):
+            return {str(evidence_contract(data).get("symbol") or "").upper()}
+        return set()
     observed_sleeve = evidence_sleeve(data)
     if observed_sleeve is None and bundle is not None:
         observed_sleeve = evidence_sleeve(data, bundle=bundle)
-    if observed_sleeve != expected_sleeve:
-        return False
-    observed_symbols = _research_evidence_symbols(data)
-    return bool(observed_symbols and expected_symbols & observed_symbols)
+    return _research_evidence_symbols(data) if observed_sleeve == expected_sleeve else set()
 
 
 def _modeled_evidence_ref_relevant(

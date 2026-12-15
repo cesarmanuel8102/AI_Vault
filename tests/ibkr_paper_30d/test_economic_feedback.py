@@ -2481,3 +2481,127 @@ def test_paper_catalog_exposes_only_verified_methodology_bindings(parent_availab
         "capital_sleeve": "REGULAR_SLEEVE",
         "binding": revision.model_dump(exclude={"change_summary", "validation_plan"}, mode="json"),
     }]
+
+
+@pytest.mark.parametrize("name,symbol,sec_type,venue", [
+    ("REGULAR_SLEEVE", "F", "STK", "SMART"),
+    ("CONTINUOUS_SLEEVE", "BTC", "CRYPTO", "PAXOS"),
+])
+def test_canary_assessment_refs_distinguish_candidate_context_and_method_support(name, symbol, sec_type, venue):
+    bundle = _v4_bundle()
+    contract = {"symbol": symbol, "secType": sec_type, "exchange": venue, "conId": 91, "currency": "USD"}
+    quote = _research_result("indicative", tool="QUOTE")
+    quote["payload"]["data"] = {"contract": contract, "bid": 11.35, "ask": 11.36, "source_price_time_status": "UNKNOWN"}
+    check = _research_result("exact", tool="BROKER_FEASIBILITY")
+    check["payload"]["data"] = {"contract": contract, "whatIf": True, "minCommission": "1"}
+    failed = _research_result("failed", tool="BROKER_FEASIBILITY", success=False, error="NO_PERMISSION")
+    duplicate = _research_result("duplicate", tool="BROKER_FEASIBILITY")
+    history = [quote, check, failed, duplicate, duplicate]
+    catalog = economic_feedback.canary_assessment_contract(history, bundle)
+    target = catalog["sleeves"][name]
+    other = next(value for key, value in catalog["sleeves"].items() if key != name)
+    assert target["method_refs"]["exact"]["after_cost_levels"] == ["NONE", "MODELED", "EXECUTABLE"]
+    assert target["method_refs"]["exact"]["symbol_if_examined"] == symbol
+    assert not {"exact", "indicative"}.intersection(other["method_refs"])
+    assert not {"indicative", "failed", "duplicate"}.intersection(target["method_refs"])
+    assert not {"duplicate", "failed"}.intersection(catalog["candidate_context_refs"])
+    assert target["candidate_support_refs_by_symbol"][symbol] == ["exact", "indicative"]
+    assert symbol not in other["candidate_support_refs_by_symbol"]
+    assert "GLOBAL_OPPORTUNITY_SET" not in target["conditional_decision_scopes"]
+    assert "SESSION_UNAVAILABLE" not in target["conditional_decision_scopes"]
+
+
+@pytest.mark.parametrize("name,n", [("REGULAR_SLEEVE", 50), ("CONTINUOUS_SLEEVE", 2)])
+def test_canary_global_scope_is_only_conditionally_possible_at_host_breadth_threshold(name, n):
+    symbols = [f"S{i:02d}" for i in range(n)]
+    bundle = _v4_bundle()
+    sec_type, venue = ("STK", "SMART") if name == "REGULAR_SLEEVE" else ("CRYPTO", "PAXOS")
+    def scanner(values):
+        screen = _research_result("screen", symbols=values)
+        for con_id, row in enumerate(screen["payload"]["data"]["results"], start=1):
+            row["contract"].update(conId=con_id, secType=sec_type, exchange=venue, currency="USD")
+        return screen
+
+    def model(ref, symbol):
+        return _host_scope_result(ref, symbol=symbol, sleeve=CapitalSleeve(name))
+
+    def scopes(screen, rows):
+        catalog = economic_feedback.canary_assessment_contract([screen, *rows], bundle)
+        return catalog["sleeves"][name]["conditional_decision_scopes"]
+
+    history = [model("model-one", "S00"), model("model-two", "S01")]
+    repeated = [history[0], model("same-symbol", "S00")]
+    assert "GLOBAL_OPPORTUNITY_SET" in scopes(scanner(symbols), history)
+    assert "GLOBAL_OPPORTUNITY_SET" not in scopes(scanner(symbols), history[:1])
+    assert "GLOBAL_OPPORTUNITY_SET" not in scopes(scanner(symbols), repeated)
+    if n > 2:
+        assert "GLOBAL_OPPORTUNITY_SET" not in scopes(scanner(symbols[:-1]), history)
+        mixed = scanner(symbols)
+        mixed["payload"]["data"]["results"][-1]["contract"].update(secType="CRYPTO", exchange="PAXOS")
+        assert "GLOBAL_OPPORTUNITY_SET" not in scopes(mixed, history)
+
+
+def test_canary_ford_two_scanners_plus_executable_quote_and_what_if_on_one_contract_are_bounded():
+    bundle = _v4_bundle()
+    history = []
+    for scan in range(2):
+        screen = _research_result(f"scan-{scan}", symbols=[f"S{scan}-{i}" for i in range(50)])
+        for i, row in enumerate(screen["payload"]["data"]["results"]):
+            row["contract"].update(conId=1000 + scan * 50 + i, exchange="SMART", currency="USD")
+        history.append(screen)
+    ford = {"symbol": "F", "conId": 9599491, "secType": "STK", "exchange": "SMART", "currency": "USD"}
+    quote = _research_result("ford-quote", tool="QUOTE")
+    quote["payload"]["data"] = {
+        "contract": ford, "bid": 11.35, "ask": 11.36, "market_data_type": 1,
+        "captured_at_utc": bundle.utc_timestamp, "price_time_evidence": [{
+            "price_source": "bid_ask", "source": "BROKER_PRICE_EVENT", "bid": 11.35, "ask": 11.36,
+            "source_time_utc": bundle.utc_timestamp,
+        }],
+    }
+    probe = _research_result("ford-check", tool="BROKER_FEASIBILITY")
+    probe["payload"]["data"] = {"contract": ford, "whatIf": True, "minCommission": "1"}
+    catalog = economic_feedback.canary_assessment_contract([*history, quote, probe], bundle)
+    regular = catalog["sleeves"]["REGULAR_SLEEVE"]
+    assert len(regular["sleeve_symbols_examined"]) == 101
+    assert regular["global_cost_support_refs"] == ["ford-check", "ford-quote"]
+    assert all("GLOBAL_OPPORTUNITY_SET" not in sleeve["conditional_decision_scopes"]
+               for sleeve in catalog["sleeves"].values())
+
+
+def test_canary_gap_contract_separates_failed_attempts_from_resolution_and_other_tools():
+    bundle = _v4_bundle()
+    gap = _gap("OWNER_OR_PROVIDER_REQUIRED").model_dump(mode="json")
+    policy = {"prior_information_obligations": {"sleeves": {"REGULAR_SLEEVE": {"unresolved_gaps": [gap]}}}}
+    failed = _research_result("failed", tool="OPTION_CHAIN", success=False, error="NO_PERMISSION")
+    history = [failed, _research_result("scanner"), _research_result("missing-code", tool="OPTION_CHAIN", success=False)]
+    contract = economic_feedback.canary_assessment_contract(history, bundle, policy)
+    gaps = contract["sleeves"]["REGULAR_SLEEVE"]["prior_gaps"]
+    assert gaps[gap["gap_id"]]["acquisition_attempt_refs"] == ["failed"]
+    assert gaps[gap["gap_id"]]["resolution_component_refs"] == []
+    assert not gaps[gap["gap_id"]]["complete_resolution_possible"]
+    assert contract["sleeves"]["REGULAR_SLEEVE"]["attempt_codes"]["failed"]["required"] == ["NO_PERMISSION"]
+    assert not contract["sleeves"]["CONTINUOUS_SLEEVE"]["prior_gaps"]
+
+
+@pytest.mark.parametrize("projection", [None, _projection()])
+def test_canary_scope_requires_observed_sleeve_support_beyond_shared_cost_assumptions(projection):
+    bundle = _v4_bundle()
+    bundle.multi_sleeve_portfolio["execution_economics"] = {"estimated_cost_bps": 2}
+    policy = build_economic_feedback_policy(projection, _process_observation(0))
+    symbols = [f"S{i:02d}" for i in range(50)]
+    history = [_research_result("first", symbols=symbols), _research_result("second", symbols=symbols)]
+    cost = "bundle:multi_sleeve_portfolio.execution_economics"
+    contract = economic_feedback.canary_assessment_contract(history, bundle, policy)
+    for sleeve in contract["sleeves"].values():
+        assert "GLOBAL_OPPORTUNITY_SET" not in sleeve["conditional_decision_scopes"]
+        assert sleeve["method_refs"][cost]["after_cost_levels"] == ["NONE", "MODELED"]
+    for second_ref, expected in (
+        ("second", None),
+        ("first", "INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:REGULAR_SLEEVE"),
+        ("absent", "INFORMATION_QUALITY_EVIDENCE_REF_INVALID:REGULAR_SLEEVE:absent"),
+    ):
+        turn = _no_trade(_quality_accountability(
+            decision_scope="GLOBAL_OPPORTUNITY_SET", symbols=symbols, method_count=2,
+            method_evidence_refs=(("first", cost), (second_ref, cost)), method_after_cost_evidence="MODELED",
+        ))
+        assert validate_economic_feedback_turn(turn, policy, history=history, bundle=bundle) == expected

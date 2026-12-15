@@ -105,3 +105,16 @@ or position takes precedence so its management and reconciliation can continue.
 Verify a successful round trip with broker executions for both sides, matched
 order references and net quantity zero. A blocked request with zero exposure
 does not establish a round trip.
+
+## Qualifying scope and citations after a successful entry probe
+
+Use the per-sleeve assessment contract to identify the scope each sleeve can
+substantiate and the observed references it can cite. A feasibility result for a
+single contract supports that candidate. A global comparison needs evidence
+across the opportunity set. Check required learning revisions for each affected
+sleeve even when the physical entry probe targets only one.
+
+When diagnosing a deadline failure, replay the recorded input and probe with the
+remaining wall-clock budget at the original trigger. Record provider latency,
+terminal decision, learning checks and rejection codes. Keep this evidence
+separate from PAPER entry and exit fills and the final broker reconciliation.

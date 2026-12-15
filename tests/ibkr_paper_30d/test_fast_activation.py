@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import json
+import subprocess
+from pathlib import Path
+
 import pytest
 
+import ibkr_paper_30d.autonomous_research as research
 from ibkr_paper_30d.autonomous_research import (
     AutonomousResearchLoop,
     AutonomousTradeProposal,
@@ -101,6 +106,164 @@ def _feasibility_request(*, proposal: AutonomousTradeProposal | None = None) -> 
         arguments={"proposal": candidate.model_dump(mode="json")},
         purpose="Validate the exact option candidate now.",
     )
+
+
+def _ford_terminal_context():
+    proposal = _proposal(symbol="F", sec_type="STK").model_copy(update={
+        "capital_sleeve": research.CapitalSleeve.REGULAR_SLEEVE,
+    })
+    exact = _feasibility_request(proposal=proposal)
+    digest = sha256_json(proposal)
+    bundle = _bundle().model_copy(update={
+        "physical_canary_directive": {
+            "state": "REQUESTED", "management_only": False,
+            "purpose": "TECHNICAL_E2E_VALIDATION", "capital_sleeve": "REGULAR_SLEEVE",
+        },
+        "relevant_previous_immutable_decisions": [
+            {"decision": "NO_TRADE", "archive": "old" * 40000},
+            {"decision": "NO_TRADE", "latest": True},
+        ],
+    })
+    history = [
+        {"type": "model_turn", "round": 2, "payload": {"research_requests": [exact.model_dump(mode="json")]}},
+        {"type": "research_result", "round": 2, "payload": {
+            "request_id": exact.request_id, "tool": "BROKER_FEASIBILITY", "success": True,
+            "data": {"broker_whatif_reached": True, "paper_only": True,
+                     "validated_proposal": proposal.model_dump(mode="json"),
+                     "continuity_proposal_sha256": digest},
+        }},
+    ]
+    return bundle, history, digest
+
+
+def _write_ford_terminal_response(command, digest):
+    response = {"mode": "FINAL", "decision": "PROPOSE_TRADE", "proposal": digest,
+                "confidence": "0.7", "reasoning_summary": "Use the verified Ford technical canary."}
+    Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(response))
+    events = [{"type": "thread.started", "actual_model": "gpt-5.6-sol"}, {"type": "turn.completed"}]
+    return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)), stderr="")
+
+
+def test_scoped_ford_terminal_prompt_compacts_duplicates_and_keeps_proof():
+    bundle, history, _ = _ford_terminal_context()
+    bundle = bundle.model_copy(update={"continuity_context": {"receipt_note": "bound" * 500}})
+    provider = research.CodexAutonomousCLIProvider
+    discovery = provider._prompt_payload(_request(bundle), bundle, [], [{"tool": "QUOTE"}])
+    assert "archive" in discovery["bundle"]["relevant_previous_immutable_decisions"][0]
+    terminal = provider._prompt_payload(_request(bundle), bundle, history, [{"tool": "QUOTE"}])
+    assert terminal["continuity_authority"] == {"$ref": "#/bundle/continuity_context"}
+    assert terminal["bundle"]["continuity_context"] == bundle.continuity_context
+    assert "archive" not in terminal["bundle"]["relevant_previous_immutable_decisions"][0]
+    assert terminal["bundle"]["relevant_previous_immutable_decisions"][-1]["latest"]
+    assert terminal["research_history"][-1] == history[-1]
+    assert terminal["continuity_contract"]["host_provenance_bindings"]["input_bundle_sha256"] == bundle.sha256
+    assert terminal["paper_evidence_catalog"]["results"]
+
+
+def test_scoped_ford_schema_constrains_scope_and_references_by_sleeve(monkeypatch):
+    bundle, history, digest = _ford_terminal_context()
+    catalog = {"available_bundle_refs": ["bundle:market_data_snapshot"], "verified_methodology_revisions": [],
+               "results": [
+                   {"ref": "ford", "capital_sleeve": "REGULAR_SLEEVE", "symbols": ["F"],
+                    "citation": "EXECUTABLE_IF_RELEVANT"},
+                   {"ref": "btc", "capital_sleeve": "CONTINUOUS_SLEEVE", "symbols": ["BTC"],
+                    "citation": "MODELED_IF_RELEVANT"},
+                   {"ref": "failed", "capital_sleeve": "REGULAR_SLEEVE", "symbols": ["F"],
+                    "citation": "ACQUISITION_ATTEMPT_ONLY"},
+               ]}
+    contract = {"candidate_context_refs": ["bundle:market_data_snapshot", "ford", "btc"],
+                "sleeves": {
+                    "REGULAR_SLEEVE": {"conditional_decision_scopes": [
+                                            "METHOD_FAMILY_ONLY", "INCOMPLETE_SEARCH"],
+                                       "method_refs": {"ford": {"after_cost_levels": ["NONE", "EXECUTABLE"]}},
+                                       "candidate_support_refs_by_symbol": {"F": ["ford"]},
+                                       "attempt_codes": {"failed": {}}, "prior_gaps": {}},
+                    "CONTINUOUS_SLEEVE": {"conditional_decision_scopes": ["METHOD_FAMILY_ONLY", "INCOMPLETE_SEARCH"],
+                                          "method_refs": {"btc": {"after_cost_levels": ["NONE", "MODELED"]}},
+                                          "candidate_support_refs_by_symbol": {"BTC": ["btc"]},
+                                          "attempt_codes": {}, "prior_gaps": {}},
+                }}
+    monkeypatch.setattr(research, "paper_evidence_catalog", lambda *args: catalog)
+    monkeypatch.setattr(research, "canary_assessment_contract", lambda *args: contract)
+
+    def runner(command, **kwargs):
+        prompt = json.loads(kwargs["input"])
+        assert "canary_assessment_contract" not in prompt
+        projected = prompt["paper_evidence_catalog"]["assessment_contract"]
+        assert projected["sleeves"]["REGULAR_SLEEVE"]["conditional_decision_scopes"] == [
+            "METHOD_FAMILY_ONLY", "INCOMPLETE_SEARCH",
+        ]
+        assert projected == contract
+        schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
+        sleeves = schema["$defs"]["SleeveEconomicAccountability"]["anyOf"]
+        fields = {row["properties"]["capital_sleeve"]["enum"][0]: row["properties"] for row in sleeves}
+        regular = fields["REGULAR_SLEEVE"]
+        continuous = fields["CONTINUOUS_SLEEVE"]
+        assert "GLOBAL_OPPORTUNITY_SET" not in regular["decision_scope"]["enum"]
+        assert "DOMINATES" not in regular["cash_baseline_assessment"]["enum"]
+        assert regular["executable_sources_used"]["items"]["enum"] == ["ford"]
+        assert continuous["executable_sources_used"]["maxItems"] == 0
+        candidate = regular["strongest_alternatives_examined"]["items"]["properties"]
+        assert candidate["evidence_refs"]["items"]["enum"] == ["bundle:market_data_snapshot", "ford"]
+        gaps = regular["information_gaps"]["items"]["properties"]
+        assert "failed" in gaps["acquisition_attempt_refs"]["items"]["enum"]
+        return _write_ford_terminal_response(command, digest)
+
+    research.CodexAutonomousCLIProvider(runner=runner).next_turn(_request(bundle), bundle, history, [])
+
+
+@pytest.mark.parametrize("first_result", ["scope", "structural", "timeout"])
+def test_scoped_ford_reserves_time_for_one_targeted_terminal_repair(monkeypatch, first_result):
+    bundle, history, digest = _ford_terminal_context()
+    history[-1]["payload"]["data"].update(
+        continuity_host_bindings={}, continuity_v4_host_bindings={},
+    )
+    now = [0.0]
+    monkeypatch.setattr(research.time, "monotonic", lambda: now[0])
+    calls = []
+
+    def validate(*args, **kwargs):
+        return "INFORMATION_SCOPE_GLOBAL_UNSUPPORTED:REGULAR_SLEEVE" if len(calls) == 1 else None
+
+    monkeypatch.setattr(AutonomousResearchLoop, "_validate_economic_accountability_turn", staticmethod(validate))
+
+    def runner(command, **kwargs):
+        prompt = json.loads(kwargs["input"])
+        calls.append(prompt)
+        assert "--search" not in command
+        if len(calls) == 1:
+            assert kwargs["timeout"] <= 238
+            if first_result == "timeout":
+                now[0] += kwargs["timeout"]
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            now[0] += 132
+            if first_result == "structural":
+                completed = _write_ford_terminal_response(command, digest)
+                path = Path(command[command.index("--output-last-message") + 1])
+                response = json.loads(path.read_text())
+                response["continuity_plan"] = {
+                    "schema": "CODEX_ORDER_CONTINUITY_PLAN_V4",
+                    "order_binding": {"binding_type": "NEW_PROPOSAL", "order_ref": None},
+                }
+                path.write_text(json.dumps(response))
+                return completed
+        else:
+            assert 115 <= kwargs["timeout"] <= 357 - now[0]
+            assert prompt["output_contract"]["exact_proposal_reference"] == digest
+            assert "paper_evidence_catalog" in prompt
+            assert "scope" in prompt["semantic_repair"]["instruction"].lower()
+            if first_result == "scope":
+                assert prompt["semantic_repair"]["invalid_output"]["proposal"] == digest
+            if first_result == "structural":
+                invalid = prompt["semantic_repair"]["invalid_output"]
+                assert invalid["proposal"] == digest
+                assert invalid["continuity_plan"]["order_binding"]["order_ref"] is None
+        return _write_ford_terminal_response(command, digest)
+
+    provider = research.CodexAutonomousCLIProvider(runner=runner)
+    provider.set_turn_timeout_budget(357)
+    assert sha256_json(provider.next_turn(_request(bundle), bundle, history, []).proposal) == digest
+    assert len(calls) == 2
 
 
 def test_research_phase_defaults_to_discovery() -> None:
@@ -289,6 +452,31 @@ class _ExactFinalProvider:
 
     def next_turn(self, request, bundle, history, toolbox_manifest):
         return self.turns.pop(0)
+
+
+def test_scoped_canary_shares_cycle_deadline_without_a_new_discovery_cutoff(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(research.time, "monotonic", lambda: now[0])
+    bundle, _, _ = _ford_terminal_context()
+    provider = _ExactFinalProvider(_proposal())
+    provider.turns.insert(0, AutonomousTurn(
+        mode="RESEARCH", confidence="0.7", reasoning_summary="Acquire exact quote.",
+        research_requests=[ResearchRequest(request_id="quote", tool="QUOTE", arguments={"symbol": "F"},
+                                           purpose="Refresh Ford quote.")],
+    ))
+    budgets = []
+    provider.set_turn_timeout_budget = budgets.append
+    original = provider.next_turn
+
+    def next_turn(*args):
+        turn = original(*args)
+        now[0] += [230, 30, 320][len(budgets) - 1]
+        return turn
+
+    provider.next_turn = next_turn
+    outcome = AutonomousResearchLoop(provider, _Toolbox()).run(_request(bundle), bundle)
+    assert outcome.accepted
+    assert budgets == [240, 240, 340]
 
 
 def test_final_trade_must_match_activation_candidate_and_records_latency() -> None:

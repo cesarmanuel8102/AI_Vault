@@ -39,6 +39,7 @@ from .continuity_models import (
 )
 from .open_order_management import EXPERIMENT_ORDER_PREFIX
 from .economic_feedback import (
+    canary_assessment_contract,
     closed_regular_obligation_ids,
     downgrade_unsupported_no_trade_after_cost_claims,
     normalize_no_trade_gap_evidence,
@@ -208,6 +209,28 @@ def _provider_failure_detail(completed: subprocess.CompletedProcess[str]) -> str
 
 
 MAX_PROVIDER_PROMPT_BYTES = 700_000
+SCOPED_CANARY_TERMINAL_REPAIR_RESERVE_SECONDS = 120
+
+_SCOPED_CANARY_TERMINAL_REPAIR = (
+    "Return one complete FINAL for the same exact proposal reference or a justified rejection. "
+    "Check both sleeves against paper_evidence_catalog before submitting: use only matching "
+    "current references, keep the scope supported by each sleeve's coverage, and leave unsupported "
+    "claims out. Failed acquisitions belong in acquisition_attempt_refs. If adaptation is required, "
+    "use only verified revision bindings and retain your change summary and validation plan. "
+    "Preserve your continuity and exit decisions and leave verified host-owned fields null. "
+    "The host revalidates evidence, revisions, proposal and continuity."
+)
+
+
+def _is_scoped_canary_entry(bundle: TraderInputBundle) -> bool:
+    directive = bundle.physical_canary_directive or {}
+    return (
+        directive.get("state") == "REQUESTED"
+        and directive.get("purpose") == "TECHNICAL_E2E_VALIDATION"
+        and directive.get("management_only") is False
+        and not bundle.positions_snapshot
+        and not bundle.open_orders_snapshot
+    )
 
 
 def _history_receipt(item: Any) -> dict[str, Any]:
@@ -1350,9 +1373,7 @@ def _scoped_entry_probe(
 ) -> AutonomousTradeProposal | None:
     directive = bundle.physical_canary_directive or {}
     if (phase.phase is not ResearchPhase.FAST_ACTIVATION or not phase.trigger_request_id
-            or directive.get("state") != "REQUESTED" or directive.get("management_only") is not False
-            or directive.get("purpose") != "TECHNICAL_E2E_VALIDATION"
-            or bundle.positions_snapshot or bundle.open_orders_snapshot):
+            or not _is_scoped_canary_entry(bundle)):
         return None
     matches = [entry["payload"] for entry in history if entry.get("type") == "research_result"
                and isinstance(entry.get("payload"), Mapping)
@@ -2046,7 +2067,6 @@ class CodexAutonomousCLIProvider:
                     {"type": "string", "enum": [decision_phase.proposal_sha256]}, {"type": "null"},
                 ]}
                 schema["properties"]["research_requests"]["maxItems"] = 0
-            schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             executable = self.codex_executable
             if executable is None:
                 executable = (
@@ -2066,6 +2086,9 @@ class CodexAutonomousCLIProvider:
                 deduplicate_context=self.deduplicate_context,
                 canary_feedback_policy=_economic_feedback_context(self),
             )
+            if scoped_probe is not None:
+                self._constrain_scoped_final_schema(schema, bundle, base_payload["paper_evidence_catalog"])
+            schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             if closed_regular is not None:
                 base_payload["output_contract"]["closed_regular_session"] = (
                     "Return only the CONTINUOUS_SLEEVE economic assessment in sleeves. "
@@ -2073,7 +2096,13 @@ class CodexAutonomousCLIProvider:
                     "outstanding regular obligation from the ledger. Assess the full continuous case."
                 )
             repair_context: dict[str, Any] | None = None
-            maximum_repairs = 1 if flat_paper else 2
+            maximum_repairs = 1 if flat_paper or scoped_probe is not None else 2
+            first_attempt_deadline = turn_deadline_monotonic
+            if scoped_probe is not None:
+                terminal_budget = self._remaining_turn_timeout(turn_deadline_monotonic)
+                first_attempt_deadline -= min(
+                    SCOPED_CANARY_TERMINAL_REPAIR_RESERVE_SECONDS, terminal_budget / 3,
+                )
             evidence_repair_attempted = False
             for semantic_attempt in range(maximum_repairs + 1):
                 # A repair corrects the existing response against existing evidence.
@@ -2096,12 +2125,8 @@ class CodexAutonomousCLIProvider:
                 ])
                 payload = copy.deepcopy(base_payload)
                 if repair_context is not None:
-                    if scoped_probe is not None and isinstance(repair_context.get("invalid_output"), dict):
-                        invalid = repair_context["invalid_output"]
-                        if invalid.get("proposal") == scoped_probe.model_dump(mode="json"):
-                            repair_context = {**repair_context, "invalid_output": {
-                                **invalid, "proposal": decision_phase.proposal_sha256,
-                            }}
+                    if scoped_probe is not None:
+                        repair_context = {**repair_context, "instruction": _SCOPED_CANARY_TERMINAL_REPAIR}
                     preparation = (base_payload.get("technical_e2e_canary") or {}).get("methodology_preparation")
                     if (preparation and preparation["pending_sleeves"] and not self._final_turn_required
                             and decision_phase.phase is ResearchPhase.DISCOVERY):
@@ -2113,7 +2138,8 @@ class CodexAutonomousCLIProvider:
                     payload["semantic_repair"] = repair_context
                     payload = _fit_provider_prompt(payload)
                 completed = None
-                retry_delays = (1.0, 3.0)
+                attempt_deadline = first_attempt_deadline if semantic_attempt == 0 else turn_deadline_monotonic
+                retry_delays = () if scoped_probe is not None else (1.0, 3.0)
                 for attempt in range(len(retry_delays) + 1):
                     try:
                         completed = self._run_recorded_attempt(
@@ -2125,7 +2151,7 @@ class CodexAutonomousCLIProvider:
                             text=True,
                             capture_output=True,
                             timeout=self._remaining_turn_timeout(
-                                turn_deadline_monotonic
+                                attempt_deadline
                             ),
                             cwd=workdir,
                             env=self._sanitized_environment(),
@@ -2133,6 +2159,14 @@ class CodexAutonomousCLIProvider:
                         )
                     except subprocess.TimeoutExpired as exc:
                         self.last_failure_code = "TIMEOUT"
+                        if scoped_probe is not None and semantic_attempt < maximum_repairs:
+                            repair_context = {
+                                "attempt": semantic_attempt + 1,
+                                "maximum_attempts": maximum_repairs,
+                                "validation_errors": [{"type": "terminal_attempt_timeout",
+                                                       "message": "The first attempt returned no usable final."}],
+                            }
+                            break
                         raise TimeoutError("autonomous Codex provider timed out") from exc
                     if completed.returncode == 0:
                         try:
@@ -2174,11 +2208,18 @@ class CodexAutonomousCLIProvider:
                             or completed.returncode != 1 or attempt == len(retry_delays)):
                         raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
                     self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
+                if completed is None and scoped_probe is not None and repair_context is not None:
+                    continue
                 assert completed is not None
                 self.last_native_tool_events = self._native_tool_events(completed.stdout)
                 raw: Any = None
+                scoped_wire_output: Any = None
                 try:
                     raw = json.loads(output_path.read_text(encoding="utf-8"))
+                    if scoped_probe is not None:
+                        scoped_wire_output = copy.deepcopy(raw)
+                        if not isinstance(raw, dict):
+                            raise ValueError("SCOPED_CANARY_FINAL_OBJECT_REQUIRED")
                     if exact_probe_only:
                         if not isinstance(raw, dict) or set(raw) != {
                             "research_request", "confidence", "reasoning_summary",
@@ -2232,7 +2273,7 @@ class CodexAutonomousCLIProvider:
                             "Preserve your independent research and trading judgment. Return a "
                             "complete replacement object that satisfies the output contract."
                         ),
-                        "invalid_output": raw,
+                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
                         "validation_errors": errors,
                     }
                     continue
@@ -2260,7 +2301,7 @@ class CodexAutonomousCLIProvider:
                             "NO_TRADE with complete economic accountability. Do not request more "
                             "research and do not invent evidence, candidates, or estimates."
                         ),
-                        "invalid_output": raw,
+                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
                         "validation_errors": [
                             {
                                 "location": ["mode"],
@@ -2347,7 +2388,7 @@ class CodexAutonomousCLIProvider:
                                 "remove that claim without changing your independent trading "
                                 "judgment. Return a complete replacement object."
                             ),
-                            "invalid_output": raw,
+                            "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
                             "validation_errors": [
                                 {
                                     "location": ["economic_accountability"],
@@ -2370,7 +2411,7 @@ class CodexAutonomousCLIProvider:
                             "host provenance bindings exactly from continuity_contract. Do not "
                             "invent candidates or estimates. Return a complete replacement object."
                         ),
-                        "invalid_output": raw,
+                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
                         "validation_errors": contract_errors,
                     }
                     continue
@@ -3497,13 +3538,17 @@ class CodexAutonomousCLIProvider:
                     "Account for the overall SELL direction when defining the contract leg actions. "
                     "Keep the exact validated contract and order terms in the final proposal."
                 )
-        if _scoped_entry_probe(bundle, history, phase) is not None:
-            payload["toolbox"] = []
-            payload["global_opportunity_policy"]["two_speed_path"]["latency_target_is_hard_deadline"] = False
+        scoped_final = _scoped_entry_probe(bundle, history, phase) is not None
+        if scoped_final:
             previous = payload["bundle"]["relevant_previous_immutable_decisions"]
             payload["bundle"]["relevant_previous_immutable_decisions"] = [
                 *(_prior_decision_receipt(item) for item in previous[:-1]), *previous[-1:],
             ]
+            payload["toolbox"] = []
+            payload["global_opportunity_policy"]["two_speed_path"]["latency_target_is_hard_deadline"] = False
+            catalog = paper_evidence_catalog(history, bundle, policy)
+            assessment = canary_assessment_contract(history, bundle, policy)
+            payload["paper_evidence_catalog"] = {**catalog, "assessment_contract": assessment}
             payload["output_contract"].update({
                 "final_turn_required": True,
                 "maximum_research_requests_per_turn": 0,
@@ -3511,14 +3556,105 @@ class CodexAutonomousCLIProvider:
                     "Return FINAL now with the technical canary decision. To propose the unchanged "
                     "broker-validated order, set proposal to the exact digest below. For a justified "
                     "rejection use null. Provide your own economic assessments, evidence and continuity "
-                    "plan. DOMINATES requires supported global scope. An ADAPT assessment requires a "
-                    "verified prospective revision when the feedback policy requires one. Use the observed "
-                    "evidence and identify any real gap. Leave host-owned identity "
+                    "plan. Choose scope separately for each sleeve. Use METHOD_FAMILY_ONLY for a bounded "
+                    "candidate assessment, or INCOMPLETE_SEARCH with an explicit gap. "
+                    "A single exact probe or scanner count does not establish global coverage. "
+                    "Use paper_evidence_catalog.assessment_contract for citations and scope in each sleeve. Use failed "
+                    "results only as matching acquisition attempts. An ADAPT assessment requires a "
+                    "verified prospective revision when the feedback policy requires one. Leave host-owned identity "
                     "fields null when the verified probe supplies them."
                 ),
                 "exact_proposal_reference": phase.proposal_sha256,
             })
-        return _fit_provider_prompt(deduplicate_model_context(payload) if deduplicate_context else payload)
+        compact = deduplicate_context or scoped_final
+        return _fit_provider_prompt(deduplicate_model_context(payload) if compact else payload)
+
+    @staticmethod
+    def _constrain_scoped_final_schema(
+        schema: dict[str, Any], bundle: TraderInputBundle, catalog: Mapping[str, Any],
+    ) -> None:
+        """Narrow the terminal wire choices without replacing the host's validation."""
+        definitions = schema["$defs"]
+        assessment_contract = catalog["assessment_contract"]
+        sleeve_template = definitions["SleeveEconomicAccountability"]["anyOf"][1]
+        entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+
+        def constrain_refs(field: dict[str, Any], refs: set[str]) -> None:
+            if refs:
+                field["items"] = {"type": "string", "enum": sorted(refs)}
+            else:
+                field["maxItems"] = 0
+
+        def constrain_nested(
+            field: dict[str, Any], name: str, ref_field: str, refs: set[str],
+        ) -> None:
+            item = copy.deepcopy(definitions[name])
+            constrain_refs(item["properties"][ref_field], refs)
+            field["items"] = item
+
+        alternatives = []
+        for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE):
+            name = sleeve.value
+            branch = copy.deepcopy(sleeve_template)
+            fields = branch["properties"]
+            fields["capital_sleeve"] = {"type": "string", "enum": [name]}
+            entry = entries.get(name) or {}
+            contract = assessment_contract["sleeves"][name]
+            matching_bundle = {
+                ref for ref in assessment_contract["candidate_context_refs"]
+                if ref.startswith("bundle:") and (
+                    ".entry_eligibility." not in ref or ref.endswith(f".{name}")
+                )
+            }
+            candidate_refs = matching_bundle | {
+                ref for refs in contract["candidate_support_refs_by_symbol"].values() for ref in refs
+            }
+            methods = contract["method_refs"]
+            executable = {ref for ref, method in methods.items() if "EXECUTABLE" in method["after_cost_levels"]}
+            attempts = set(contract["attempt_codes"])
+            resolutions = {ref for gap in contract["prior_gaps"].values() for ref in gap["resolution_component_refs"]}
+            scopes = list(contract["conditional_decision_scopes"])
+            if entry.get("status") != "PASS" and "FAMILY_SESSION_CLOSED" in (entry.get("reason_codes") or ()):
+                scopes = ["SESSION_UNAVAILABLE"]
+                fields["availability"]["enum"].remove("AVAILABLE")
+                fields["information_gaps"]["minItems"] = 1
+            else:
+                fields["availability"]["enum"].remove("CLOSED")
+                if entry.get("status") == "PASS":
+                    fields["availability"]["enum"] = ["AVAILABLE"]
+            fields["decision_scope"]["enum"] = scopes
+            if "GLOBAL_OPPORTUNITY_SET" not in scopes:
+                fields["cash_baseline_assessment"]["enum"].remove("DOMINATES")
+
+            constrain_refs(fields["executable_sources_used"], executable)
+            constrain_nested(fields["strongest_alternatives_examined"], "EconomicCandidateAssessment",
+                             "evidence_refs", candidate_refs)
+            constrain_nested(fields["method_family_assessments"], "MethodFamilyResearchAssessment",
+                             "evidence_refs", set(methods))
+            constrain_nested(fields["information_gaps"], "InformationGapAcquisition",
+                             "acquisition_attempt_refs", attempts)
+            if resolutions:
+                constrain_nested(fields["resolved_information_gaps"], "InformationGapResolution",
+                                 "resolution_evidence_refs", resolutions)
+            else:
+                fields["resolved_information_gaps"]["maxItems"] = 0
+
+            revisions = []
+            for row in catalog["verified_methodology_revisions"]:
+                if row["capital_sleeve"] != name:
+                    continue
+                revision = copy.deepcopy(definitions["MethodologyRevision"])
+                for key, value in row["binding"].items():
+                    if key in revision["properties"]:
+                        revision["properties"][key] = {
+                            "type": "integer" if isinstance(value, int) else "string", "enum": [value],
+                        }
+                revisions.append(revision)
+            fields["methodology_revision"] = (
+                {"anyOf": [*revisions, {"type": "null"}]} if revisions else {"type": "null"}
+            )
+            alternatives.append(branch)
+        definitions["SleeveEconomicAccountability"] = {"anyOf": alternatives}
 
     @staticmethod
     def paper_exact_probe_schema() -> dict[str, Any]:
