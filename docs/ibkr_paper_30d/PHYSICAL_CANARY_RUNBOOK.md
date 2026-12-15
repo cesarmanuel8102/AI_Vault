@@ -87,3 +87,21 @@ assessment and continuity terms. Live evidence, current learning context and the
 previous decision remain in the terminal turn; older decisions have immutable receipts.
 A successful offline replay validates transport only. Qualification requires new
 broker fills for entry and exit, a flat reconciliation, and the paused final state.
+
+## Learning evidence before the entry probe
+
+A flat, requested technical canary checks the active learning policy during
+discovery. Where adaptation is required, the model must obtain a verifiable
+changed method for each available sleeve covered by the policy before requesting
+fast activation. Use the workspace operations while discovery is open. A new
+method may start with a prospective baseline. A versioned change must link to
+its verified parent and change a decision rule. The final assessment still
+requires a matching artifact and a validation plan.
+
+For a one-shot qualification, repeated identical learning failures with the same
+eligibility stop the flat request with a recorded block. Inspect its reason and
+the provider attempts before starting another qualification. An existing order
+or position takes precedence so its management and reconciliation can continue.
+Verify a successful round trip with broker executions for both sides, matched
+order references and net quantity zero. A blocked request with zero exposure
+does not establish a round trip.

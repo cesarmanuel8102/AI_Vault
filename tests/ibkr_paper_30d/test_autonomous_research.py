@@ -2524,3 +2524,191 @@ def test_flat_paper_cannot_reuse_a_rejected_reserved_probe_for_a_proposal():
     ).run(request(value), value)
     assert not outcome.accepted
     assert outcome.reason_codes == ("PAPER_SELECTION_EXACT_PROBE_REJECTED",)
+
+
+def _entry_canary_revision_case(sleeve):
+    value = _mandatory_selection_bundle().model_copy(update={"physical_canary_directive": {
+        "state": "REQUESTED", "purpose": "TECHNICAL_E2E_VALIDATION", "management_only": False,
+        "capital_sleeve": sleeve,
+    }})
+    policy = {"status": "ACTIVE", "adaptation_required": True, "adaptation_required_sleeves": [sleeve]}
+    candidate = _selection_turn().proposal.model_copy(update={"capital_sleeve": CapitalSleeve(sleeve)})
+    probe = ResearchRequest(request_id="exact", tool="BROKER_FEASIBILITY", phase="FAST_ACTIVATION",
+                            purpose="Test the selected order", arguments={"proposal": candidate.model_dump(mode="json")})
+    turn = AutonomousTurn(mode="RESEARCH", research_requests=[probe], confidence="0.7",
+                          reasoning_summary="Probe this order.")
+    return value, policy, turn
+
+
+@pytest.mark.parametrize("sleeve", ["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"])
+@pytest.mark.parametrize("case", ["missing", "wrong_sleeve", "wrong_hash", "unchanged", "unknown_parent"])
+def test_canary_activation_requires_verified_revision_for_each_due_sleeve(sleeve, case):
+    from test_economic_feedback import _adaptation_revision
+
+    value, policy, probe = _entry_canary_revision_case(sleeve)
+    other = "REGULAR_SLEEVE" if sleeve == "CONTINUOUS_SLEEVE" else "CONTINUOUS_SLEEVE"
+    _, history, definitions = _adaptation_revision(sleeve=other if case == "wrong_sleeve" else sleeve,
+                                                  changed=case != "unchanged")
+    policy["method_definitions"] = {} if case == "unknown_parent" else definitions
+    if case == "missing":
+        history = []
+    if case == "wrong_hash":
+        history[-1]["payload"]["data"]["artifact"]["sha256"] = "a" * 64
+    expected = "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
+    assert AutonomousResearchLoop._validate_economic_accountability_turn(
+        probe, bundle=value, history=history, feedback_policy=policy,
+    ) == expected
+    if case == "missing":
+        provider = SequenceProvider([probe])
+        provider.workspace_context = {"economic_feedback_policy": policy}
+        toolbox = FakeToolbox()
+        outcome = AutonomousResearchLoop(provider, toolbox).run(request(value), value)
+        assert outcome.reason_codes == (expected,)
+        assert not toolbox.requests
+
+
+def test_canary_activation_obeys_policy_scope_and_host_availability():
+    from test_economic_feedback import _adaptation_revision
+
+    value, policy, probe = _entry_canary_revision_case("REGULAR_SLEEVE")
+    _, history, definitions = _adaptation_revision()
+    policy.update(method_definitions=definitions)
+    del policy["adaptation_required_sleeves"]  # Legacy policy applies to every available sleeve.
+
+    def error():
+        return AutonomousResearchLoop._validate_economic_accountability_turn(
+            probe, bundle=value, history=history, feedback_policy=policy,
+        )
+
+    assert error() == "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
+    policy["adaptation_required"] = False
+    assert error() is None
+    policy["adaptation_required"] = True
+    value.physical_canary_directive["management_only"] = True
+    assert error() is None
+    value.physical_canary_directive["management_only"] = False
+    value.multi_sleeve_portfolio["entry_eligibility"]["CONTINUOUS_SLEEVE"].update(
+        status="BLOCK", reason_codes=["FAMILY_SESSION_CLOSED"],
+    )
+    assert error() is None
+
+
+@pytest.mark.parametrize("sleeve", ["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"])
+def test_requested_canary_can_repair_premature_activation_with_workspace_research(sleeve):
+    import json
+    from pathlib import Path
+    from test_autonomous_codex_provider import _consumption_response
+
+    value, policy, probe = _entry_canary_revision_case(sleeve)
+    del value.physical_canary_directive["management_only"]  # Unscoped REQUESTED directive.
+    payloads = []
+
+    def runner(command, **kwargs):
+        body = json.loads(kwargs["input"])
+        payloads.append(body)
+        raw = probe.model_dump(mode="json")
+        if len(payloads) == 2:
+            raw["research_requests"] = [{"request_id": "read-parent", "tool": "WORKSPACE", "phase": "DISCOVERY",
+                                         "arguments": {"operation": "list"},
+                                         "purpose": "Find the parent for this sleeve."}]
+        result = _consumption_response(command)
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(raw), encoding="utf8")
+        return result
+
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.workspace_context = {"economic_feedback_policy": policy}
+    invocation = request(value).model_copy(update={"actual_model": "gpt-5.6-sol", "requested_model": "gpt-5.6-sol"})
+    corrected = provider.next_turn(invocation, value, [], FakeToolbox().manifest())
+    assert corrected.research_requests[0].tool is ResearchTool.WORKSPACE
+    assert payloads[1]["semantic_repair"]["validation_errors"][0]["message"] == "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
+    assert payloads[1]["technical_e2e_canary"]["methodology_preparation"]["pending_sleeves"] == [sleeve]
+
+
+@pytest.mark.parametrize("target", ["REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"])
+def test_canary_early_final_repairs_both_sleeves_within_four_rounds(tmp_path, target):
+    import json
+    from pathlib import Path
+    from ibkr_paper_30d.autonomy_workspace import AutonomyWorkspace
+    from test_autonomous_codex_provider import _consumption_response
+    from test_economic_feedback import _accountability, _no_trade
+    from test_learning_contracts import definition
+
+    value, policy, probe = _entry_canary_revision_case(target)
+    regular, continuous = "REGULAR_SLEEVE", "CONTINUOUS_SLEEVE"
+    policy["adaptation_required_sleeves"] = [regular, continuous]
+    parents = {
+        regular: definition(method_id="regular-start", capital_sleeve=regular,
+                            thesis="First prospective comparison starting in this cycle."),
+        continuous: definition(method_id="continuous-incumbent", capital_sleeve=continuous),
+    }
+    workspace = AutonomyWorkspace(tmp_path / "workspace")
+    parent_paths = {s: f"experiments/learning/{s}-v1.json" for s in parents}
+    workspace.write_artifact(parent_paths[continuous], json.dumps(parents[continuous]), cycle_id="prior")
+    assessment = _accountability(regular_assessment="ADAPT", continuous_assessment="ADAPT")
+    final = _no_trade(assessment).model_dump(mode="json")
+    attempts = []
+
+    def workspace_request(sleeve, operation, path, document=None):
+        arguments = {"operation": operation, "path": path}
+        if document is not None:
+            arguments.update(content=json.dumps(document), cycle_id=value.decision_cycle_id)
+        return ResearchRequest(request_id=f"{operation}-{Path(path).stem}", tool="WORKSPACE",
+                               purpose=f"Prepare the prospective method for {sleeve}", arguments=arguments)
+
+    def runner(command, **kwargs):
+        payload = json.loads(kwargs["input"])
+        prep = payload["technical_e2e_canary"]["methodology_preparation"]
+        attempts.append(prep["pending_sleeves"])
+        response = _consumption_response(command)
+        raw = final
+        if len(attempts) == 2:
+            repair = payload["semantic_repair"]
+            assert "WORKSPACE" in repair["instruction"]
+            assert "prospective" in prep["instruction"].lower()
+            assert any(tool["tool"] == "WORKSPACE" for tool in payload["toolbox"])
+            assert prep["registered_parents"] == [{
+                "capital_sleeve": continuous, "method_id": "continuous-incumbent", "version": 1,
+                "definition_sha256": sha256_json(parents[continuous]),
+            }]
+            ops = [workspace_request(regular, "write", parent_paths[regular], parents[regular]),
+                   workspace_request(continuous, "read", parent_paths[continuous])]
+            raw = probe.model_copy(update={"research_requests": ops}).model_dump(mode="json")
+        elif len(attempts) == 3:
+            observed = {row["capital_sleeve"]: row["definition_sha256"] for row in prep["observed_definitions"]}
+            ops = []
+            for sleeve, parent in parents.items():
+                assert observed[sleeve] == sha256_json(parent)
+                child = {**parent, "version": 2, "parent_version_sha256": observed[sleeve],
+                         "entry_rule": "Add prospective volume confirmation before entry."}
+                ops.append(workspace_request(sleeve, "write", f"experiments/learning/{sleeve}-v2.json", child))
+            raw = probe.model_copy(update={"research_requests": ops}).model_dump(mode="json")
+        elif len(attempts) == 4:
+            raw = probe.model_dump(mode="json")
+        elif len(attempts) == 5:
+            assert payload["output_contract"]["final_turn_required"]
+            assert not payload["toolbox"]
+            bindings = {row["capital_sleeve"]: row["binding"] for row in prep["verified_methodology_revisions"]}
+            for sleeve in raw["economic_accountability"]["sleeves"]:
+                sleeve["methodology_revision"] = {
+                    **bindings[sleeve["capital_sleeve"]], "change_summary": "Require volume confirmation.",
+                    "validation_plan": "Evaluate future observations only.",
+                }
+        Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(raw), encoding="utf8")
+        return response
+
+    class SimulatedProbe(FakeToolbox):
+        def execute(self, req, bundle):
+            self.requests.append(req)
+            return ResearchResult(request_id=req.request_id, tool=req.tool, success=True,
+                                  data={"paper_only": True, "broker_whatif_reached": True,
+                                        "validated_proposal": req.arguments["proposal"]})
+
+    broker = SimulatedProbe()
+    provider = CodexAutonomousCLIProvider(runner=runner)
+    provider.workspace_context = {"economic_feedback_policy": policy}
+    provider.learning_method_definitions = {sha256_json(parents[continuous]): parents[continuous]}
+    inv = request(value).model_copy(update={"requested_model": "gpt-5.6-sol", "actual_model": "gpt-5.6-sol"})
+    outcome = AutonomousResearchLoop(provider, AutonomyToolbox(broker, workspace)).run(inv, value)
+    assert outcome.accepted and outcome.rounds == 4, outcome.reason_codes
+    assert attempts == [[regular, continuous]] * 3 + [[], []]
+    assert [req.tool for req in broker.requests] == [ResearchTool.BROKER_FEASIBILITY]

@@ -47,7 +47,7 @@ from .economic_feedback import (
     validate_economic_feedback_turn,
 )
 from .repositories import utc_now
-from .learning_contracts import MethodologyRevision
+from .learning_contracts import MethodologyRevision, latest_registered_method_versions, observed_method_artifacts
 from .provider_consumption import (
     PERSISTENT_PROVIDER_FAILURES,
     classify_provider_failure,
@@ -1513,6 +1513,51 @@ def _paper_selection_hard_block(
     return None
 
 
+def _canary_methodology_preparation(
+    bundle: TraderInputBundle, history: Sequence[Mapping[str, Any]], policy: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    directive = bundle.physical_canary_directive or {}
+    if (
+        directive.get("state") != "REQUESTED" or directive.get("purpose") != "TECHNICAL_E2E_VALIDATION"
+        or directive.get("management_only", False) is not False
+        or policy.get("status") != "ACTIVE" or not policy.get("adaptation_required")
+    ):
+        return None
+
+    # The final assessment covers every available sleeve, including the non-target sleeve.
+    eligibility = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+    scoped = policy.get("adaptation_required_sleeves")
+    required = [
+        sleeve.value for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE)
+        if (eligibility.get(sleeve.value) or {}).get("status") == "PASS"
+        and (not isinstance(scoped, list) or sleeve.value in scoped)
+    ]
+    if not required:
+        return None
+    revisions = [
+        row for row in paper_evidence_catalog(history, bundle, policy)["verified_methodology_revisions"]
+        if row["capital_sleeve"] in required
+    ]
+    ready = {row["capital_sleeve"] for row in revisions}
+    return {
+        "required_sleeves": required,
+        "pending_sleeves": [name for name in required if name not in ready],
+        "verified_methodology_revisions": revisions,
+        "registered_parents": latest_registered_method_versions(policy.get("method_definitions"), required),
+        "observed_definitions": [
+            {
+                "capital_sleeve": item["definition"]["capital_sleeve"],
+                "method_id": item["definition"]["method_id"],
+                "version": item["definition"]["version"],
+                "path": item["path"],
+                "definition_sha256": item["definition_sha256"],
+            }
+            for item in observed_method_artifacts(history)
+            if item["definition"]["capital_sleeve"] in required
+        ],
+    }
+
+
 def _validate_paper_selection(
     turn: AutonomousTurn, bundle: TraderInputBundle,
     history: Sequence[Mapping[str, Any]] = (),
@@ -1520,6 +1565,12 @@ def _validate_paper_selection(
 ) -> str | None:
     eligible = _paper_selection_sleeves(bundle)
     if not eligible:
+        if bundle.physical_canary_directive and any(
+            probe.phase is ResearchPhase.FAST_ACTIVATION for probe in turn.research_requests
+        ):
+            preparation = _canary_methodology_preparation(bundle, history, feedback_policy or {})
+            if preparation and preparation["pending_sleeves"]:
+                return "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
         return None
     if turn.mode is AutonomousTurnMode.RESEARCH:
         # Activation freezes the complete proposal hash, including its method version.
@@ -2013,6 +2064,7 @@ class CodexAutonomousCLIProvider:
                 final_turn_required=self._final_turn_required,
                 paper_activation_only=self._paper_activation_only,
                 deduplicate_context=self.deduplicate_context,
+                canary_feedback_policy=_economic_feedback_context(self),
             )
             if closed_regular is not None:
                 base_payload["output_contract"]["closed_regular_session"] = (
@@ -2050,6 +2102,14 @@ class CodexAutonomousCLIProvider:
                             repair_context = {**repair_context, "invalid_output": {
                                 **invalid, "proposal": decision_phase.proposal_sha256,
                             }}
+                    preparation = (base_payload.get("technical_e2e_canary") or {}).get("methodology_preparation")
+                    if (preparation and preparation["pending_sleeves"] and not self._final_turn_required
+                            and decision_phase.phase is ResearchPhase.DISCOVERY):
+                        repair_context = {**repair_context, "instruction": repair_context["instruction"] + (
+                            " Discovery is still open. To obtain a missing methodology revision, return RESEARCH "
+                            "with the next WORKSPACE requests in methodology_preparation. Reserve FAST_ACTIVATION "
+                            "for the separate exact probe after the revisions are verified."
+                        )}
                     payload["semantic_repair"] = repair_context
                     payload = _fit_provider_prompt(payload)
                 completed = None
@@ -2651,6 +2711,7 @@ class CodexAutonomousCLIProvider:
         final_turn_required: bool = False,
         paper_activation_only: bool = False,
         deduplicate_context: bool = False,
+        canary_feedback_policy: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         selection_sleeves = _paper_selection_sleeves(bundle)
         require_paper_selection = bool(selection_sleeves)
@@ -3382,6 +3443,28 @@ class CodexAutonomousCLIProvider:
                     "does not impose an exit."
                 ),
             }
+            policy = canary_feedback_policy
+            if policy is None:
+                policy = (workspace_context or {}).get("economic_feedback_policy") or {}
+            preparation = _canary_methodology_preparation(bundle, history, policy)
+            if preparation:
+                payload["technical_e2e_canary"]["methodology_preparation"] = {
+                    **preparation,
+                    "instruction": (
+                        "Start in the first DISCOVERY round. Batch independent WORKSPACE requests across "
+                        "pending sleeves with market research. Use a registered parent of the same sleeve and "
+                        "read its definition. Where no suitable parent exists, write version 1 with a null parent "
+                        "as a prospective starting rule from this cycle. Historical use or results require independent "
+                        "evidence. A starting rule alone leaves adaptation pending. Use the learning protocol's "
+                        "DAY1_METHOD_DEFINITION_V1 fields. In the next discovery round, use the parent's canonical "
+                        "definition_sha256. Write a justified revision to a separate experiments/learning/*.json path, preserving "
+                        "method_id, sleeve and family and materially changing a decision rule. If the evidence "
+                        "cannot justify a change, report what is missing. Request exact "
+                        "feasibility once pending_sleeves is empty. In FINAL copy each applicable verified binding "
+                        "into methodology_revision and supply your change_summary and validation_plan. "
+                        "Registration for proposal.method_version_sha256 is checked separately."
+                    ),
+                }
             if directive.get("management_only"):
                 payload["technical_e2e_canary"].update({
                     "maximum_new_entries": 0,

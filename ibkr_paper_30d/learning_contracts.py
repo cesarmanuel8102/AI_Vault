@@ -145,6 +145,27 @@ def decision_definition_sha256(definition: Mapping[str, Any]) -> str:
     )})
 
 
+def latest_registered_method_versions(definitions: Any, sleeves: Sequence[str]) -> list[dict[str, Any]]:
+    """Compact parent references for discovery, one latest version per method and sleeve."""
+    if not isinstance(definitions, Mapping):
+        return []
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for digest, raw in definitions.items():
+        try:
+            definition = parse_method_definition(raw)
+        except (TypeError, ValueError):
+            continue
+        sleeve, method = definition["capital_sleeve"], definition["method_id"]
+        if sleeve not in sleeves or sha256_json(definition) != digest:
+            continue
+        key = sleeve, method
+        version = definition["version"]
+        if key not in latest or version > latest[key]["version"]:
+            latest[key] = {"capital_sleeve": sleeve, "method_id": method,
+                           "version": version, "definition_sha256": digest}
+    return [latest[key] for key in sorted(latest)]
+
+
 def observed_method_artifacts(history: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     requests: dict[str, dict[str, Any]] = {}
     duplicate_requests: set[str] = set()

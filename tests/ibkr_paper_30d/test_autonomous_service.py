@@ -868,6 +868,162 @@ def test_scoped_canary_stops_with_other_sleeve_open_and_target_closed(tmp_path):
         assert service.stop_event.is_set()
 
 
+@pytest.fixture
+def scoped_paper_retry(tmp_path):
+    from test_autonomous_research import _mandatory_selection_bundle
+
+    clock = Clock()
+    snapshot = [_mandatory_selection_bundle()]
+    with Database.open(tmp_path / "qualification-retry.sqlite3") as db:
+        subject = _authorized_production_topology(db)
+        directive = _request_regular_physical_canary(subject)
+        subject.physical_canary_scope = (directive.canary_id, directive.approved_head)
+        subject.multi_universe_runtime_authority = SimpleNamespace(transition_phase="ACTIVE")
+        subject.monotonic = clock.monotonic
+        subject._builder = lambda: SimpleNamespace(build=lambda **kwargs: snapshot[0])
+        yield subject, directive, snapshot, clock
+
+
+@pytest.mark.parametrize("failure_code, reason, prefix", [
+    ("ECONOMIC_ACCOUNTABILITY_INVALID", "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED", ""),
+    ("CONTINUITY_OUTPUT_INVALID", "ECONOMIC_FEEDBACK_ADAPTATION_ARTIFACT_NOT_VERIFIED",
+     "CONTINUITY_PLAN_REQUIRED; "),
+])
+@pytest.mark.parametrize("change", ["elapsed", "target_family", "other_sleeve", "position", "open_order"])
+def test_scoped_paper_terminates_unchanged_failure_or_continues_when_state_changes(
+    monkeypatch, scoped_paper_retry, failure_code, reason, prefix, change,
+):
+    subject, directive, snapshot, clock = scoped_paper_retry
+    detail = prefix + reason
+    calls = []
+
+    def run_cycle(bundle, *, provider, **kwargs):
+        calls.append(bundle.physical_canary_directive)
+        if not bundle.physical_canary_directive["management_only"]:
+            provider.last_failure_code = failure_code
+            provider.last_failure_detail = detail
+            raise ProviderOutputContractError(detail)
+        decision = "CLOSE_POSITION" if bundle.positions_snapshot else "CANCEL_ORDER"
+        return {"outcome": {"accepted": True, "validation": "PASS", "decision": decision}}
+
+    monkeypatch.setattr(service_module, "run_autonomous_cycle", run_cycle)
+
+    def cycle():
+        return subject._run_cycle_with_lifecycle("QUALIFICATION")
+
+    for _ in range(2):
+        with pytest.raises(RecoverableProviderInvocationError, match=reason):
+            cycle()
+    if change == "elapsed":
+        clock.value += 2 * service_module.PROVIDER_COOLDOWN_SECONDS
+        snapshot[0] = snapshot[0].model_copy(update={"decision_cycle_id": "fresh-cycle-same-eligibility"})
+        blocked = cycle()
+        assert len(calls) == 2
+        assert blocked["status"] == "PAPER_ENTRY_RETRY_BLOCKED"
+        assert blocked["model_invoked"] is False
+        assert blocked["blocking_reason_code"] == reason
+        assert blocked["retry_after_seconds"] is None
+        projection = subject.physical_canary_store.projection(directive.canary_id)
+        assert projection.state is PhysicalCanaryState.BLOCKED
+        assert subject.physical_canary_store.active() is None
+        assert subject.stop_event.is_set()
+        evidence = subject.physical_canary_store.latest_evidence(directive.canary_id)
+        assert evidence["reason_codes"] == ["PAPER_ENTRY_RETRY_BLOCKED", reason]
+        return
+    if change in {"target_family", "other_sleeve"}:
+        portfolio = snapshot[0].multi_sleeve_portfolio
+        entries = portfolio["entry_eligibility"]
+        if change == "target_family":
+            sleeve = directive.capital_sleeve.value
+            changed = {**entries[sleeve], "eligible_family_sha256": ["b" * 64]}
+        else:
+            sleeve = CapitalSleeve.CONTINUOUS_SLEEVE.value
+            changed = {**entries[sleeve], "status": "BLOCK"}
+        snapshot[0] = snapshot[0].model_copy(update={
+            "multi_sleeve_portfolio": {**portfolio, "entry_eligibility": {**entries, sleeve: changed}},
+        })
+        with pytest.raises(RecoverableProviderInvocationError, match=reason):
+            cycle()
+    else:
+        for state in (PhysicalCanaryState.ENTRY_SELECTED, PhysicalCanaryState.ISSUED_PRE_SEND,
+                      PhysicalCanaryState.BROKER_BOUND):
+            subject.physical_canary_store.append_transition(
+                directive.canary_id, state, capital_sleeve=directive.capital_sleeve,
+                evidence={"contract": {"conId": 123}, "order_ref": "test-order"},
+            )
+        key = "positions_snapshot" if change == "position" else "open_orders_snapshot"
+        snapshot[0] = snapshot[0].model_copy(update={key: [{"contract_id": 123}]})
+        expected = "CLOSE_POSITION" if change == "position" else "CANCEL_ORDER"
+        assert cycle()["outcome"]["decision"] == expected
+        assert calls[-1]["management_only"] is True
+    assert len(calls) == 3
+    assert not subject.stop_event.is_set()
+
+
+def test_scoped_paper_run_forever_exits_after_persisting_repeated_learning_block(
+    monkeypatch, scoped_paper_retry,
+):
+    subject, directive, _, clock = scoped_paper_retry
+    calls = []
+    reason = "ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED"
+    watchdog = FakeContinuityWatchdog()
+    subject.continuity_watchdog = watchdog
+    subject._current_successor_transition_phase = lambda: "ACTIVE"
+    monkeypatch.setattr(FakeLedger, "positions", ())
+    monkeypatch.setattr(service_module, "AutonomousExperimentLedger", FakeLedger)
+
+    def run_cycle(bundle, *, provider, **kwargs):
+        calls.append(bundle)
+        assert len(calls) <= 2
+        provider.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
+        provider.last_failure_detail = reason
+        raise ProviderOutputContractError(reason)
+
+    def sleep(seconds):
+        assert len(clock.sleeps) < 2, "Qualification kept checking after the repeated failure"
+        clock.sleep(seconds)
+
+    monkeypatch.setattr(service_module, "run_autonomous_cycle", run_cycle)
+    subject.sleep = sleep
+    subject.run_forever()
+
+    assert len(calls) == 2
+    assert subject.stop_event.is_set()
+    assert watchdog.started.is_set()
+    assert watchdog.stops == [5.0]
+    result = subject.physical_canary_store.projection(directive.canary_id)
+    assert result.state is PhysicalCanaryState.BLOCKED
+    evidence = subject.physical_canary_store.latest_evidence(directive.canary_id)
+    assert evidence["reason_codes"] == ["PAPER_ENTRY_RETRY_BLOCKED", reason]
+    assert state_event_types(subject.db).count("PHYSICAL_CANARY_BLOCKED") == 1
+
+
+@pytest.mark.parametrize("first, second", [
+    ("ECONOMIC_FEEDBACK_ADAPTATION_REVISION_REQUIRED", "ECONOMIC_FEEDBACK_ADAPTATION_ARTIFACT_NOT_VERIFIED"),
+    ("CANARY_ADAPTATION_BEFORE_FAST_ACTIVATION_REQUIRED:REGULAR_SLEEVE",
+     "CANARY_ADAPTATION_BEFORE_FAST_ACTIVATION_REQUIRED:CONTINUOUS_SLEEVE"),
+])
+def test_scoped_paper_does_not_merge_different_learning_failures(
+    monkeypatch, scoped_paper_retry, first, second,
+):
+    subject, _, _, _ = scoped_paper_retry
+    reasons = iter((first, second, second))
+
+    def run_cycle(bundle, *, provider, **kwargs):
+        reason = next(reasons)
+        provider.last_failure_code = "ECONOMIC_ACCOUNTABILITY_INVALID"
+        provider.last_failure_detail = reason
+        raise ProviderOutputContractError(reason)
+
+    monkeypatch.setattr(service_module, "run_autonomous_cycle", run_cycle)
+    for reason in (first, second, second):
+        with pytest.raises(RecoverableProviderInvocationError, match=reason):
+            subject._run_cycle_with_lifecycle("QUALIFICATION")
+    result = subject._run_cycle_with_lifecycle("QUALIFICATION")
+    assert result["status"] == "PAPER_ENTRY_RETRY_BLOCKED"
+    assert result["blocking_reason_code"] == second
+
+
 def test_closed_regular_canary_does_not_restrict_continuous_sleeve(tmp_path):
     with Database.open(tmp_path / "physical-canary-session.sqlite3") as db:
         service = _authorized_production_topology(db)

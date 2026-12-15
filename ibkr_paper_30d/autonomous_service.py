@@ -40,6 +40,7 @@ from .experiment_epoch import ExperimentEpochStore
 from .experiment_ledger import AutonomousExperimentLedger
 from .ibkr_research_tools import IBKRResearchToolbox
 from .market_data import DecisionClass
+from .multi_universe_models import CapitalSleeve
 from .persistence import Database
 from .physical_canary import PhysicalCanaryState, PhysicalCanaryStore
 from .provider_consumption import PERSISTENT_PROVIDER_FAILURES
@@ -71,6 +72,11 @@ _PAPER_ENTRY_REPEAT_FAILURES = frozenset({
     "ECONOMIC_ACCOUNTABILITY_INVALID",
     "OUTPUT_INVALID",
 })
+_PAPER_LEARNING_FAILURE_PREFIXES = (
+    "ECONOMIC_FEEDBACK_",
+    "INFORMATION_QUALITY_",
+    "CANARY_ADAPTATION_BEFORE_FAST_ACTIVATION_REQUIRED:",
+)
 
 
 class AutonomousServiceError(RuntimeError):
@@ -343,7 +349,9 @@ class AutonomousExperimentService:
         self._provider_cooldown_failure: str | None = None
         self._provider_resume_after_utc: str | None = None
         self._restore_provider_cooldown()
-        self._paper_entry_scope: tuple[tuple[str, tuple[str, ...]], ...] = ()
+        self._paper_entry_scope: tuple[
+            tuple[str, str] | None, tuple[tuple[str, tuple[str, ...]], ...],
+        ] | None = None
         self._paper_entry_retry_reason: str | None = None
         self._paper_entry_failures = 0
         self._paper_entry_retry_until = 0.0
@@ -750,31 +758,66 @@ class AutonomousExperimentService:
             account_identity_sha256=self.provider_account_identity_sha256,
         )
 
-    def _paper_entry_retry_remaining(self, bundle: TraderInputBundle) -> float:
-        scope = ()
+    def _paper_entry_retry(self, bundle: TraderInputBundle) -> tuple[str, float | None] | None:
+        scope = None
         if isinstance(bundle, TraderInputBundle) and not bundle.positions_snapshot and not bundle.open_orders_snapshot:
             entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
-            scope = tuple(
-                (sleeve.value, tuple(sorted(entries[sleeve.value]["eligible_family_sha256"])))
-                for sleeve in _paper_selection_sleeves(bundle)
-            )
+            qualification = self.physical_canary_scope
+            if qualification is None:
+                sleeves = tuple(sleeve.value for sleeve in _paper_selection_sleeves(bundle))
+            else:
+                directive = bundle.physical_canary_directive or {}
+                target = directive.get("capital_sleeve")
+                # The host already checked the scoped canary before reaching this gate.
+                sleeves = ()
+                if (
+                    isinstance(target, str)
+                    and (directive.get("canary_id"), directive.get("approved_head")) == qualification
+                    and directive.get("state") == PhysicalCanaryState.REQUESTED.value
+                    and directive.get("management_only") is False
+                    and (entries.get(target) or {}).get("status") == "PASS"
+                ):
+                    # Adaptation can be required in either eligible sleeve.
+                    sleeves = tuple(
+                        sleeve.value for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE)
+                        if (entries.get(sleeve.value) or {}).get("status") == "PASS"
+                    )
+            if sleeves:
+                scope = (qualification, tuple(
+                    (sleeve, tuple(sorted(entries[sleeve].get("eligible_family_sha256") or ())))
+                    for sleeve in sleeves
+                ))
         if scope != self._paper_entry_scope:
             self._paper_entry_scope = scope
             self._record_paper_entry_outcome(())
-        return max(0.0, self._paper_entry_retry_until - self.monotonic())
+        if scope is not None and scope[0] is not None and self._paper_entry_failures >= 2:
+            # A one-shot qualification cannot retry unchanged learning evidence on a timer.
+            return "PAPER_ENTRY_RETRY_BLOCKED", None
+        remaining = self._paper_entry_retry_until - self.monotonic()
+        return ("PAPER_ENTRY_RETRY_DEFERRED", remaining) if remaining > 0 else None
 
     def _record_paper_entry_outcome(self, reason_codes: tuple[str, ...]) -> None:
-        reason = next(
-            (base for code in reason_codes if (base := code.partition(":")[0]) in _PAPER_ENTRY_REPEAT_FAILURES),
-            None,
-        ) if self._paper_entry_scope else None
+        reason = None
+        qualification = False
+        if self._paper_entry_scope is not None:
+            qualification = self._paper_entry_scope[0] is not None
+            if qualification:
+                reason = next(
+                    (code for code in reason_codes if code.startswith(_PAPER_LEARNING_FAILURE_PREFIXES)),
+                    None,
+                )
+            else:
+                reason = next(
+                    (base for code in reason_codes if (base := code.partition(":")[0]) in _PAPER_ENTRY_REPEAT_FAILURES),
+                    None,
+                )
         if reason is None or reason != self._paper_entry_retry_reason:
             self._paper_entry_retry_reason = reason
             self._paper_entry_failures = 0
             self._paper_entry_retry_until = 0.0
         if reason is not None:
             self._paper_entry_failures += 1
-            if self._paper_entry_failures >= 2:
+            if not qualification and self._paper_entry_failures >= 2:
                 self._paper_entry_retry_until = self.monotonic() + PROVIDER_COOLDOWN_SECONDS
 
     def _run_cycle(
@@ -982,18 +1025,23 @@ class AutonomousExperimentService:
                 "auditor": auditor,
             }
 
-        paper_retry_remaining = self._paper_entry_retry_remaining(bundle)
-        if paper_retry_remaining > 0:
-            return {
+        paper_retry = self._paper_entry_retry(bundle)
+        if paper_retry is not None:
+            retry_status, retry_after_seconds = paper_retry
+            result = {
                 "schema": "CODEX_IBKR_AUTONOMOUS_SERVICE_CYCLE_V2",
-                "status": "PAPER_ENTRY_RETRY_DEFERRED",
+                "status": retry_status,
                 "gate": "PAPER_ENTRY_RETRY",
                 "model_invoked": False,
                 "blocking_reason_code": self._paper_entry_retry_reason,
-                "retry_after_seconds": paper_retry_remaining,
-                "reason_codes": ["PAPER_ENTRY_RETRY_DEFERRED", self._paper_entry_retry_reason],
+                "retry_after_seconds": retry_after_seconds,
+                "reason_codes": [retry_status, self._paper_entry_retry_reason],
                 "auditor_gate": auditor,
             }
+            if retry_status == "PAPER_ENTRY_RETRY_BLOCKED":
+                result["outcome"] = {"accepted": False, "validation": "BLOCK"}
+                self._record_physical_canary_terminal_result(result, bundle=bundle)
+            return result
 
         execution_allowed = (
             self.execute_paper if allow_execution is None else bool(allow_execution)
@@ -1029,7 +1077,10 @@ class AutonomousExperimentService:
             if _is_recoverable_provider_failure(
                 exc, provider_failure_code, provider_failure_detail
             ):
-                if isinstance(provider_failure_code, str):
+                if self.physical_canary_scope is not None and isinstance(exc, ProviderOutputContractError):
+                    # Mixed contract errors are labeled as continuity failures by the provider.
+                    self._record_paper_entry_outcome(tuple(str(exc).split("; ")))
+                elif isinstance(provider_failure_code, str):
                     self._record_paper_entry_outcome((provider_failure_code,))
                 if provider_failure_code != self._last_recoverable_provider_failure_code:
                     _append_alert(
@@ -1323,6 +1374,8 @@ class AutonomousExperimentService:
             capital_sleeve=projection.directive.capital_sleeve,
             evidence=evidence,
         )
+        if next_state is PhysicalCanaryState.BLOCKED and status == "PAPER_ENTRY_RETRY_BLOCKED":
+            self.stop_event.set()
 
     def _handle_pause(self, result: dict[str, Any]) -> bool:
         outcome = result.get("outcome") or {}
