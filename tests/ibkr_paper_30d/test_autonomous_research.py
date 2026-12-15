@@ -2689,6 +2689,8 @@ def test_canary_early_final_repairs_both_sleeves_within_four_rounds(tmp_path, ta
             assert not payload["toolbox"]
             bindings = {row["capital_sleeve"]: row["binding"] for row in prep["verified_methodology_revisions"]}
             for sleeve in raw["economic_accountability"]["sleeves"]:
+                for gap in sleeve["information_gaps"]:
+                    gap["gap_kind"] = "NEW"
                 sleeve["methodology_revision"] = {
                     **bindings[sleeve["capital_sleeve"]], "change_summary": "Require volume confirmation.",
                     "validation_plan": "Evaluate future observations only.",
