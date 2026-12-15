@@ -218,7 +218,9 @@ _SCOPED_CANARY_TERMINAL_REPAIR = (
     "claims out. Failed acquisitions belong in acquisition_attempt_refs. If adaptation is required, "
     "use only verified revision bindings and retain your change summary and validation plan. "
     "Preserve your continuity and exit decisions and leave verified host-owned fields null. "
-    "The host revalidates evidence, revisions, proposal and continuity."
+    "Use METHOD_FAMILY_ONLY when only carrying forward deferrals. INCOMPLETE_SEARCH requires an "
+    "actual current gap. Reassert a prior gap with gap_kind PRIOR and only its projected compatible "
+    "attempts. The host revalidates evidence, revisions, proposal and continuity."
 )
 
 
@@ -1395,6 +1397,99 @@ def _scoped_entry_probe(
     return proposal
 
 
+_SCOPED_PRIOR_GAP_DEFINITION_FIELDS = (
+    "required_information", "instrument_scope", "timeframe", "history_depth", "resolution",
+    "freshness_requirement", "expected_source", "retry_trigger",
+)
+
+
+def _scoped_prior_gaps(policy: Mapping[str, Any], sleeve: str) -> dict[str, Mapping[str, Any]]:
+    obligations = (policy.get("prior_information_obligations") or {}).get("sleeves") or {}
+    return {
+        gap["gap_id"]: gap for gap in (obligations.get(sleeve) or {}).get("unresolved_gaps", ())
+        if isinstance(gap, Mapping) and isinstance(gap.get("gap_id"), str)
+    }
+
+
+def _scoped_deferrable_gap_ids(
+    prior: Mapping[str, Mapping[str, Any]], projected: Mapping[str, Any], sleeve: str, entry: Mapping[str, Any],
+) -> set[str]:
+    def entry_trigger_fired(trigger: str) -> bool:
+        return entry.get("status") == "PASS" and bool(
+            re.match(rf"^\s*{re.escape(sleeve)}\s+changes?\s+to\s+PASS\b", trigger, re.I)
+        )
+
+    return {
+        gap_id for gap_id, gap in prior.items()
+        if gap.get("classification") == "TEMPORARILY_UNAVAILABLE"
+        and isinstance(gap.get("retry_trigger"), str) and gap["retry_trigger"].strip()
+        and (projected.get(gap_id) or {}).get("deferral_eligible", True)
+        and not (projected.get(gap_id) or {}).get("retry_trigger_fired")
+        and not entry_trigger_fired(gap["retry_trigger"])
+    }
+
+
+def _expand_scoped_terminal_gaps(
+    raw: dict[str, Any], bundle: TraderInputBundle, catalog: Mapping[str, Any], policy: Mapping[str, Any],
+) -> None:
+    """Expand only verified prior definitions and keep the model's choices for host validation."""
+    accountability = raw.get("economic_accountability")
+    if not isinstance(accountability, dict) or not isinstance(accountability.get("sleeves"), list):
+        return  # The ordinary output validator reports any malformed assessment.
+    entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+    contracts = catalog["assessment_contract"]["sleeves"]
+    for row in accountability["sleeves"]:
+        if not isinstance(row, dict) or not isinstance(row.get("capital_sleeve"), str):
+            continue
+        sleeve = row["capital_sleeve"]
+        projection = contracts.get(sleeve)
+        if projection is None:
+            continue
+        prior = _scoped_prior_gaps(policy, sleeve)
+        verified = projection["prior_gaps"]
+        gaps = row.get("information_gaps", [])
+        if not isinstance(gaps, list):
+            raise ValueError(f"SCOPED_CANARY_GAP_LIST_INVALID:{sleeve}")
+        if row.get("decision_scope") in {"INCOMPLETE_SEARCH", "SESSION_UNAVAILABLE"} and not gaps:
+            raise ValueError(f"SCOPED_CANARY_GAP_REQUIRED_FOR_SCOPE:{sleeve}")
+        for gap in gaps:
+            if not isinstance(gap, dict) or not isinstance(gap.get("gap_id"), str):
+                raise ValueError(f"SCOPED_CANARY_GAP_TOKEN_INVALID:{sleeve}")
+            gap_id = gap["gap_id"]
+            kind = gap.pop("gap_kind", None)
+            if gap_id in prior:
+                if kind != "PRIOR" or any(key in gap for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS):
+                    raise ValueError(f"SCOPED_CANARY_GAP_DEFINITION_IMMUTABLE:{sleeve}:{gap_id}")
+                definition = prior[gap_id]
+                if gap_id not in verified or not all(
+                    isinstance(definition.get(key), str) and definition[key].strip()
+                    for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS
+                ):
+                    raise ValueError(f"SCOPED_CANARY_GAP_TOKEN_INVALID:{sleeve}:{gap_id}")
+                allowed = verified[gap_id]["acquisition_attempt_refs"]
+                gap.update({key: definition[key] for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS})
+            elif kind == "NEW":
+                allowed = projection["attempt_codes"]
+            else:
+                raise ValueError(f"SCOPED_CANARY_GAP_TOKEN_INVALID:{sleeve}:{gap_id}")
+            refs = gap.get("acquisition_attempt_refs", [])
+            if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in allowed for ref in refs):
+                raise ValueError(f"SCOPED_CANARY_GAP_ATTEMPT_UNSUPPORTED:{sleeve}:{gap_id}")
+
+        deferrable = _scoped_deferrable_gap_ids(prior, verified, sleeve, entries.get(sleeve) or {})
+        for gap in row.get("deferred_information_gaps") or ():
+            if isinstance(gap, dict) and isinstance(gap.get("gap_id"), str) and gap["gap_id"] not in deferrable:
+                raise ValueError(f"SCOPED_CANARY_GAP_DEFERRAL_UNSUPPORTED:{sleeve}:{gap['gap_id']}")
+        for gap in row.get("resolved_information_gaps") or ():
+            if not isinstance(gap, dict) or not isinstance(gap.get("gap_id"), str):
+                continue
+            item = verified.get(gap["gap_id"]) or {}
+            refs = gap.get("resolution_evidence_refs")
+            if (not item.get("complete_resolution_possible") or not isinstance(refs, list)
+                    or any(ref not in item["resolution_component_refs"] for ref in refs)):
+                raise ValueError(f"SCOPED_CANARY_GAP_RESOLUTION_UNSUPPORTED:{sleeve}:{gap['gap_id']}")
+
+
 def _bind_exact_paper_facts(
     raw: dict[str, Any],
     request: InvocationRequest,
@@ -2074,6 +2169,7 @@ class CodexAutonomousCLIProvider:
                     if self._uses_default_runner
                     else "codex"
                 )
+            feedback_policy = _economic_feedback_context(self)
             base_payload = self._prompt_payload(
                 request,
                 bundle,
@@ -2084,10 +2180,10 @@ class CodexAutonomousCLIProvider:
                 final_turn_required=self._final_turn_required,
                 paper_activation_only=self._paper_activation_only,
                 deduplicate_context=self.deduplicate_context,
-                canary_feedback_policy=_economic_feedback_context(self),
+                canary_feedback_policy=feedback_policy,
             )
             if scoped_probe is not None:
-                self._constrain_scoped_final_schema(schema, bundle, base_payload["paper_evidence_catalog"])
+                self._constrain_scoped_final_schema(schema, bundle, base_payload["paper_evidence_catalog"], feedback_policy)
             schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             if closed_regular is not None:
                 base_payload["output_contract"]["closed_regular_session"] = (
@@ -2220,6 +2316,7 @@ class CodexAutonomousCLIProvider:
                         scoped_wire_output = copy.deepcopy(raw)
                         if not isinstance(raw, dict):
                             raise ValueError("SCOPED_CANARY_FINAL_OBJECT_REQUIRED")
+                        _expand_scoped_terminal_gaps(raw, bundle, base_payload["paper_evidence_catalog"], feedback_policy)
                     if exact_probe_only:
                         if not isinstance(raw, dict) or set(raw) != {
                             "research_request", "confidence", "reasoning_summary",
@@ -3548,6 +3645,12 @@ class CodexAutonomousCLIProvider:
             payload["global_opportunity_policy"]["two_speed_path"]["latency_target_is_hard_deadline"] = False
             catalog = paper_evidence_catalog(history, bundle, policy)
             assessment = canary_assessment_contract(history, bundle, policy)
+            entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
+            for name, row in assessment["sleeves"].items():
+                prior = _scoped_prior_gaps(policy, name)
+                deferrable = _scoped_deferrable_gap_ids(prior, row["prior_gaps"], name, entries.get(name) or {})
+                for gap_id, gap in row["prior_gaps"].items():
+                    gap["deferral_eligible"] = gap_id in deferrable
             payload["paper_evidence_catalog"] = {**catalog, "assessment_contract": assessment}
             payload["output_contract"].update({
                 "final_turn_required": True,
@@ -3558,6 +3661,11 @@ class CodexAutonomousCLIProvider:
                     "rejection use null. Provide your own economic assessments, evidence and continuity "
                     "plan. Choose scope separately for each sleeve. Use METHOD_FAMILY_ONLY for a bounded "
                     "candidate assessment, or INCOMPLETE_SEARCH with an explicit gap. "
+                    "For a deferred-only assessment, use METHOD_FAMILY_ONLY with an empty information_gaps "
+                    "list and record the deferrals. To keep an attempted prior gap open, use gap_kind PRIOR "
+                    "with its exact gap_id and compatible acquisition_attempt_refs from that gap's catalog row. "
+                    "The host restores its immutable definition. For a genuinely new gap use gap_kind NEW "
+                    "with a new gap_id and supporting evidence or a justified unacquired classification. "
                     "A single exact probe or scanner count does not establish global coverage. "
                     "Use paper_evidence_catalog.assessment_contract for citations and scope in each sleeve. Use failed "
                     "results only as matching acquisition attempts. An ADAPT assessment requires a "
@@ -3572,6 +3680,7 @@ class CodexAutonomousCLIProvider:
     @staticmethod
     def _constrain_scoped_final_schema(
         schema: dict[str, Any], bundle: TraderInputBundle, catalog: Mapping[str, Any],
+        policy: Mapping[str, Any] | None = None,
     ) -> None:
         """Narrow the terminal wire choices without replacing the host's validation."""
         definitions = schema["$defs"]
@@ -3591,6 +3700,12 @@ class CodexAutonomousCLIProvider:
             item = copy.deepcopy(definitions[name])
             constrain_refs(item["properties"][ref_field], refs)
             field["items"] = item
+
+        def choices(field: dict[str, Any], items: list[dict[str, Any]]) -> None:
+            if not items:
+                field["maxItems"] = 0
+            else:
+                field["items"] = items[0] if len(items) == 1 else {"anyOf": items}
 
         alternatives = []
         for sleeve in (CapitalSleeve.REGULAR_SLEEVE, CapitalSleeve.CONTINUOUS_SLEEVE):
@@ -3612,32 +3727,54 @@ class CodexAutonomousCLIProvider:
             methods = contract["method_refs"]
             executable = {ref for ref, method in methods.items() if "EXECUTABLE" in method["after_cost_levels"]}
             attempts = set(contract["attempt_codes"])
-            resolutions = {ref for gap in contract["prior_gaps"].values() for ref in gap["resolution_component_refs"]}
+            prior = _scoped_prior_gaps(policy or {}, name)
+            verified = contract["prior_gaps"]
             scopes = list(contract["conditional_decision_scopes"])
             if entry.get("status") != "PASS" and "FAMILY_SESSION_CLOSED" in (entry.get("reason_codes") or ()):
                 scopes = ["SESSION_UNAVAILABLE"]
-                fields["availability"]["enum"].remove("AVAILABLE")
-                fields["information_gaps"]["minItems"] = 1
             else:
                 fields["availability"]["enum"].remove("CLOSED")
                 if entry.get("status") == "PASS":
                     fields["availability"]["enum"] = ["AVAILABLE"]
-            fields["decision_scope"]["enum"] = scopes
-            if "GLOBAL_OPPORTUNITY_SET" not in scopes:
-                fields["cash_baseline_assessment"]["enum"].remove("DOMINATES")
-
             constrain_refs(fields["executable_sources_used"], executable)
             constrain_nested(fields["strongest_alternatives_examined"], "EconomicCandidateAssessment",
                              "evidence_refs", candidate_refs)
             constrain_nested(fields["method_family_assessments"], "MethodFamilyResearchAssessment",
                              "evidence_refs", set(methods))
-            constrain_nested(fields["information_gaps"], "InformationGapAcquisition",
-                             "acquisition_attempt_refs", attempts)
-            if resolutions:
-                constrain_nested(fields["resolved_information_gaps"], "InformationGapResolution",
-                                 "resolution_evidence_refs", resolutions)
-            else:
-                fields["resolved_information_gaps"]["maxItems"] = 0
+            fresh = copy.deepcopy(definitions["InformationGapAcquisition"])
+            fresh["properties"]["gap_kind"] = {"type": "string", "enum": ["NEW"]}
+            fresh["required"].append("gap_kind")
+            constrain_refs(fresh["properties"]["acquisition_attempt_refs"], attempts)
+            acquisitions = [fresh]
+            resolutions = []
+            for gap_id, observed in sorted(verified.items()):
+                definition = prior.get(gap_id) or {}
+                if all(isinstance(definition.get(key), str) and definition[key].strip()
+                       for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS):
+                    update = copy.deepcopy(definitions["InformationGapAcquisition"])
+                    props = update["properties"]
+                    for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS:
+                        del props[key]
+                    props["gap_kind"] = {"type": "string", "enum": ["PRIOR"]}
+                    props["gap_id"] = {"type": "string", "enum": [gap_id]}
+                    refs = set(observed["acquisition_attempt_refs"])
+                    constrain_refs(props["acquisition_attempt_refs"], refs)
+                    if entry.get("status") == "PASS" and not refs:
+                        props["classification"]["enum"] = ["NOT_ECONOMIC_TO_ACQUIRE"]
+                    update["required"] = list(props)
+                    acquisitions.append(update)
+                if observed["complete_resolution_possible"] and observed["resolution_component_refs"]:
+                    resolution = copy.deepcopy(definitions["InformationGapResolution"])
+                    resolution["properties"]["gap_id"] = {"type": "string", "enum": [gap_id]}
+                    constrain_refs(resolution["properties"]["resolution_evidence_refs"],
+                                   set(observed["resolution_component_refs"]))
+                    resolutions.append(resolution)
+            choices(fields["information_gaps"], acquisitions)
+            choices(fields["resolved_information_gaps"], resolutions)
+            deferrable = _scoped_deferrable_gap_ids(prior, verified, name, entry)
+            deferral = copy.deepcopy(definitions["InformationGapDeferral"])
+            deferral["properties"]["gap_id"] = {"type": "string", "enum": sorted(deferrable)}
+            choices(fields["deferred_information_gaps"], [deferral] if deferrable else [])
 
             revisions = []
             for row in catalog["verified_methodology_revisions"]:
@@ -3653,7 +3790,20 @@ class CodexAutonomousCLIProvider:
             fields["methodology_revision"] = (
                 {"anyOf": [*revisions, {"type": "null"}]} if revisions else {"type": "null"}
             )
-            alternatives.append(branch)
+            for scope in scopes:
+                variant = copy.deepcopy(branch)
+                properties = variant["properties"]
+                properties["decision_scope"]["enum"] = [scope]
+                if scope in {"INCOMPLETE_SEARCH", "SESSION_UNAVAILABLE"}:
+                    properties["information_gaps"]["minItems"] = 1
+                if scope == "SESSION_UNAVAILABLE":
+                    properties["availability"]["enum"] = [
+                        status for status in properties["availability"]["enum"] if status != "AVAILABLE"
+                    ]
+                    choices(properties["deferred_information_gaps"], [])
+                if scope != "GLOBAL_OPPORTUNITY_SET":
+                    properties["cash_baseline_assessment"]["enum"].remove("DOMINATES")
+                alternatives.append(variant)
         definitions["SleeveEconomicAccountability"] = {"anyOf": alternatives}
 
     @staticmethod

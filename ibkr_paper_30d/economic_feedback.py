@@ -1179,9 +1179,31 @@ def canary_assessment_contract(
                 continue
             components = [ref for ref in successes
                           if _gap_evidence_matches(gap, ref, results, history, bundle, resolving=True)]
+            eligible = [ref for ref in attempts if _gap_evidence_matches(
+                gap, ref, results, history, bundle, resolving=False, sleeve_name=name)]
+            fields = {key: gap[key] for key in (
+                "gap_id", "classification", "required_information", "instrument_scope", "timeframe",
+                "history_depth", "resolution", "freshness_requirement", "expected_source", "retry_trigger",
+            ) if isinstance(gap.get(key), str) and gap[key].strip()}
+            if gap.get("impact"):
+                fields["decision_impact"] = gap["impact"]
+            entry_ref = f"bundle:multi_sleeve_portfolio.entry_eligibility.{name}"
+            entry_status = (entries.get(name) or {}).get("status")
+            trigger = fields.get("retry_trigger", "")
+            fired = entry_status == "PASS" and bool(re.match(rf"^{name}\s+changes?\s+to\s+PASS\b", trigger.strip(), re.I))
+            entry_evidence = None
+            if entry_ref in attempts and (
+                entry_ref in eligible or "entry eligibility" in str(gap.get("expected_source") or "").lower()
+            ):
+                entry_evidence = {"ref": entry_ref, "status": entry_status, "acquisition_attempt_eligible": entry_ref in eligible}
             gaps[gap["gap_id"]] = {
-                "acquisition_attempt_refs": [ref for ref in attempts if _gap_evidence_matches(
-                    gap, ref, results, history, bundle, resolving=False, sleeve_name=name)],
+                "carry_forward_fields": fields,
+                "required_tool_groups": [sorted(group) for group in _gap_tool_groups(gap)],
+                "retry_trigger_fired": fired,
+                "deferral_eligible": (not fired and entry_status == "PASS" and gap.get("classification") == "TEMPORARILY_UNAVAILABLE"
+                                      and bool(trigger.strip())),
+                "entry_evidence": entry_evidence,
+                "acquisition_attempt_refs": eligible,
                 "resolution_component_refs": components,
                 "complete_resolution_possible": _gap_resolution_supported(gap, components, results, history, bundle),
             }
@@ -1206,7 +1228,10 @@ def canary_assessment_contract(
                       "At least one ref must support the method's after_cost_evidence level, including any modeled_requires_any_symbol.",
             "candidate": "Use successful candidate_context_refs. Economic claims require at least one candidate_support_ref "
                          "for the exact symbol and sleeve. Relevance alone does not establish executable prices.",
-            "gap": "Cite only attempts matching the specific need. Combine all required outcome codes, plus only observed "
+            "gap": "Carry the ledger definition and expected_source from carry_forward_fields. Author the current "
+                   "unresolved_consequence. Only acquisition_attempt_refs for this gap are admissible. A passing "
+                   "entry prerequisite alone supplies neither a failed attempt nor resolution. Deferral requires "
+                   "a truthful current reason. Deferred IDs alone do not satisfy INCOMPLETE_SEARCH. Combine all required outcome codes, plus only observed "
                    "optional details, using the host's timeout aliases. Resolution needs successful matching components "
                    "covering every required tool group and instrument. A component alone may leave the gap open.",
         },
@@ -1362,7 +1387,9 @@ def _gap_resolution_supported(
 
 def _gap_scope_symbols(gap: Any) -> set[str]:
     scope = str(_gap_value(gap, "instrument_scope") or "")
+    scope = re.sub(r"\bU\.S\.(?=\W|$)", "", scope)
     return set(re.findall(r"\b[A-Z][A-Z0-9.\-]{0,11}\b", scope)) - {
+        "PAXOS",
         "IBKR", "PAPER", "LIVE", "USD", "ETF", "ETFS", "STK", "OPT", "BAG", "FUT", "FOP", "CRYPTO", "FX", "US", "USA",
     }
 
@@ -1473,6 +1500,18 @@ def _gap_evidence_matches(
     contract = evidence_contract(data) or requested_contract
     contract = contract if isinstance(contract, Mapping) else {}
     symbol = str(contract.get("symbol") or context.get("symbol") or "").upper()
+    scope = str(_gap_value(gap, "instrument_scope") or "")
+    security_type = str(contract.get("secType") or contract.get("sec_type") or "").upper()
+    if re.search(r"\bPAXOS\b", scope, re.I):
+        if (str(contract.get("exchange") or "").upper() != "PAXOS" or security_type != "CRYPTO"
+                or sleeve_name == "REGULAR_SLEEVE"):
+            return False
+    if re.search(r"(?<![\w.])(?:U\.S\.?|US|United States)\s+(?:stocks?|equities|ETFs?|(?:high|large)[ -]cap)\b", scope, re.I):
+        # A universe described by region and asset type is not a wildcard for other sleeves.
+        if (str(contract.get("currency") or "").upper() != "USD"
+                or security_type not in {"STK", "OPT", "BAG"} or sleeve_name == "CONTINUOUS_SLEEVE"
+                or evidence_sleeve({"contract": contract}, bundle=bundle) != "REGULAR_SLEEVE"):
+            return False
     scope_symbols = _gap_scope_symbols(gap)
     if scope_symbols and symbol not in scope_symbols:
         return False

@@ -196,7 +196,8 @@ def test_scoped_ford_schema_constrains_scope_and_references_by_sleeve(monkeypatc
         assert projected == contract
         schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
         sleeves = schema["$defs"]["SleeveEconomicAccountability"]["anyOf"]
-        fields = {row["properties"]["capital_sleeve"]["enum"][0]: row["properties"] for row in sleeves}
+        fields = {row["properties"]["capital_sleeve"]["enum"][0]: row["properties"] for row in sleeves
+                  if "METHOD_FAMILY_ONLY" in row["properties"]["decision_scope"]["enum"]}
         regular = fields["REGULAR_SLEEVE"]
         continuous = fields["CONTINUOUS_SLEEVE"]
         assert "GLOBAL_OPPORTUNITY_SET" not in regular["decision_scope"]["enum"]
@@ -210,6 +211,85 @@ def test_scoped_ford_schema_constrains_scope_and_references_by_sleeve(monkeypatc
         return _write_ford_terminal_response(command, digest)
 
     research.CodexAutonomousCLIProvider(runner=runner).next_turn(_request(bundle), bundle, history, [])
+
+
+def test_scoped_terminal_reasserts_immutable_gap_with_compatible_attempts_only():
+    bundle, _, _ = _ford_terminal_context()
+    fields = {
+        "required_information": "Regular priority evidence and broker feasibility.",
+        "instrument_scope": "U.S. stocks and major ETFs.",
+        "timeframe": "Current session",
+        "history_depth": "Current priority composition",
+        "resolution": "Candidate and exact order",
+        "freshness_requirement": "Current cycle",
+        "expected_source": "IBKR MARKET_SCANNER and BROKER_FEASIBILITY.",
+        "retry_trigger": "REGULAR_SLEEVE changes to PASS.",
+    }
+    bundle = bundle.model_copy(update={"multi_sleeve_portfolio": {
+        "entry_eligibility": {"REGULAR_SLEEVE": {"status": "PASS"}, "CONTINUOUS_SLEEVE": {"status": "PASS"}},
+    }})
+    eligibility = "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+    contract = {
+        "candidate_context_refs": [],
+        "sleeves": {
+            name: {"conditional_decision_scopes": ["METHOD_FAMILY_ONLY", "INCOMPLETE_SEARCH"],
+                   "candidate_support_refs_by_symbol": {}, "method_refs": {},
+                   "attempt_codes": {"ford": {"required": [], "optional": []}, eligibility: {}},
+                   "prior_gaps": {gap_id: {"acquisition_attempt_refs": refs,
+                                          "resolution_component_refs": refs,
+                                          "complete_resolution_possible": False}}}
+            for name, gap_id, refs in (("REGULAR_SLEEVE", "regular-gap", ["ford"]),
+                                       ("CONTINUOUS_SLEEVE", "continuous-gap", []))
+        },
+    }
+    policy = {"prior_information_obligations": {"sleeves": {
+        name: {"unresolved_gaps": [{**fields, "gap_id": gap_id, "classification": "TEMPORARILY_UNAVAILABLE",
+                                  "retry_trigger": trigger}]}
+        for name, gap_id, trigger in (("REGULAR_SLEEVE", "regular-gap", fields["retry_trigger"]),
+                                      ("CONTINUOUS_SLEEVE", "continuous-gap", "New independent observations."))
+    }}}
+    catalog = {"assessment_contract": contract, "verified_methodology_revisions": []}
+    schema = research.CodexAutonomousCLIProvider.strict_output_schema(paper_final=True)
+    research.CodexAutonomousCLIProvider._constrain_scoped_final_schema(schema, bundle, catalog, policy)
+    variants = schema["$defs"]["SleeveEconomicAccountability"]["anyOf"]
+    by_scope = {(row["properties"]["capital_sleeve"]["enum"][0], scope): row["properties"]
+                for row in variants for scope in row["properties"]["decision_scope"]["enum"]}
+    regular = by_scope["REGULAR_SLEEVE", "METHOD_FAMILY_ONLY"]
+    incomplete = by_scope["CONTINUOUS_SLEEVE", "INCOMPLETE_SEARCH"]
+    assert incomplete["information_gaps"]["minItems"] == 1
+    continuous = by_scope["CONTINUOUS_SLEEVE", "METHOD_FAMILY_ONLY"]
+    assert continuous["information_gaps"].get("minItems", 0) == 0
+    assert continuous["deferred_information_gaps"]["items"]["properties"]["gap_id"]["enum"] == ["continuous-gap"]
+    assert regular["deferred_information_gaps"]["maxItems"] == 0
+    assert regular["resolved_information_gaps"]["maxItems"] == 0
+    rows = regular["information_gaps"]["items"]["anyOf"]
+    prior = next(row["properties"] for row in rows if row["properties"]["gap_kind"]["enum"] == ["PRIOR"])
+    assert prior["gap_id"]["enum"] == ["regular-gap"]
+    assert prior["acquisition_attempt_refs"]["items"]["enum"] == ["ford"]
+    assert not fields.keys() & prior.keys()
+
+    gap = {"gap_kind": "PRIOR", "gap_id": "regular-gap", "acquisition_attempt_refs": ["ford"],
+           "classification": "TEMPORARILY_UNAVAILABLE", "decision_impact": "Limits comparison.",
+           "unresolved_consequence": "Keep the gap open."}
+    raw = {"economic_accountability": {"sleeves": [{
+        "capital_sleeve": "REGULAR_SLEEVE", "decision_scope": "METHOD_FAMILY_ONLY",
+        "information_gaps": [dict(gap)],
+    }]}}
+    research._expand_scoped_terminal_gaps(raw, bundle, catalog, policy)
+    expanded = raw["economic_accountability"]["sleeves"][0]["information_gaps"][0]
+    assert {key: expanded[key] for key in fields} == fields
+    assert expanded["decision_impact"] == gap["decision_impact"]
+    for changed, bad_scope, error in (
+        ({**gap, "acquisition_attempt_refs": [eligibility]}, "METHOD_FAMILY_ONLY", "GAP_ATTEMPT_UNSUPPORTED"),
+        ({**gap, "expected_source": "Invented"}, "METHOD_FAMILY_ONLY", "GAP_DEFINITION_IMMUTABLE"),
+        (None, "INCOMPLETE_SEARCH", "GAP_REQUIRED_FOR_SCOPE"),
+    ):
+        invalid = {"economic_accountability": {"sleeves": [{
+            "capital_sleeve": "REGULAR_SLEEVE", "decision_scope": bad_scope,
+            "information_gaps": [changed] if changed else [],
+        }]}}
+        with pytest.raises(ValueError, match=error):
+            research._expand_scoped_terminal_gaps(invalid, bundle, catalog, policy)
 
 
 @pytest.mark.parametrize("first_result", ["scope", "structural", "timeout"])

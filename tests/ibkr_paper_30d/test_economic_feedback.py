@@ -2605,3 +2605,93 @@ def test_canary_scope_requires_observed_sleeve_support_beyond_shared_cost_assump
             method_evidence_refs=(("first", cost), (second_ref, cost)), method_after_cost_evidence="MODELED",
         ))
         assert validate_economic_feedback_turn(turn, policy, history=history, bundle=bundle) == expected
+
+
+def _ford_regular_priority_gap():
+    return {
+        "gap_id": "regular-session-priority-and-executable-evidence",
+        "classification": "TEMPORARILY_UNAVAILABLE",
+        "required_information": "Current regular-session priority pass, candidate evidence, executable spreads, option-versus-direct economics, and broker feasibility.",
+        "instrument_scope": "At least 50 high-cap/liquidity-proxy U.S. stocks and major liquid ETFs, then options/direct instruments for no more than three leaders.",
+        "timeframe": "Current regular session",
+        "history_depth": "Current priority composition plus candidate-appropriate chronological history.",
+        "resolution": "Retry when authenticated STK/OPT/BAG entry eligibility reopens.",
+        "freshness_requirement": "Current authenticated regular-session state and same-cycle executable market data.",
+        "expected_source": "Authenticated IBKR regular-session entry eligibility followed by MARKET_SCANNER, OPTION_CHAIN, QUOTE, and BROKER_FEASIBILITY as warranted.",
+        "retry_trigger": "REGULAR_SLEEVE changes to PASS or authoritative session or account state materially changes.",
+        "impact": "REGULAR_SLEEVE remains uncommitted, and no global regular-market cash-dominance conclusion is supported.",
+    }
+
+
+def test_canary_ford_carries_exact_prior_gap_with_scoped_partial_acquisition():
+    bundle = _v4_bundle()
+    gap = _ford_regular_priority_gap()
+    policy = {"prior_information_obligations": {"sleeves": {"REGULAR_SLEEVE": {"unresolved_gaps": [gap]}}}}
+    history = []
+    for ref, symbol, sec_type, venue, currency in (
+        ("ford", "F", "STK", "SMART", "USD"), ("crypto", "BTC", "CRYPTO", "PAXOS", "USD"),
+        ("foreign", "SHOP", "STK", "TSE", "CAD"),
+    ):
+        result = _research_result(ref, tool="BROKER_FEASIBILITY")
+        result["payload"]["data"] = {"contract": {"symbol": symbol, "secType": sec_type, "exchange": venue,
+                                                 "currency": currency, "conId": 91},
+                                     "whatIf": True, "minCommission": "1"}
+        history.append(result)
+    details = economic_feedback.canary_assessment_contract(history, bundle, policy)["sleeves"]["REGULAR_SLEEVE"]
+    entry = "bundle:multi_sleeve_portfolio.entry_eligibility.REGULAR_SLEEVE"
+    projected = details["prior_gaps"][gap["gap_id"]]
+    assert projected["acquisition_attempt_refs"] == ["ford"]
+    assert projected["resolution_component_refs"] == ["ford"]
+    assert not projected["complete_resolution_possible"]
+    assert projected["entry_evidence"] == {"ref": entry, "status": "PASS", "acquisition_attempt_eligible": False}
+    assert projected["retry_trigger_fired"]
+    assert not projected["deferral_eligible"]
+    fields = projected["carry_forward_fields"]
+    assert fields["expected_source"] == gap["expected_source"]
+    assert fields["decision_impact"] == gap["impact"]
+    assert fields["instrument_scope"] == gap["instrument_scope"]
+    assert ["HISTORICAL_BARS"] in projected["required_tool_groups"]
+    carry = InformationGapAcquisition(**fields, acquisition_attempt_refs=["ford"],
+                                      unresolved_consequence="The comparison remains open.")
+    base = _quality_accountability(evidence_refs=("bundle:market_data_snapshot",))
+    def check(current):
+        regular = base.sleeves[0].model_copy(update={"information_gaps": [current]})
+        turn = _no_trade(base.model_copy(update={"sleeves": [regular, base.sleeves[1]]}))
+        return validate_economic_feedback_turn(turn, policy, history=history, bundle=bundle)
+    assert check(carry) is None
+    assert check(carry.model_copy(update={"acquisition_attempt_refs": [entry]})) == (
+        f"INFORMATION_GAP_EVIDENCE_UNRELATED:REGULAR_SLEEVE:{entry}"
+    )
+    assert check(carry.model_copy(update={"history_depth": "Training and validation."})).startswith(
+        "INFORMATION_GAP_DEFINITION_CHANGED:"
+    )
+
+
+@pytest.mark.parametrize("scope,expected", [
+    ("U.S. stocks, including BRK.B, F and SPY.", {"BRK.B", "F", "SPY"}),
+    ("BTC, ETH, LTC, and BCH on PAXOS.", {"BTC", "ETH", "LTC", "BCH"}),
+])
+def test_canary_gap_scope_separates_geography_and_venue_from_tickers(scope, expected):
+    assert economic_feedback._gap_scope_symbols({"instrument_scope": scope}) == expected
+
+
+def test_canary_prior_gap_on_paxos_requires_the_named_symbol_and_venue():
+    bundle = _v4_bundle()
+    gap = _ford_regular_priority_gap() | {"instrument_scope": "BCH on PAXOS.",
+                                         "expected_source": "Authenticated IBKR PAPER history.",
+                                         "retry_trigger": "Materially independent observations."}
+    policy = {"prior_information_obligations": {"sleeves": {"CONTINUOUS_SLEEVE": {"unresolved_gaps": [gap]}}}}
+    history = []
+    for ref, ticker, venue, sec_type in (
+        ("matching", "BCH", "PAXOS", "CRYPTO"), ("venue", "BCH", "OTHER", "CRYPTO"),
+        ("ticker", "BTC", "PAXOS", "CRYPTO"), ("family", "BCH", "PAXOS", "STK"),
+    ):
+        row = _research_result(ref, tool="HISTORICAL_BARS", symbols=[ticker])
+        row["payload"]["data"]["contract"].update(secType=sec_type, conId=10, currency="USD", exchange=venue)
+        history.append(row)
+    c = economic_feedback.canary_assessment_contract(history, bundle, policy)
+    projected = c["sleeves"]["CONTINUOUS_SLEEVE"]["prior_gaps"][gap["gap_id"]]
+    assert projected["acquisition_attempt_refs"] == ["matching"]
+    assert projected["entry_evidence"] is None
+    assert not projected["retry_trigger_fired"]
+    assert projected["deferral_eligible"]
