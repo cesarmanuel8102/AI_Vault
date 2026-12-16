@@ -539,11 +539,12 @@ class AutonomousExperimentService:
         return KillSwitchStore(db).current(), self._owner_authorization_is_current(db)
 
     def _fresh_execution_safety(
-        self, scope: str, *, include_market_gate: bool = True, db: Database | None = None
+        self, scope: str, *, include_market_gate: bool = True, db: Database | None = None,
+        broker_clock: Callable[[], datetime] | None = None,
     ) -> tuple[str, ...]:
         reasons: list[str] = []
         try:
-            broker_now = self.broker_now()
+            broker_now = self.broker_now() if broker_clock is None else broker_clock()
         except Exception:
             reasons.append("BROKER_TIME_UNAVAILABLE_FRESH")
             broker_now = None

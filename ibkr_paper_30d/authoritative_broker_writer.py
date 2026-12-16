@@ -161,6 +161,7 @@ class AuthoritativeBrokerWriter:
         self.contract_write_quarantine_check = contract_write_quarantine_check
         self._capability = None
         self._thread: threading.Thread | None = None
+        self._model_request_broker: Any | None = None
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._startup_error: BaseException | None = None
@@ -370,6 +371,15 @@ class AuthoritativeBrokerWriter:
             "positions_count": len(positions),
         }
 
+    def broker_time_utc(self) -> datetime:
+        """Read the clock on the authenticated session handling this model request."""
+        if threading.current_thread() is not self._thread or self._model_request_broker is None:
+            raise RuntimeError("WRITER_BROKER_SESSION_REQUIRED")
+        now = self._model_request_broker.reqCurrentTime()
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("BROKER_SERVER_TIME_INVALID")
+        return now.astimezone(timezone.utc)
+
     def _execute(
         self,
         command: AuthorizedBrokerCommand | ModelExecutionRequest | CanaryExecutionRequest,
@@ -380,7 +390,11 @@ class AuthoritativeBrokerWriter:
         if isinstance(command, CanaryExecutionRequest):
             return self._execute_canary(command, broker)
         if isinstance(command, ModelExecutionRequest):
-            return self._execute_model(command, broker)
+            self._model_request_broker = broker
+            try:
+                return self._execute_model(command, broker)
+            finally:
+                self._model_request_broker = None
         if isinstance(command, AuthorizedBrokerCommand):
             return self._execute_continuity(command, broker)
         return self._result(

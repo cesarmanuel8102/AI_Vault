@@ -1726,6 +1726,22 @@ def test_writer_thread_reads_fresh_service_controls_from_its_own_connection(tmp_
     path = tmp_path / "writer.sqlite3"
     engine = _LazyProductionModelEngine(db_path=path, toolbox=object())
     checked = []
+    broker_time = datetime(2026, 12, 16, 16, tzinfo=timezone.utc)
+    observed_times = []
+
+    def make_gateway(client_id):
+        gateway = FakeGateway(client_id)
+        def read_time():
+            if isinstance(broker_time, TimeoutError):
+                raise broker_time
+            return broker_time
+
+        gateway.reqCurrentTime = read_time
+        return gateway
+
+    def service_session_clock():
+        raise TimeoutError("reader session belongs to the service thread")
+
 
     def check_on_writer(broker, request, authority_context, final_write_authority_check=None):
         mechanics = engine._load().mechanics
@@ -1741,8 +1757,8 @@ def test_writer_thread_reads_fresh_service_controls_from_its_own_connection(tmp_
         install_continuity_schema_v4(db)
         service = AutonomousExperimentService.__new__(AutonomousExperimentService)
         service.db = db
-        service.clock = SimpleNamespace(epoch_id=None, event_sha256="a" * 64, snapshot=lambda now: {})
-        service.broker_now = lambda: datetime.now(timezone.utc)
+        service.clock = SimpleNamespace(epoch_id=None, event_sha256="a" * 64, snapshot=lambda now: observed_times.append(now) or {})
+        service.broker_now = service_session_clock
         service.kill_switch = KillSwitchStore(db)
         service.owner_authorization = OwnerAuthorizationStore(db)
         service.runtime_auditor_gate = SimpleNamespace(evaluate=lambda: {"gate_status": "PASS"})
@@ -1750,11 +1766,15 @@ def test_writer_thread_reads_fresh_service_controls_from_its_own_connection(tmp_
         service._watchdog_started = False
         service.kill_switch.set("KILL_SWITCH_CLEAR", reason="fixture")
         service.owner_authorization.set("AUTHORIZED", clock_event_sha256=service.clock.event_sha256, reason="fixture")
-        coordinator, writer, factory = _start_writer(model_execution_engine=engine)
+        coordinator, writer, factory = _start_writer(model_execution_engine=engine, factory=make_gateway)
         try:
             _bind_writer_runtime_safety_checks(writer, service)
+            with pytest.raises(RuntimeError, match="WRITER_BROKER_SESSION_REQUIRED"):
+                writer.broker_time_utc()
             coordinator.submit(_model_request(1, ModelExecutionOperation.NEW_TRADE)).result(10)
             assert checked == [((), ())]
+            assert observed_times == [broker_time]
+
             service.kill_switch.set("KILL_SWITCH_TRIGGERED", reason="fixture")
             service.owner_authorization.set("REVOKED", clock_event_sha256=service.clock.event_sha256, reason="fixture")
             coordinator.submit(_model_request(2, ModelExecutionOperation.NEW_TRADE)).result(10)
@@ -1762,5 +1782,10 @@ def test_writer_thread_reads_fresh_service_controls_from_its_own_connection(tmp_
                 ("KILL_SWITCH_TRIGGERED_FRESH", "OWNER_AUTHORIZATION_REQUIRED_FRESH"),
                 ("KILL_SWITCH_TRIGGERED_IMMEDIATE", "OWNER_AUTHORIZATION_REQUIRED_IMMEDIATE"),
             )
+            for sequence, invalid_time in enumerate((None, datetime(2026, 12, 16), TimeoutError()), start=3):
+                broker_time = invalid_time
+                coordinator.submit(_model_request(sequence, ModelExecutionOperation.NEW_TRADE)).result(10)
+                assert "BROKER_TIME_UNAVAILABLE_FRESH" in checked[-1][0]
+            assert len(observed_times) == 2
         finally:
             assert writer.stop(5)

@@ -2831,7 +2831,9 @@ def _bind_writer_runtime_safety_checks(writer: Any, service: Any) -> None:
         return db
 
     bind(
-        fresh_safety_check=lambda scope: fresh(scope, db=writer_database()),
+        fresh_safety_check=lambda scope: fresh(
+            scope, db=writer_database(), broker_clock=writer.broker_time_utc
+        ),
         operator_control_check=lambda: operator(db=writer_database()),
     )
 
