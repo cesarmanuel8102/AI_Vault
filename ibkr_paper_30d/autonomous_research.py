@@ -1482,6 +1482,9 @@ def _expand_scoped_terminal_gaps(
                 allowed = verified[gap_id]["acquisition_attempt_refs"]
                 gap.update({key: definition[key] for key in _SCOPED_PRIOR_GAP_DEFINITION_FIELDS})
             elif kind == "NEW":
+                prefix = projection.get("new_gap_id_prefix")
+                if prefix and (not gap_id.startswith(prefix) or len(gap_id) == len(prefix)):
+                    raise ValueError(f"SCOPED_CANARY_NEW_GAP_ID_INVALID:{sleeve}:{gap_id}")
                 allowed = projection["attempt_codes"]
             else:
                 raise ValueError(f"SCOPED_CANARY_GAP_TOKEN_INVALID:{sleeve}:{gap_id}")
@@ -3672,6 +3675,12 @@ class CodexAutonomousCLIProvider:
             entries = (bundle.multi_sleeve_portfolio or {}).get("entry_eligibility") or {}
             for name, row in assessment["sleeves"].items():
                 prior = _scoped_prior_gaps(policy, name)
+                if comparison_final and prior:
+                    # Let the model name new gaps freely, in a namespace disjoint from carried IDs.
+                    prefix = "new-" + sha256_json([bundle.decision_cycle_id, name, sorted(prior)])[:16] + "-"
+                    while any(gap_id.startswith(prefix) for gap_id in prior):
+                        prefix += "x"
+                    row["new_gap_id_prefix"] = prefix
                 deferrable = _scoped_deferrable_gap_ids(prior, row["prior_gaps"], name, entries.get(name) or {})
                 for gap_id, gap in row["prior_gaps"].items():
                     gap["deferral_eligible"] = gap_id in deferrable
@@ -3722,7 +3731,9 @@ class CodexAutonomousCLIProvider:
                 "evidence for claims; a failed probe can document an acquisition attempt but cannot support entry. "
                 "Compare the observed alternatives with cash. Only the authorized instrument family may trade. "
                 "For a prior obligation use gap_kind PRIOR and its exact gap_id, for a new one use gap_kind NEW. "
-                "All economic, learning, evidence and continuity requirements remain in force."
+                "When new_gap_id_prefix is present, start each genuinely new gap_id with that sleeve's prefix. "
+                "Every carried gap must use its original ID and the PRIOR wire variant, which omits immutable "
+                "definition fields. Account for prior gaps separately. All learning and evidence controls apply."
             )
         compact = deduplicate_context or scoped_final or comparison_final
         return _fit_provider_prompt(deduplicate_model_context(payload) if compact else payload)
@@ -3794,6 +3805,9 @@ class CodexAutonomousCLIProvider:
             fresh = copy.deepcopy(definitions["InformationGapAcquisition"])
             fresh["properties"]["gap_kind"] = {"type": "string", "enum": ["NEW"]}
             fresh["required"].append("gap_kind")
+            if prefix := contract.get("new_gap_id_prefix"):
+                fresh["properties"]["gap_id"]["pattern"] = "^" + prefix + ".+"
+
             constrain_refs(fresh["properties"]["acquisition_attempt_refs"], attempts)
             acquisitions = [fresh]
             resolutions = []

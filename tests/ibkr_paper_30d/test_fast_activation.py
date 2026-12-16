@@ -248,6 +248,7 @@ def test_scoped_terminal_reasserts_immutable_gap_with_compatible_attempts_only()
         for name, gap_id, trigger in (("REGULAR_SLEEVE", "regular-gap", fields["retry_trigger"]),
                                       ("CONTINUOUS_SLEEVE", "continuous-gap", "New independent observations."))
     }}}
+    contract["sleeves"]["REGULAR_SLEEVE"]["new_gap_id_prefix"] = "new-1234-"
     catalog = {"assessment_contract": contract, "verified_methodology_revisions": []}
     schema = research.CodexAutonomousCLIProvider.strict_output_schema(paper_final=True)
     research.CodexAutonomousCLIProvider._constrain_scoped_final_schema(schema, bundle, catalog, policy)
@@ -263,6 +264,11 @@ def test_scoped_terminal_reasserts_immutable_gap_with_compatible_attempts_only()
     assert regular["deferred_information_gaps"]["maxItems"] == 0
     assert regular["resolved_information_gaps"]["maxItems"] == 0
     rows = regular["information_gaps"]["items"]["anyOf"]
+    fresh = next(row["properties"] for row in rows if row["properties"]["gap_kind"]["enum"] == ["NEW"])
+    import re
+    pattern = fresh["gap_id"]["pattern"]
+    assert re.match(pattern, "new-1234-current-margin")
+    assert not re.match(pattern, "regular-gap")
     prior = next(row["properties"] for row in rows if row["properties"]["gap_kind"]["enum"] == ["PRIOR"])
     assert prior["gap_id"]["enum"] == ["regular-gap"]
     assert prior["acquisition_attempt_refs"]["items"]["enum"] == ["ford"]
@@ -282,6 +288,8 @@ def test_scoped_terminal_reasserts_immutable_gap_with_compatible_attempts_only()
     for changed, bad_scope, error in (
         ({**gap, "acquisition_attempt_refs": [eligibility]}, "METHOD_FAMILY_ONLY", "GAP_ATTEMPT_UNSUPPORTED"),
         ({**gap, "expected_source": "Invented"}, "METHOD_FAMILY_ONLY", "GAP_DEFINITION_IMMUTABLE"),
+        ({**gap, "gap_kind": "NEW"}, "METHOD_FAMILY_ONLY", "GAP_DEFINITION_IMMUTABLE"),
+        ({**gap, "gap_kind": "NEW", "gap_id": "wrong-namespace"}, "METHOD_FAMILY_ONLY", "NEW_GAP_ID_INVALID"),
         (None, "INCOMPLETE_SEARCH", "GAP_REQUIRED_FOR_SCOPE"),
     ):
         invalid = {"economic_accountability": {"sleeves": [{
