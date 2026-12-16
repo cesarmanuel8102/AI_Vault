@@ -895,6 +895,13 @@ class AutonomousExperimentService:
                 reason = projection.state.value
             elif not bundle.multi_sleeve_v4_active:
                 reason = "V4_REQUIRED"
+            elif (visible.get("canary_id") != canary_id
+                  and projection.state in {PhysicalCanaryState.BROKER_BOUND, PhysicalCanaryState.ACTIVE_MANAGEMENT}
+                  and (self.physical_canary_store.latest_evidence(canary_id).get("contract") or {}).get("secType") == "BAG"):
+                # The next complete broker observation determines the manageable leg.
+                # The scoped writer cannot submit anything during this interval.
+                return {"status": "STATE_GATE_BLOCK", "gate": "PHYSICAL_CANARY_SCOPE",
+                        "reason_codes": ["PHYSICAL_CANARY_AWAITING_LEG_RECONCILIATION"]}
             elif visible.get("canary_id") != canary_id:
                 reason = ("FLAT_ELIGIBLE_ENTRY_REQUIRED" if projection.state is PhysicalCanaryState.REQUESTED
                           else "BROKER_IDENTITY_REQUIRED")
@@ -1267,6 +1274,11 @@ class AutonomousExperimentService:
             evidence = self.physical_canary_store.latest_evidence(directive.canary_id)
             contract = evidence.get("contract")
             contract_id = contract.get("conId") if isinstance(contract, dict) else None
+            if isinstance(contract, dict) and contract.get("secType") == "BAG":
+                contract_id = evidence.get("managed_leg_id")
+                members = {leg.get("conId") for leg in contract.get("comboLegs", [])}
+                if contract_id not in members or bundle.open_orders_snapshot:
+                    return bundle
             if not evidence.get("order_ref") or not str(contract_id).isdigit() or int(contract_id) <= 0:
                 return bundle
             scoped_fields = {"management_only": True, "managed_contract_id": int(contract_id)}

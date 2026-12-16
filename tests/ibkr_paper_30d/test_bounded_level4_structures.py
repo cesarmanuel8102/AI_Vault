@@ -170,7 +170,7 @@ def test_covered_call_is_bounded_by_isolated_long_shares():
 
 def test_vertical_credit_spread_loss_is_calculated_from_payoff():
     proposal = base(
-        action="SELL",
+        sec_type="BAG", action="SELL",
         limit_price="1.00",
         strike=None,
         right=None,
@@ -178,11 +178,11 @@ def test_vertical_credit_spread_loss_is_calculated_from_payoff():
         maximum_loss="400",
         legs=[
             ProposalLeg(
-                symbol="XYZ", sec_type="OPT", action="SELL", ratio=1,
+                symbol="XYZ", sec_type="OPT", action="BUY", ratio=1,
                 expiry="20261016", strike="40", right="P",
             ),
             ProposalLeg(
-                symbol="XYZ", sec_type="OPT", action="BUY", ratio=1,
+                symbol="XYZ", sec_type="OPT", action="SELL", ratio=1,
                 expiry="20261016", strike="35", right="P",
             ),
         ],
@@ -196,18 +196,18 @@ def test_vertical_credit_spread_loss_is_calculated_from_payoff():
 
 def test_unbounded_call_ratio_spread_is_rejected():
     proposal = base(
-        action="SELL",
+        sec_type="BAG", action="SELL",
         limit_price="1.00",
         strike=None,
         right=None,
         maximum_loss="500",
         legs=[
             ProposalLeg(
-                symbol="XYZ", sec_type="OPT", action="BUY", ratio=1,
+                symbol="XYZ", sec_type="OPT", action="SELL", ratio=1,
                 expiry="20261016", strike="40", right="C",
             ),
             ProposalLeg(
-                symbol="XYZ", sec_type="OPT", action="SELL", ratio=2,
+                symbol="XYZ", sec_type="OPT", action="BUY", ratio=2,
                 expiry="20261016", strike="45", right="C",
             ),
         ],

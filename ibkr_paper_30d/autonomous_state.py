@@ -535,11 +535,15 @@ class AutonomousStateBuilder:
             }
             if expected_accounts != {str(fill.get("account") or "")}:
                 return False
+            parent_actions = {str(row[4]).upper() for row, _ in anchors}
+            if len(parent_actions) != 1 or not parent_actions <= {"BUY", "SELL"}:
+                return False
+            leg_side = side if parent_actions == {"BUY"} else {"BUY": "SELL", "SELL": "BUY"}[side]
             matching_legs = [
                 leg
                 for leg in canonical_legs
                 if int(leg.get("conId") or 0) == contract_id
-                and str(leg.get("action") or "").upper() == side
+                and str(leg.get("action") or "").upper() == leg_side
             ]
             if len(matching_legs) != 1:
                 return False
@@ -666,11 +670,27 @@ class AutonomousStateBuilder:
                 continue
             authority_contract = next(iter(authority_contracts))
             authority_sleeve = next(iter(authority_sleeves))
+            # The entry authority binds the whole BAG. Only its own reserved
+            # ownership group can attribute a broker leg execution to this sleeve.
+            authority_groups = {f"order:{order_ref}"} | {
+                f"execution:{item['execution_key']}" for item in matching_authority if item.get("execution_key")
+            }
+            bound_groups = {
+                (owner.group_id, owner.group_sha256)
+                for owner in records
+                if owner.contract_identity_sha256 == authority_contract
+                and owner.sleeve.value == authority_sleeve
+                and owner.contract.security_type == "BAG"
+                and owner.group_sha256
+                and owner.group_id in authority_groups
+                and contract_id in {leg.con_id for leg in owner.contract.bag_legs}
+            }
             candidates = [
-                item
-                for item in by_con_id.get(contract_id, [])
-                if item.contract_identity_sha256 == authority_contract
-                and item.sleeve.value == authority_sleeve
+                item for item in by_con_id.get(contract_id, [])
+                if item.sleeve.value == authority_sleeve and (
+                    item.contract_identity_sha256 == authority_contract
+                    or (item.group_id, item.group_sha256) in bound_groups
+                )
             ]
             identities = {
                 (item.contract_identity_sha256, item.sleeve.value)
@@ -681,11 +701,6 @@ class AutonomousStateBuilder:
                 continue
             contract_sha, sleeve_value = next(iter(identities))
             sleeve = CapitalSleeve(sleeve_value)
-            if authority_contracts != {contract_sha} or authority_sleeves != {
-                sleeve.value
-            }:
-                reasons.append(f"MODEL_FILL_AUTHORITY_AMBIGUOUS:{contract_id}")
-                continue
             owner = next(
                 item
                 for item in candidates
@@ -2550,11 +2565,98 @@ class AutonomousStateBuilder:
             finally:
                 broker.disconnect()
 
+    def _reconcile_canary_legs(
+        self, store, projection, entry_ref, member_ids, exit_members, positions,
+        broker_positions, open_orders, snapshot_reconciled,
+    ) -> None:
+        """Reconcile registered option executions by leg. Never net different contracts."""
+        directive = projection.directive
+        previous = store.latest_evidence(directive.canary_id)
+        def transition(state, details):
+            if projection.state != state or any(previous.get(k) != v for k, v in details.items()):
+                store.append_transition(directive.canary_id, state,
+                                        capital_sleeve=directive.capital_sleeve, evidence=details)
+
+        entries = dict.fromkeys(member_ids, Decimal(0))
+        exits = entries.copy()
+        seen = {}
+        try:
+            for fill in self._latest_executions:
+                ref = fill.get("orderRef")
+                if ref != entry_ref and ref not in exit_members:
+                    continue
+                contract = fill["contract"]
+                if contract.get("secType") == "BAG":
+                    continue  # Parent execution is not an option position.
+                member = int(contract["conId"])
+                qty = Decimal(str(fill["quantity"]))
+                key = fill["execution_id_hash"]
+                if (not key or member not in member_ids or contract.get("secType") != "OPT"
+                        or (ref != entry_ref and exit_members[ref] != member)
+                        or not self._registered_fill(fill)):
+                    raise ValueError("unverified execution")
+                signed = qty if fill["side"] == "BUY" else -qty
+                identity = (ref, member, signed)
+                if key in seen:
+                    if seen[key] != identity:
+                        raise ValueError("conflicting execution identifier")
+                    continue
+                seen[key] = identity
+                totals = entries if ref == entry_ref else exits
+                totals[member] += signed
+            net = {i: entries[i] + exits[i] for i in member_ids}
+            if any(exits[i] and (entries[i] * exits[i] >= 0 or abs(exits[i]) > abs(entries[i]))
+                   for i in member_ids):
+                raise ValueError("unmatched exit")
+            def observed(rows, broker):
+                result = {}
+                for item in rows:
+                    i = int(item["contract"]["conId"] if broker else item["contract_id"])
+                    if i not in member_ids:
+                        continue
+                    if i in result:
+                        raise ValueError("duplicate position")
+                    result[i] = Decimal(str(item["position"] if broker else item["quantity"]))
+                return {i: result.get(i, Decimal(0)) for i in member_ids}
+            if observed(positions, False) != net or (
+                broker_positions is not None and observed(broker_positions, True) != net
+            ):
+                raise ValueError("broker and ledger positions disagree with executions")
+        except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
+            if projection.state != PhysicalCanaryState.UNCERTAIN:
+                transition(PhysicalCanaryState.UNCERTAIN, {
+                    "reason_code": "PHYSICAL_CANARY_LEG_EVIDENCE_UNRESOLVED", "detail": str(exc),
+                    "managed_leg_id": None,
+                })
+            return
+        # A one-shot begins account-flat. No new position action while orders are working.
+        if open_orders or not snapshot_reconciled:
+            if projection.state == PhysicalCanaryState.ACTIVE_MANAGEMENT and previous.get("managed_leg_id") is not None:
+                transition(projection.state, {"managed_leg_id": None})
+            return
+        quantities = {str(i): str(net[i]) for i in sorted(member_ids)}
+        open_members = [i for i in sorted(member_ids) if net[i]]
+        details = {"leg_net_quantities": quantities, "fill_count": len(seen),
+                   "entry_leg_quantities": {str(i): str(q) for i, q in entries.items()},
+                   "exit_leg_quantities": {str(i): str(q) for i, q in exits.items()}}
+        if open_members:
+            # Cover outstanding shorts before selling the protective long option.
+            details["managed_leg_id"] = next((i for i in open_members if net[i] < 0), open_members[0])
+            transition(PhysicalCanaryState.ACTIVE_MANAGEMENT, details)
+        elif all(entries.values()) and all(exits.values()) and seen:
+            details.update(managed_leg_id=None, net_quantity="0", broker_open_order_count=0)
+            if projection.state == PhysicalCanaryState.BROKER_BOUND:
+                transition(PhysicalCanaryState.ACTIVE_MANAGEMENT, details)
+            transition(PhysicalCanaryState.FLAT_RECONCILED, details)
+
     def _reconcile_physical_canary_lifecycle(
         self,
         *,
         open_orders: list[dict[str, Any]],
         positions: list[dict[str, Any]],
+        broker_positions: list[dict[str, Any]] | None = None,
+        account_orders: list[dict[str, Any]] | None = None,
+        snapshot_reconciled: bool = True,
     ) -> None:
         store = PhysicalCanaryStore(self.db)
         projection = store.active()
@@ -2570,7 +2672,13 @@ class AutonomousStateBuilder:
         if not isinstance(contract, dict):
             contract = {}
         contract_id = int(contract.get("conId") or 0)
-        if not order_ref or contract_id <= 0:
+        is_bag = contract.get("secType") == "BAG"
+        legs = contract.get("comboLegs") or []
+        try:
+            member_ids = {int(leg["conId"]) for leg in legs} if is_bag else {contract_id}
+        except (TypeError, KeyError, ValueError):
+            member_ids = set()
+        if not order_ref or not member_ids or min(member_ids) <= 0 or (is_bag and (len(member_ids) < 2 or len(member_ids) != len(legs))):
             if projection.state is not PhysicalCanaryState.UNCERTAIN:
                 store.append_transition(
                     projection.directive.canary_id,
@@ -2580,6 +2688,7 @@ class AutonomousStateBuilder:
                 )
             return
         canary_order_refs = {order_ref}
+        exit_members: dict[str, int] = {}
         result_rows = self.db.execute(
             "SELECT decision_cycle_id,payload_json,created_at_utc "
             "FROM trader_results WHERE accepted=1 ORDER BY created_at_utc",
@@ -2601,7 +2710,8 @@ class AutonomousStateBuilder:
                     and str(payload.get("decision") or "")
                     in {"CLOSE_POSITION", "REDUCE_POSITION"}
                     and int(position_action.get("contract_id") or 0)
-                    == contract_id
+                    in member_ids
+                    and (not is_bag or position_action.get("capital_sleeve") == projection.directive.capital_sleeve.value)
                 )
             except (json.JSONDecodeError, TypeError, ValueError):
                 continue
@@ -2610,10 +2720,17 @@ class AutonomousStateBuilder:
             registry_row = self.db.execute(
                 "SELECT 1 FROM experiment_order_registry "
                 "WHERE order_ref=? AND contract_id=? LIMIT 1",
-                (candidate_ref, contract_id),
+                (candidate_ref, int(position_action["contract_id"])),
             ).fetchone()
             if registry_row is not None:
                 canary_order_refs.add(candidate_ref)
+                exit_members[candidate_ref] = int(position_action["contract_id"])
+        if is_bag:
+            self._reconcile_canary_legs(
+                store, projection, order_ref, member_ids, exit_members, positions, broker_positions,
+                open_orders if account_orders is None else account_orders, snapshot_reconciled,
+            )
+            return
         matching_orders = [
             item
             for item in open_orders
@@ -2753,8 +2870,10 @@ class AutonomousStateBuilder:
             for item in ledger_state.positions
         ]
         self._reconcile_physical_canary_lifecycle(
-            open_orders=isolated_orders,
-            positions=isolated_positions,
+            open_orders=isolated_orders, positions=isolated_positions,
+            broker_positions=broker_positions["positions"],
+            account_orders=open_orders["open_orders"],
+            snapshot_reconciled=reconciliation.get("status") == "PASS",
         )
 
         kill_switch_state = self.kill_switch_store.current()

@@ -129,10 +129,17 @@ class WriterOwnedModelExecutionMechanics:
                 and sorted(leg_actions) == ["BUY", "SELL"]
             )
         if target is PhysicalCanaryCapabilityTarget.BAG_CREDIT_VERTICAL:
+            if action != "SELL" or len(legs) != 2 or sorted(leg_actions) != ["BUY", "SELL"]:
+                return False
+            first, second = legs
             return (
-                action == "SELL"
-                and len(legs) == 2
-                and sorted(leg_actions) == ["BUY", "SELL"]
+                first.symbol.upper() == second.symbol.upper() == proposal.symbol.upper()
+                and first.right in {"C", "P"} and first.right == second.right
+                and bool(first.expiry) and first.expiry == second.expiry
+                and first.ratio == second.ratio == 1
+                and first.strike is not None and second.strike is not None
+                and first.strike != second.strike and proposal.limit_price is not None
+                and 0 < proposal.limit_price < abs(first.strike - second.strike)
             )
         if target is PhysicalCanaryCapabilityTarget.BAG_CALENDAR:
             if (

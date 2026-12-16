@@ -2932,6 +2932,8 @@ class IBKRResearchToolbox:
         if len(expiries) > 1:
             return None, "MULTI_EXPIRY_SHORT_STRUCTURE_NOT_PROVEN_BOUNDED"
 
+        # SELL reverses every action in the BAG contract definition.
+        parent_sign = Decimal(-1 if action == "SELL" else 1)
         net_upper_slope = Decimal("0")
         strikes: list[Decimal] = []
         for leg in proposal.legs:
@@ -2939,7 +2941,7 @@ class IBKRResearchToolbox:
             ratio = Decimal(str(leg.ratio))
             leg_type = leg.sec_type.upper()
             if leg_type == "STK":
-                net_upper_slope += sign * ratio
+                net_upper_slope += parent_sign * sign * ratio
             elif leg_type == "OPT":
                 right = str(leg.right or "").upper()
                 if leg.strike is None or leg.strike < 0 or right not in {"C", "P"}:
@@ -2947,7 +2949,7 @@ class IBKRResearchToolbox:
                 strike = Decimal(str(leg.strike))
                 strikes.append(strike)
                 if right == "C":
-                    net_upper_slope += sign * ratio
+                    net_upper_slope += parent_sign * sign * ratio
             else:
                 return None, "UNVERIFIED_MULTI_LEG_INSTRUMENT"
 
@@ -2990,7 +2992,7 @@ class IBKRResearchToolbox:
                         else max(strike - underlying, Decimal("0"))
                     )
                     multiplier = Decimal("100")
-                pnl += sign * ratio * payoff * multiplier * overall_qty
+                pnl += parent_sign * sign * ratio * payoff * multiplier * overall_qty
             minimum_pnl = pnl if minimum_pnl is None else min(minimum_pnl, pnl)
 
         loss_floor = max(-(minimum_pnl or Decimal("0")), Decimal("0"))
