@@ -1370,6 +1370,19 @@ def _paper_selection_sleeves(bundle: TraderInputBundle) -> tuple[CapitalSleeve, 
     )
 
 
+def _scoped_comparison_final(
+    bundle: TraderInputBundle, history: Sequence[Mapping[str, Any]],
+    phase: DecisionPhaseContext, final_required: bool,
+) -> bool:
+    if not final_required or not _is_scoped_canary_entry(bundle) or phase.phase is not ResearchPhase.DISCOVERY:
+        return False
+    verified = {
+        (item["payload"].get("data") or {}).get("host_verified_fallback_family")
+        for item in history if item.get("type") == "research_result"
+    }
+    return REQUIRED_OPTION_FALLBACK_FAMILIES.issubset(verified)
+
+
 def _scoped_entry_probe(
     bundle: TraderInputBundle, history: Sequence[Mapping[str, Any]], phase: DecisionPhaseContext,
 ) -> AutonomousTradeProposal | None:
@@ -2144,14 +2157,19 @@ class CodexAutonomousCLIProvider:
             if paper_final and _paper_selection_sleeves(bundle) == (CapitalSleeve.CONTINUOUS_SLEEVE,)
             else None
         )
-        bounded_turn = exact_probe_only or paper_final
+        comparison_research = _is_scoped_canary_entry(bundle) and decision_phase.phase is ResearchPhase.FALLBACK_COMPARISON
+        comparison_final = _scoped_comparison_final(bundle, history, decision_phase, self._final_turn_required)
+        scoped_terminal = scoped_probe is not None or comparison_final
+        bounded_turn = exact_probe_only or paper_final or comparison_research or comparison_final
         with tempfile.TemporaryDirectory(prefix="codex-autonomous-trader-") as raw_dir:
             workdir = Path(raw_dir)
             schema_path = workdir / "autonomous_turn_schema.json"
             output_path = workdir / "autonomous_turn.json"
             schema = self.paper_exact_probe_schema() if exact_probe_only else self.strict_output_schema(
-                paper_final=paper_final, continuous_only=closed_regular is not None,
+                paper_final=paper_final or comparison_final, continuous_only=closed_regular is not None,
             )
+            if comparison_research:
+                schema = self._comparison_request_schema(schema)
             if paper_final:
                 version = decision_phase.method_version_sha256
                 schema["$defs"]["AutonomousTradeProposal"]["properties"]["method_version_sha256"] = (
@@ -2182,7 +2200,7 @@ class CodexAutonomousCLIProvider:
                 deduplicate_context=self.deduplicate_context,
                 canary_feedback_policy=feedback_policy,
             )
-            if scoped_probe is not None:
+            if scoped_terminal:
                 self._constrain_scoped_final_schema(schema, bundle, base_payload["paper_evidence_catalog"], feedback_policy)
             schema_path.write_text(json.dumps(schema, sort_keys=True), encoding="utf-8")
             if closed_regular is not None:
@@ -2192,9 +2210,9 @@ class CodexAutonomousCLIProvider:
                     "outstanding regular obligation from the ledger. Assess the full continuous case."
                 )
             repair_context: dict[str, Any] | None = None
-            maximum_repairs = 1 if flat_paper or scoped_probe is not None else 2
+            maximum_repairs = 1 if flat_paper or scoped_terminal or comparison_research else 2
             first_attempt_deadline = turn_deadline_monotonic
-            if scoped_probe is not None:
+            if scoped_terminal or comparison_research:
                 terminal_budget = self._remaining_turn_timeout(turn_deadline_monotonic)
                 first_attempt_deadline -= min(
                     SCOPED_CANARY_TERMINAL_REPAIR_RESERVE_SECONDS, terminal_budget / 3,
@@ -2235,7 +2253,7 @@ class CodexAutonomousCLIProvider:
                     payload = _fit_provider_prompt(payload)
                 completed = None
                 attempt_deadline = first_attempt_deadline if semantic_attempt == 0 else turn_deadline_monotonic
-                retry_delays = () if scoped_probe is not None else (1.0, 3.0)
+                retry_delays = () if scoped_terminal or comparison_research else (1.0, 3.0)
                 for attempt in range(len(retry_delays) + 1):
                     try:
                         completed = self._run_recorded_attempt(
@@ -2255,10 +2273,11 @@ class CodexAutonomousCLIProvider:
                         )
                     except subprocess.TimeoutExpired as exc:
                         self.last_failure_code = "TIMEOUT"
-                        if scoped_probe is not None and semantic_attempt < maximum_repairs:
+                        if (scoped_terminal or comparison_research) and semantic_attempt < maximum_repairs:
                             repair_context = {
                                 "attempt": semantic_attempt + 1,
                                 "maximum_attempts": maximum_repairs,
+                                "instruction": "Complete the current output contract within the remaining time.",
                                 "validation_errors": [{"type": "terminal_attempt_timeout",
                                                        "message": "The first attempt returned no usable final."}],
                             }
@@ -2304,7 +2323,7 @@ class CodexAutonomousCLIProvider:
                             or completed.returncode != 1 or attempt == len(retry_delays)):
                         raise RuntimeError("AUTONOMOUS_CODEX_PROVIDER_FAILED")
                     self._wait_before_retry(retry_delays[attempt], turn_deadline_monotonic)
-                if completed is None and scoped_probe is not None and repair_context is not None:
+                if completed is None and (scoped_terminal or comparison_research) and repair_context is not None:
                     continue
                 assert completed is not None
                 self.last_native_tool_events = self._native_tool_events(completed.stdout)
@@ -2312,11 +2331,14 @@ class CodexAutonomousCLIProvider:
                 scoped_wire_output: Any = None
                 try:
                     raw = json.loads(output_path.read_text(encoding="utf-8"))
-                    if scoped_probe is not None:
+                    if scoped_terminal:
                         scoped_wire_output = copy.deepcopy(raw)
                         if not isinstance(raw, dict):
                             raise ValueError("SCOPED_CANARY_FINAL_OBJECT_REQUIRED")
                         _expand_scoped_terminal_gaps(raw, bundle, base_payload["paper_evidence_catalog"], feedback_policy)
+                    if comparison_research:
+                        if not isinstance(raw, dict) or set(raw) != set(schema["properties"]) or raw.get("mode") != "RESEARCH":
+                            raise ValueError("OPTION_FALLBACK_RESEARCH_TURN_REQUIRED")
                     if exact_probe_only:
                         if not isinstance(raw, dict) or set(raw) != {
                             "research_request", "confidence", "reasoning_summary",
@@ -2370,7 +2392,7 @@ class CodexAutonomousCLIProvider:
                             "Preserve your independent research and trading judgment. Return a "
                             "complete replacement object that satisfies the output contract."
                         ),
-                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
+                        "invalid_output": scoped_wire_output if scoped_terminal else raw,
                         "validation_errors": errors,
                     }
                     continue
@@ -2398,7 +2420,7 @@ class CodexAutonomousCLIProvider:
                             "NO_TRADE with complete economic accountability. Do not request more "
                             "research and do not invent evidence, candidates, or estimates."
                         ),
-                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
+                        "invalid_output": scoped_wire_output if scoped_terminal else raw,
                         "validation_errors": [
                             {
                                 "location": ["mode"],
@@ -2485,7 +2507,7 @@ class CodexAutonomousCLIProvider:
                                 "remove that claim without changing your independent trading "
                                 "judgment. Return a complete replacement object."
                             ),
-                            "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
+                            "invalid_output": scoped_wire_output if scoped_terminal else raw,
                             "validation_errors": [
                                 {
                                     "location": ["economic_accountability"],
@@ -2508,7 +2530,7 @@ class CodexAutonomousCLIProvider:
                             "host provenance bindings exactly from continuity_contract. Do not "
                             "invent candidates or estimates. Return a complete replacement object."
                         ),
-                        "invalid_output": scoped_wire_output if scoped_probe is not None else raw,
+                        "invalid_output": scoped_wire_output if scoped_terminal else raw,
                         "validation_errors": contract_errors,
                     }
                     continue
@@ -3637,7 +3659,8 @@ class CodexAutonomousCLIProvider:
                     "the IBKR what-if and the final proposal. Keep the exact validated contract and order terms."
                 )
         scoped_final = _scoped_entry_probe(bundle, history, phase) is not None
-        if scoped_final:
+        comparison_final = _scoped_comparison_final(bundle, history, phase, final_turn_required)
+        if scoped_final or comparison_final:
             previous = payload["bundle"]["relevant_previous_immutable_decisions"]
             payload["bundle"]["relevant_previous_immutable_decisions"] = [
                 *(_prior_decision_receipt(item) for item in previous[:-1]), *previous[-1:],
@@ -3675,7 +3698,33 @@ class CodexAutonomousCLIProvider:
                 ),
                 "exact_proposal_reference": phase.proposal_sha256,
             })
-        compact = deduplicate_context or scoped_final
+        if _is_scoped_canary_entry(bundle) and phase.phase is ResearchPhase.FALLBACK_COMPARISON:
+            # A failed option what-if is evidence for research, never a validated order.
+            return _fit_provider_prompt({
+                "request": payload["request"], "directive": bundle.physical_canary_directive,
+                "failed_probe_id": phase.trigger_request_id,
+                "research_history": [item for item in payload["research_history"]
+                                     if (item.get("payload") or {}).get("request_id") == phase.trigger_request_id],
+                "toolbox": toolbox_manifest,
+                "output_contract": {"final_turn_required": False,
+                    "families": sorted(REQUIRED_OPTION_FALLBACK_FAMILIES),
+                    "instruction": "Use one RESEARCH batch with distinct, applicable queries covering every listed "
+                                   "family. Set phase FALLBACK_COMPARISON and supply the family on each request. "
+                                   "Choose instruments and queries. Use JSON object strings for arguments. "
+                                   "Results will be verified before the separate final economic assessment; "
+                                   "the authorized trade target remains the original canary."},
+            })
+        if comparison_final:
+            contract = payload["output_contract"]
+            contract.pop("exact_proposal_reference")
+            contract["final_turn_instruction"] = (
+                "Assess both sleeves using paper_evidence_catalog.assessment_contract. Use only matching positive "
+                "evidence for claims; a failed probe can document an acquisition attempt but cannot support entry. "
+                "Compare the observed alternatives with cash. Only the authorized instrument family may trade. "
+                "For a prior obligation use gap_kind PRIOR and its exact gap_id, for a new one use gap_kind NEW. "
+                "All economic, learning, evidence and continuity requirements remain in force."
+            )
+        compact = deduplicate_context or scoped_final or comparison_final
         return _fit_provider_prompt(deduplicate_model_context(payload) if compact else payload)
 
     @staticmethod
@@ -3806,6 +3855,21 @@ class CodexAutonomousCLIProvider:
                     properties["cash_baseline_assessment"]["enum"].remove("DOMINATES")
                 alternatives.append(variant)
         definitions["SleeveEconomicAccountability"] = {"anyOf": alternatives}
+
+    @staticmethod
+    def _comparison_request_schema(full: dict[str, Any]) -> dict[str, Any]:
+        # This phase can only collect observations. The next turn owns the economic decision.
+        fields = {k: full["properties"][k] for k in ("mode", "research_requests", "confidence", "reasoning_summary")}
+        fields["mode"] = {"type": "string", "enum": ["RESEARCH"]}
+        item = copy.deepcopy(full["$defs"]["ResearchRequest"])
+        item["properties"].update({
+            "tool": {"type": "string", "enum": sorted(tool.value for tool in OPTION_FALLBACK_RESEARCH_TOOLS)},
+            "phase": {"type": "string", "enum": [ResearchPhase.FALLBACK_COMPARISON.value]},
+            "fallback_family": {"type": "string", "enum": sorted(REQUIRED_OPTION_FALLBACK_FAMILIES)},
+        })
+        fields["research_requests"] = {"type": "array", "items": item,
+            "minItems": len(REQUIRED_OPTION_FALLBACK_FAMILIES), "maxItems": MAX_RESEARCH_REQUESTS_PER_TURN}
+        return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
     @staticmethod
     def paper_exact_probe_schema() -> dict[str, Any]:
@@ -4257,13 +4321,20 @@ class AutonomousResearchLoop:
             )
 
         exact_probe_used = False
-        round_limit = self.max_rounds + int(paper_selection_active)
+        scoped_canary = _is_scoped_canary_entry(bundle)
+        comparison_at_limit = False
+        round_limit = self.max_rounds + int(paper_selection_active or scoped_canary)
         for round_index in range(1, round_limit + 1):
-            if round_index > self.max_rounds and not exact_probe_used:
+            if round_index > self.max_rounds and not (exact_probe_used or comparison_at_limit):
                 break
             phase_before_turn = decision_phase_from_history(
                 history, require_full_fallback=not paper_selection_active,
             )
+            comparison_turn = scoped_canary and phase_before_turn.phase is ResearchPhase.FALLBACK_COMPARISON
+            if comparison_at_limit and comparison_turn:
+                return self._blocked(history, telemetry, round_index - 1, "OPTION_FALLBACK_COMPARISON_REQUIRED")
+            comparison_terminal = comparison_at_limit and round_index > self.max_rounds
+            comparison_at_limit = comparison_turn and round_index == self.max_rounds
             now = time.monotonic()
             discovery = phase_before_turn.phase is ResearchPhase.DISCOVERY
             exact_probe_only = (
@@ -4283,6 +4354,8 @@ class AutonomousResearchLoop:
                         history, telemetry, round_index - 1, "PAPER_EXACT_PROBE_BUDGET_EXHAUSTED",
                     )
             if remaining_seconds <= 0:
+                if scoped_canary and (comparison_turn or round_index > self.max_rounds):
+                    return self._blocked(history, telemetry, round_index - 1, "CANARY_COMPARISON_DEADLINE_EXCEEDED")
                 if terminal_entry:
                     return self._blocked(
                         history, telemetry, round_index - 1, "FAST_ACTIVATION_DEADLINE_EXCEEDED",
@@ -4313,7 +4386,10 @@ class AutonomousResearchLoop:
             )
             if callable(timeout_setter):
                 turn_budget = remaining_seconds
-                if discovery and not terminal_entry:
+                if comparison_turn:
+                    # Reserve time within the original invocation for the terminal assessment.
+                    turn_budget -= min(SCOPED_CANARY_TERMINAL_REPAIR_RESERVE_SECONDS, turn_budget / 2)
+                if discovery and not terminal_entry and not comparison_terminal:
                     turn_budget = min(
                         turn_budget, DISCOVERY_TURN_TIMEOUT_SECONDS
                     )
@@ -4330,7 +4406,7 @@ class AutonomousResearchLoop:
                 self.provider, "set_final_turn_required", None
             )
             if callable(final_turn_setter):
-                final_turn_setter(terminal_entry or (round_index >= self.max_rounds and not exact_probe_only))
+                final_turn_setter(terminal_entry or (round_index >= self.max_rounds and not exact_probe_only and not comparison_turn))
             activation_only_setter = getattr(self.provider, "set_paper_activation_only", None)
             if callable(activation_only_setter):
                 activation_only_setter(exact_probe_only)
@@ -4339,6 +4415,8 @@ class AutonomousResearchLoop:
                     request, bundle, history, manifest
                 )
             except TimeoutError:
+                if scoped_canary and (comparison_turn or round_index > self.max_rounds):
+                    return self._blocked(history, telemetry, round_index - 1, "CANARY_COMPARISON_DEADLINE_EXCEEDED")
                 if terminal_entry or phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION:
                     append_activation_completion("DEADLINE_EXCEEDED")
                     return self._blocked(
@@ -4364,6 +4442,8 @@ class AutonomousResearchLoop:
                 "type": "model_turn",
                 "payload": turn.model_dump(mode="json"),
             })
+            if (comparison_turn or comparison_terminal) and time.monotonic() >= deadline_monotonic:
+                return self._blocked(history, telemetry, round_index, "CANARY_COMPARISON_DEADLINE_EXCEEDED")
             if (
                 (terminal_entry or phase_before_turn.phase is ResearchPhase.FAST_ACTIVATION)
                 and activation_deadline_exceeded()

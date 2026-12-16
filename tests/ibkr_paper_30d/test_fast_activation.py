@@ -876,3 +876,71 @@ def test_direct_canary_final_uses_the_broker_verified_identity_and_terminal_cont
         assert decision_phase_from_history(changed).proposal_sha256 == sha256_json(submitted)
         rejected = CodexAutonomousCLIProvider._prompt_payload(_request(bundle), bundle, changed, [])
         assert "exact_proposal_reference" not in rejected["output_contract"]
+
+def test_pending_canary_can_compare_on_last_research_round_before_terminal_assessment():
+    bundle = _bundle().model_copy(update={"physical_canary_directive": {
+        "canary_id": "credit-replay", "state": "REQUESTED",
+        "purpose": "TECHNICAL_E2E_VALIDATION", "management_only": False,
+        "capital_sleeve": "REGULAR_SLEEVE", "capability_target": "BAG_CREDIT_VERTICAL",
+    }})
+    provider = _OptionFailureProvider(compare_fallback=True)
+    terminal_flags = []
+    provider.set_final_turn_required = terminal_flags.append
+    toolbox = _Toolbox(feasible=False)
+    outcome = AutonomousResearchLoop(provider, toolbox, max_rounds=2).run(_request(bundle), bundle)
+    assert terminal_flags == [False, False, True]
+    assert outcome.accepted and outcome.decision.value == "NO_TRADE"
+    assert len(toolbox.requests) == 6
+
+def test_canary_comparison_timeout_is_terminal_without_fake_economic_decision():
+    bundle = _bundle().model_copy(update={"physical_canary_directive": {
+        "state": "REQUESTED", "purpose": "TECHNICAL_E2E_VALIDATION",
+        "management_only": False, "capital_sleeve": "REGULAR_SLEEVE",
+    }})
+
+    class TimedComparison(_OptionFailureProvider):
+        def next_turn(self, request, bundle, history, toolbox_manifest):
+            if history:
+                raise TimeoutError("comparison provider timeout")
+            return super().next_turn(request, bundle, history, toolbox_manifest)
+
+    toolbox = _Toolbox(feasible=False)
+    outcome = AutonomousResearchLoop(TimedComparison(compare_fallback=True), toolbox, max_rounds=2).run(
+        _request(bundle), bundle,
+    )
+    assert not outcome.accepted and outcome.proposal is None
+    assert outcome.reason_codes == ("CANARY_COMPARISON_DEADLINE_EXCEEDED",)
+    assert len(toolbox.requests) == 1
+    assert any(item["type"] == "research_result" for item in outcome.transcript)
+
+
+def test_scoped_comparison_wire_schema_exposes_only_research_and_all_five_families():
+    provider = research.CodexAutonomousCLIProvider
+    schema = provider._comparison_request_schema(provider.strict_output_schema())
+    fields = schema["properties"]
+    assert set(fields) == {"mode", "research_requests", "confidence", "reasoning_summary"}
+    assert fields["mode"]["enum"] == ["RESEARCH"]
+    item = fields["research_requests"]["items"]["properties"]
+    assert item["phase"]["enum"] == ["FALLBACK_COMPARISON"]
+    assert set(item["fallback_family"]["enum"]) == research.REQUIRED_OPTION_FALLBACK_FAMILIES
+    assert "ACCOUNT_STATE" not in item["tool"]["enum"]
+
+def test_scoped_canary_late_terminal_assessment_is_rejected(monkeypatch):
+    bundle = _bundle().model_copy(update={"physical_canary_directive": {
+        "state": "REQUESTED", "purpose": "TECHNICAL_E2E_VALIDATION",
+        "management_only": False, "capital_sleeve": "REGULAR_SLEEVE",
+    }})
+    clock = [0.0]
+    monkeypatch.setattr(research.time, "monotonic", lambda: clock[0])
+
+    class LateTerminal(_OptionFailureProvider):
+        def next_turn(self, request, bundle, history, toolbox_manifest):
+            turn = super().next_turn(request, bundle, history, toolbox_manifest)
+            if turn.mode is AutonomousTurnMode.FINAL:
+                clock[0] += request.timeout_seconds + 1
+            return turn
+
+    result = AutonomousResearchLoop(LateTerminal(compare_fallback=True), _Toolbox(feasible=False),
+                                    max_rounds=2).run(_request(bundle), bundle)
+    assert not result.accepted and result.proposal is None
+    assert result.reason_codes == ("CANARY_COMPARISON_DEADLINE_EXCEEDED",)
