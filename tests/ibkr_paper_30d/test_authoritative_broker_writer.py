@@ -1713,3 +1713,54 @@ def test_continuity_writer_blocks_same_quarantined_contract_with_different_order
         }
     ) == ()
 
+
+
+def test_writer_thread_reads_fresh_service_controls_from_its_own_connection(tmp_path):
+    from ibkr_paper_30d.autonomous_service import AutonomousExperimentService
+    from ibkr_paper_30d.continuity_schema import install_continuity_schema_v4
+    from ibkr_paper_30d.day1_launch import _bind_writer_runtime_safety_checks
+    from ibkr_paper_30d.experiment_control import KillSwitchStore, OwnerAuthorizationStore
+    from ibkr_paper_30d.production_continuity_runtime import _LazyProductionModelEngine
+    from ibkr_paper_30d.successor_schema import install_successor_schema_v2
+
+    path = tmp_path / "writer.sqlite3"
+    engine = _LazyProductionModelEngine(db_path=path, toolbox=object())
+    checked = []
+
+    def check_on_writer(broker, request, authority_context, final_write_authority_check=None):
+        mechanics = engine._load().mechanics
+        assert threading.current_thread().name == "ibkr-authoritative-broker-writer"
+        reasons = mechanics._fresh_safety_reasons("NEW_TRADE")
+        immediate = mechanics._operator_control_reasons()
+        checked.append((reasons, immediate))
+        return PaperExecutionResult(not (reasons or immediate), "CHECKED", reasons + immediate, {}, {})
+
+    engine.execute = check_on_writer
+    with Database.open(path) as db:
+        install_successor_schema_v2(db)
+        install_continuity_schema_v4(db)
+        service = AutonomousExperimentService.__new__(AutonomousExperimentService)
+        service.db = db
+        service.clock = SimpleNamespace(epoch_id=None, event_sha256="a" * 64, snapshot=lambda now: {})
+        service.broker_now = lambda: datetime.now(timezone.utc)
+        service.kill_switch = KillSwitchStore(db)
+        service.owner_authorization = OwnerAuthorizationStore(db)
+        service.runtime_auditor_gate = SimpleNamespace(evaluate=lambda: {"gate_status": "PASS"})
+        service.runtime_market_gate = SimpleNamespace(evaluate=lambda decision: {"gate_status": "PASS"})
+        service._watchdog_started = False
+        service.kill_switch.set("KILL_SWITCH_CLEAR", reason="fixture")
+        service.owner_authorization.set("AUTHORIZED", clock_event_sha256=service.clock.event_sha256, reason="fixture")
+        coordinator, writer, factory = _start_writer(model_execution_engine=engine)
+        try:
+            _bind_writer_runtime_safety_checks(writer, service)
+            coordinator.submit(_model_request(1, ModelExecutionOperation.NEW_TRADE)).result(10)
+            assert checked == [((), ())]
+            service.kill_switch.set("KILL_SWITCH_TRIGGERED", reason="fixture")
+            service.owner_authorization.set("REVOKED", clock_event_sha256=service.clock.event_sha256, reason="fixture")
+            coordinator.submit(_model_request(2, ModelExecutionOperation.NEW_TRADE)).result(10)
+            assert checked[-1] == (
+                ("KILL_SWITCH_TRIGGERED_FRESH", "OWNER_AUTHORIZATION_REQUIRED_FRESH"),
+                ("KILL_SWITCH_TRIGGERED_IMMEDIATE", "OWNER_AUTHORIZATION_REQUIRED_IMMEDIATE"),
+            )
+        finally:
+            assert writer.stop(5)

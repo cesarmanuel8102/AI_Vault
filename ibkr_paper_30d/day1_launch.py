@@ -2823,9 +2823,16 @@ def _bind_writer_runtime_safety_checks(writer: Any, service: Any) -> None:
     operator = getattr(service, "_fresh_operator_controls", None)
     if not callable(bind) or not callable(fresh) or not callable(operator):
         raise LaunchError("WRITER_RUNTIME_SAFETY_BINDING_UNAVAILABLE")
+    def writer_database() -> Database:
+        # The lazy engine opens this connection on the broker writer thread.
+        db = engine.db
+        if not isinstance(db, Database):
+            raise LaunchError("WRITER_DATABASE_UNAVAILABLE")
+        return db
+
     bind(
-        fresh_safety_check=fresh,
-        operator_control_check=operator,
+        fresh_safety_check=lambda scope: fresh(scope, db=writer_database()),
+        operator_control_check=lambda: operator(db=writer_database()),
     )
 
 

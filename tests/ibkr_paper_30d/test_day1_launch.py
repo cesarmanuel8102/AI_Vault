@@ -3339,7 +3339,7 @@ def test_day1_launch_binds_writer_safety_checks_to_constructed_service() -> None
     service._fresh_execution_safety.return_value = ("FRESH_BLOCK",)
     service._fresh_operator_controls.return_value = ("OPERATOR_BLOCK",)
     writer = Mock()
-    writer.model_execution_engine = Mock()
+    writer.model_execution_engine = Mock(db=Mock(spec=Database))
 
     _bind_writer_runtime_safety_checks(writer, service)
 

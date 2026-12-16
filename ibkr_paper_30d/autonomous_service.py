@@ -486,10 +486,11 @@ class AutonomousExperimentService:
             if self.critical_alert_reporter is not None:
                 self.critical_alert_reporter("CONTINUITY_WATCHDOG_SHUTDOWN_TIMEOUT")
 
-    def _owner_authorization_is_current(self) -> bool:
+    def _owner_authorization_is_current(self, db: Database | None = None) -> bool:
         if self.clock.epoch_id is None:
+            owner = self.owner_authorization if db is None else OwnerAuthorizationStore(db)
             return (
-                self.owner_authorization.current(
+                owner.current(
                     clock_event_sha256=self.clock.event_sha256
                 )
                 == "AUTHORIZED"
@@ -500,11 +501,12 @@ class AutonomousExperimentService:
         ):
             return False
         try:
-            current = self.epoch_store.current()
+            epochs = self.epoch_store if db is None else ExperimentEpochStore(db)
+            current = epochs.current()
             if current is None or current.epoch_id != self.clock.epoch_id:
                 return False
             validate_successor_authorization_record(
-                db=self.db,
+                db=self.db if db is None else db,
                 epoch_id=self.clock.epoch_id,
                 definition_sha256=current.definition_sha256,
                 expected_actor_sid=self.successor_owner_sid,
@@ -531,8 +533,13 @@ class AutonomousExperimentService:
             raise AutonomousServiceError("broker server time invalid")
         return parsed.astimezone(timezone.utc)
 
+    def _current_operator_controls(self, db: Database | None) -> tuple[str, bool]:
+        if db is None:
+            return self.kill_switch.current(), self._owner_authorization_is_current()
+        return KillSwitchStore(db).current(), self._owner_authorization_is_current(db)
+
     def _fresh_execution_safety(
-        self, scope: str, *, include_market_gate: bool = True
+        self, scope: str, *, include_market_gate: bool = True, db: Database | None = None
     ) -> tuple[str, ...]:
         reasons: list[str] = []
         try:
@@ -549,9 +556,10 @@ class AutonomousExperimentService:
             reasons.append("EXPERIMENT_NOT_STARTED_FRESH")
         if clock_snapshot.get("expired"):
             reasons.append("EXPERIMENT_EXPIRED_FRESH")
-        if self.kill_switch.current() != "KILL_SWITCH_CLEAR":
+        kill_state, authorized = self._current_operator_controls(db)
+        if kill_state != "KILL_SWITCH_CLEAR":
             reasons.append("KILL_SWITCH_TRIGGERED_FRESH")
-        if not self._owner_authorization_is_current():
+        if not authorized:
             reasons.append("OWNER_AUTHORIZATION_REQUIRED_FRESH")
         auditor = self.runtime_auditor_gate.evaluate()
         if auditor.get("gate_status") != "PASS":
@@ -580,7 +588,7 @@ class AutonomousExperimentService:
                 reasons.append("CONTINUITY_WATCHDOG_UNHEALTHY")
                 if not self._watchdog_alert_active:
                     _append_alert(
-                        self.db,
+                        self.db if db is None else db,
                         "CONTINUITY_WATCHDOG_HEALTH_FAILURE",
                         {"reason_codes": ["CONTINUITY_WATCHDOG_UNHEALTHY"]},
                     )
@@ -592,19 +600,20 @@ class AutonomousExperimentService:
                     self._watchdog_alert_active = True
             elif self._watchdog_alert_active:
                 _append_alert(
-                    self.db,
+                    self.db if db is None else db,
                     "CONTINUITY_WATCHDOG_HEALTH_RECOVERED",
                     {"reason_codes": []},
                 )
                 self._watchdog_alert_active = False
         return tuple(dict.fromkeys(reasons))
 
-    def _fresh_operator_controls(self) -> tuple[str, ...]:
+    def _fresh_operator_controls(self, *, db: Database | None = None) -> tuple[str, ...]:
         """DB-only controls checked immediately before broker transmission."""
         reasons: list[str] = []
-        if self.kill_switch.current() != "KILL_SWITCH_CLEAR":
+        kill_state, authorized = self._current_operator_controls(db)
+        if kill_state != "KILL_SWITCH_CLEAR":
             reasons.append("KILL_SWITCH_TRIGGERED_IMMEDIATE")
-        if not self._owner_authorization_is_current():
+        if not authorized:
             reasons.append("OWNER_AUTHORIZATION_REQUIRED_IMMEDIATE")
         return tuple(reasons)
 
