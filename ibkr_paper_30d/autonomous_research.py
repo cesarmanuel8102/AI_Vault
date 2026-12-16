@@ -3633,7 +3633,8 @@ class CodexAutonomousCLIProvider:
                 payload["technical_e2e_canary"]["credit_order_convention"] = (
                     "Use the supported SELL BAG representation with a positive credit limit. "
                     "Account for the overall SELL direction when defining the contract leg actions. "
-                    "Keep the exact validated contract and order terms in the final proposal."
+                    "For this credit-vertical canary use time_in_force DAY on the limit order in both "
+                    "the IBKR what-if and the final proposal. Keep the exact validated contract and order terms."
                 )
         scoped_final = _scoped_entry_probe(bundle, history, phase) is not None
         if scoped_final:

@@ -1070,6 +1070,8 @@ def test_combo_canary_prioritizes_quote_and_what_if_before_the_final_turn():
     assert "technical_e2e_canary" not in ordinary_payload
     assert ordinary_payload["output_contract"] == canary_payload["output_contract"]
     plan = canary_payload["technical_e2e_canary"]["bounded_research_plan"]
+    terms = canary_payload["technical_e2e_canary"]["credit_order_convention"]
+    assert "time_in_force DAY" in terms and "exact validated" in terms
     assert "OPTION_CHAIN" in plan[0]
     assert "QUOTE" in plan[1] and "qualifies" in plan[1]
     assert "BROKER_FEASIBILITY" in plan[2] and "before the final turn" in plan[2]
