@@ -416,3 +416,33 @@ Etapas del brazo shadow (pre-registradas, implementadas como gates en
 *Preparado el 2026-12-17 durante la ausencia de tokens de Codex, con
 autorización de Csar de implementar en el repo. Al volver: verifica,
 corrige lo que el código contradiga y sigue por §7.*
+
+## 10. Commits de esta rama (añadido por el coordinador, 2026-12-17)
+
+Base: `ec15779b` (punta de `codex/day1-paper-gap-followup`). En orden:
+
+1. `37ba79e3` docs(desafio): contexto completo para Codex y documentos de medición.
+2. `4c55c85f` feat(day1): señal pura COMBO_85_15_TSMOM según spec congelada v2.
+3. `2b4bab89` feat(day1): benchmarks congelados con gap/regret sin fabricar
+   (incluye `reporting.py` aceptando el gap calculado; sin datos sigue
+   `UNAVAILABLE_NOT_FABRICATED`).
+4. `f5e840f4` feat(day1): reporte diario de 4 categorías nunca sumadas.
+5. `21cd812d` feat(day1): cuarentena progresiva por factor de tamaño
+   (tras interfaz; `economic_feedback.py` vivo intacto, cableado pendiente).
+6. `a66539e4` feat(day1): reconocimiento generalizado y protección de salida
+   autónoma (lógica pura + dobles; ensayo físico en Windows pendiente).
+7. `f2183a26` feat(day1): registro shadow pareado determinista vs LLM.
+8. Commit de manifiesto: `IMMUTABLE_EXECUTION_KERNEL_MANIFEST.json`
+   regenerado con la CLI de `kernel_manifest.py` porque `reporting.py`
+   (raíz del kernel) cambió; los módulos nuevos no están importados por
+   ninguna raíz y por eso no entran en el cierre (109 archivos, igual que
+   la base). Si al cablearlos pasan a ser dependencia de una raíz,
+   regenerar el manifiesto en el mismo cambio y recertificar en Windows.
+
+Tests de lo nuevo: 305 passed (292 nuevos + 13 de reporting), cobertura
+97–100 % por módulo nuevo (99 % total). Suite completa en Linux antes de
+los cambios: 2.970 passed / 176 failed / 196 skipped, con 7 archivos
+Windows-only no coleccionables (`pywintypes`/`win32ts`); los fallos son
+preexistentes del entorno Linux y la lista quedó registrada por el
+coordinador fuera del repo. Nada de esto está desplegado ni validado en
+el Windows de Csar.
