@@ -567,11 +567,75 @@ class AutonomousStateBuilder:
             and cumulative_quantity <= issued_quantity
         )
 
+    def _covered_bag_summaries(self, rows: list[dict[str, Any]]) -> set[str]:
+        """Remove a BAG aggregate only when its registered option executions explain it."""
+        covered = set()
+        parent_refs = {f.get("orderRef") for f in rows if (f.get("contract") or {}).get("secType") == "BAG"}
+        for ref in parent_refs:
+            if not str(ref or "").startswith(f"{EXPERIMENT_ORDER_PREFIX}-"):
+                continue
+            group = [f for f in rows if f.get("orderRef") == ref]
+            bound = self.db.execute(
+                "SELECT payload_json,payload_sha256 FROM experiment_order_registry "
+                "WHERE order_ref=? ORDER BY sequence DESC", (ref,)
+            ).fetchall()
+            anchors = []
+            for raw, digest in bound:
+                try:
+                    payload = json.loads(raw)
+                except (TypeError, ValueError):
+                    break
+                if not isinstance(payload, dict) or sha256_json(payload) != digest:
+                    break
+                anchors.append(payload)
+            if len(anchors) != len(bound):
+                continue
+            anchor = next((a for a in anchors if a.get("lifecycle_event") == "BROKER_BOUND"
+                           and (a.get("contract") or {}).get("secType") == "BAG"), None)
+            if anchor is None:
+                continue
+            parents = [f for f in group if f["contract"].get("secType") == "BAG"]
+            children = [f for f in group if f not in parents]
+            ids = {f.get("execution_id_hash") for f in group}
+            if not all(ids) or len(ids) != len(group) or not children:
+                continue
+            if not all(self._registered_fill(f) for f in children):
+                continue
+            if not all(
+                f.get("permId") == anchor["perm_id"] > 0
+                and f.get("orderId") == anchor["ibkr_order_id"]
+                and f.get("clientId") == anchor["execution_client_id"]
+                and f.get("account") == anchor["account"] and f.get("side") == anchor["action"]
+                and f["contract"].get("conId") == anchor["contract_id"] > 0
+                for f in parents
+            ):
+                continue
+            qty = sum(Decimal(str(f["quantity"])) for f in parents)
+            if not (0 < qty <= Decimal(str(anchor["quantity"]))):
+                continue
+            observed = {}
+            for f in children:
+                key = f["contract"]["conId"]
+                observed[key] = observed.get(key, Decimal(0)) + Decimal(str(f["quantity"]))
+            expected = {leg["conId"]: qty * Decimal(str(leg["ratio"])) for leg in anchor["contract"]["comboLegs"]}
+            if expected != observed:
+                continue
+            parent_fee = sum(Decimal(str(f.get("commission") or 0)) for f in parents)
+            if parent_fee and (any(f.get("commission") in (None, "") for f in children)
+                               or parent_fee != sum(Decimal(str(f["commission"])) for f in children)):
+                continue
+            covered.update(f["execution_id_hash"] for f in parents)
+        return covered
+
     def _sync_executions(self) -> list[str]:
         executions = self._tool(ResearchTool.EXECUTIONS)
-        self._latest_executions = list(executions.get("executions", []) or [])
+        rows = list(executions.get("executions", []) or [])
+        summaries = self._covered_bag_summaries(rows)
+        if summaries:
+            self.ledger.classify_bag_summaries(summaries)
+        self._latest_executions = [f for f in rows if f.get("execution_id_hash") not in summaries]
         reasons: list[str] = []
-        for fill in executions.get("executions", []) or []:
+        for fill in self._latest_executions:
             order_ref = str(fill.get("orderRef") or "")
             if not order_ref.startswith("codex-ibkr-paper-30d-"):
                 continue
@@ -806,7 +870,7 @@ class AutonomousStateBuilder:
                 "commission": commission,
             }
         durable_reader = getattr(
-            self.sleeve_ledger_store, "durable_model_fill_executions", None
+            self.sleeve_ledger_store, "durable_broker_fill_executions", None
         )
         if callable(durable_reader):
             for durable in durable_reader():

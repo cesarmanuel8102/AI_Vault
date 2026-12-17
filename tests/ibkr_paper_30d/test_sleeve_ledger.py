@@ -622,3 +622,15 @@ def test_capital_contribution_is_idempotent_and_conflicts_fail_closed(tmp_path) 
             )
     finally:
         db.close()
+
+def test_assisted_exit_is_visible_only_in_broker_reconciliation(tmp_path):
+    db, store = _store(tmp_path)
+    with db:
+        store.bootstrap_continuous()
+        fill = {"contract_identity_sha256": "2"*64, "commission_usd": "0.6051"}
+        store.append(CapitalSleeve.CONTINUOUS_SLEEVE, "OWNER_ASSISTED_EXIT_IMPORTED",
+                     {"execution_id_sha256": "1"*64, "fill": fill})
+        assert not store.durable_model_fill_executions()
+        assert store.durable_broker_fill_executions() == (
+            {"execution_id_hash": "1"*64, "contract_identity_sha256": "2"*64, "commission": "0.6051"},
+        )

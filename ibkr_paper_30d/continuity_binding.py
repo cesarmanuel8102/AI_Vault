@@ -383,6 +383,10 @@ class ContinuityBindingService:
         if plan.predecessor_plan_sha256 is not None:
             raise ContinuityBindingError("NEW_PROPOSAL_PREDECESSOR_FORBIDDEN")
         perm_id = self._validate_snapshot(pending, snapshot)
+        bound_contract = pending.contract_identity
+        if bound_contract.get("secType") == "BAG":
+            # Keep the validated pre-send leg ordering for ledger attribution.
+            bound_contract = {**bound_contract, "conId": snapshot["contract"]["conId"]}
         registry_payload = {
             "schema": "EXPERIMENT_ORDER_REGISTRY_V3",
             "lifecycle_event": "BROKER_BOUND",
@@ -394,12 +398,12 @@ class ContinuityBindingService:
             "client_order_id": pending.client_order_id,
             "perm_id": perm_id,
             "ibkr_order_id": pending.client_order_id,
-            "contract_id": int(pending.contract_identity.get("conId") or 0),
+            "contract_id": int(bound_contract.get("conId") or 0),
             "action": pending.action,
             "quantity": pending.quantity,
             "execution_client_id": plan.order_binding.execution_client_id,
             "account": pending.account,
-            "contract": pending.contract_identity,
+            "contract": bound_contract,
             "order_type": pending.order_type,
             "routing": pending.routing,
             "created_at_utc": utc_now(),

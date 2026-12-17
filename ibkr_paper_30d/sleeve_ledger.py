@@ -971,6 +971,13 @@ class SleeveLedgerStore:
 
     def durable_model_fill_executions(self) -> tuple[dict[str, str], ...]:
         """Return verified model fills for reconciliation after broker expiry."""
+        return self._durable_fill_executions({"MODEL_FILL_IMPORTED"})
+
+    def durable_broker_fill_executions(self) -> tuple[dict[str, str], ...]:
+        """Include evidenced owner-assisted exits in the broker accounting view."""
+        return self._durable_fill_executions({"MODEL_FILL_IMPORTED", "OWNER_ASSISTED_EXIT_IMPORTED"})
+
+    def _durable_fill_executions(self, event_types: set[str]) -> tuple[dict[str, str], ...]:
 
         events = self._events()
         adjusted_commissions = {
@@ -982,7 +989,7 @@ class SleeveLedgerStore:
         }
         executions: list[dict[str, str]] = []
         for event in events:
-            if event["event_type"] != "MODEL_FILL_IMPORTED":
+            if event["event_type"] not in event_types:
                 continue
             fill = event.get("fill") or {}
             execution_id = str(event.get("execution_id_sha256") or "")

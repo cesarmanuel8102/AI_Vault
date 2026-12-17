@@ -250,3 +250,17 @@ def test_missing_exec_id_then_real_exec_id_does_not_double_count(tmp_path):
         assert state.fees == Decimal("1.00")
         assert len(state.positions) == 1
         assert state.positions[0].quantity == Decimal("1")
+
+def test_verified_combo_aggregate_stays_in_history_without_creating_inventory(tmp_path):
+    with Database.open(tmp_path / "aggregate.sqlite3") as db:
+        ledger = AutonomousExperimentLedger(db)
+        parent = fill("parent", "SELL", "0.16", con_id=28812380, sec_type="BAG", multiplier="1", commission=None)
+        ledger.record_fill(parent)
+        first = fill("short", "SELL", "5.16", con_id=901, commission="0.60")
+        second = fill("long", "BUY", "5", con_id=902, commission="0.59")
+        ledger.record_execution_result({"order":{"fills":[parent, first, second]}})
+        ledger.classify_bag_summaries({"parent"})
+        ledger.classify_bag_summaries({"parent"})
+        assert [f["execution_id_hash"] for f in ledger.canonical_fill_events()] == ["short","long"]
+        assert ledger.project().cash == Decimal("514.81")
+        assert len([e for e in ledger._events()[0] if e["event_type"]=="BAG_SUMMARY_CLASSIFIED"]) == 1

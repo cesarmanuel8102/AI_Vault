@@ -821,3 +821,18 @@ def test_v4_equity_selection_fails_closed_without_a_sleeve_binding():
 
     with pytest.raises(ValueError, match="V4_SLEEVE_BINDING_REQUIRED"):
         subject._capital_equity(bundle, None)
+
+@pytest.mark.parametrize("other_order", [False, True])
+def test_execution_fee_from_session_cache_requires_same_fill(other_order):
+    from copy import deepcopy
+    broker = FakeExecutionsIB(commission=0, currency="")
+    cached = deepcopy(broker.fill)
+    if other_order:
+        cached.execution.orderId += 1
+    cached.commissionReport.currency = "USD"
+    cached.commissionReport.commission = 0.6051
+    broker.fills = lambda: [cached]
+    subject = IBKRResearchToolbox(expected_account_hash=expected_identity_hash("DU1234567"))
+    subject._connect = lambda: broker
+    result = subject._executions({})
+    assert result["executions"][0]["commission"] == (None if other_order else "0.6051")

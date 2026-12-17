@@ -309,8 +309,31 @@ class AutonomousExperimentLedger:
         order = order or {}
         ids: list[str] = []
         for fill in order.get("fills", []) or []:
-            ids.append(self.record_fill(fill))
+            if (fill.get("contract") or {}).get("secType", fill.get("sec_type")) != "BAG":
+                ids.append(self.record_fill(fill))
         return ids
+
+    def classify_bag_summaries(self, verified_ids: set[str]) -> None:
+        """Annotate legacy BAG fills whose economic legs were verified separately."""
+        if not verified_ids:
+            return
+        events, reasons = self._events()
+        if reasons:
+            raise RuntimeError("AUTONOMOUS_LEDGER_INTEGRITY_ERROR")
+        classified = {e["execution_id_hash"] for e in events if e["event_type"] == "BAG_SUMMARY_CLASSIFIED"}
+        for e in events:
+            key = e.get("execution_id_hash")
+            if (e["event_type"] == "BROKER_FILL" and e.get("sec_type") == "BAG"
+                    and key in verified_ids and key not in classified):
+                self.append("BAG_SUMMARY_CLASSIFIED", {"execution_id_hash": key, "orderRef": e["orderRef"]})
+                classified.add(key)
+
+    @staticmethod
+    def _economic_events(events):
+        classified = {e["execution_id_hash"] for e in events if e["event_type"] == "BAG_SUMMARY_CLASSIFIED"}
+        summaries = {e["execution_id_hash"] for e in events if e["event_type"] == "BROKER_FILL"
+                     and e.get("sec_type") == "BAG" and e["execution_id_hash"] in classified}
+        return [e for e in events if e.get("execution_id_hash") not in summaries]
 
     def canonical_fill_events(self) -> list[dict[str, Any]]:
         """Return verified fills with effective fees, in original execution order.
@@ -325,7 +348,7 @@ class AutonomousExperimentLedger:
                 "AUTONOMOUS_LEDGER_INTEGRITY_ERROR:"
                 + ",".join(integrity_reasons)
             )
-        return effective_broker_fills(events)
+        return effective_broker_fills(self._economic_events(events))
 
     def project(self) -> ExperimentLedgerState:
         cash = self.allocation
@@ -344,7 +367,7 @@ class AutonomousExperimentLedger:
 
         events, integrity_reasons = self._events()
         reasons.extend(integrity_reasons)
-        for event, fee_delta in broker_events_with_fee_deltas(events):
+        for event, fee_delta in broker_events_with_fee_deltas(self._economic_events(events)):
             event_type = event.get("event_type")
             if event_type == "BROKER_FILL":
                 contract_id = int(event.get("contract_id") or 0)

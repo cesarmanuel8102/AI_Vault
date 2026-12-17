@@ -526,6 +526,73 @@ class WriterOwnedModelExecutionMechanics:
         ):
             return self.execute_position_action(action, bundle, decision)
 
+    def _completed_bag_trade(self, reader, trade, submitted_identity, order_ref):
+        """A filled combo can disappear before the first open-order readback.
+
+        Completed orders identify its legs and permanent ID. Parent executions
+        independently identify the original API order, client and filled size.
+        IBKR may zero the API IDs and totalQuantity on the completed order.
+        """
+        order = trade.order
+        matches = [
+            t for t in reader.reqCompletedOrders(apiOnly=True)
+            if t.order.orderRef == order_ref
+        ]
+        if len(matches) != 1:
+            return None
+        completed = matches[0]
+        snapshot = canonical_open_order(completed)
+        contract = snapshot["contract"]
+        quantity = Decimal(str(order.totalQuantity))
+        perm_id = snapshot["permId"]
+        if not (
+            snapshot["status"] == "Filled" and perm_id > 0
+            and int(order.permId or 0) in (0, perm_id)
+            and snapshot["account"] == order.account
+            and snapshot["action"] == order.action
+            and snapshot["orderType"] == order.orderType
+            and snapshot["orderId"] in (0, order.orderId)
+            and snapshot["clientId"] in (0, self.execution_client_id)
+            and Decimal(snapshot["totalQuantity"]) in (0, quantity)
+            and Decimal(str(completed.order.filledQuantity)) == quantity > 0
+            and contract["conId"] > 0
+            and _contract_identity_matches(submitted_identity, contract, allow_zero_parent=True)
+        ):
+            return None
+        fills = [f for f in reader.reqExecutions() if f.execution.orderRef == order_ref]
+        if not fills or any(
+            f.execution.permId != perm_id or f.execution.clientId != self.execution_client_id
+            or f.execution.orderId != order.orderId or f.execution.acctNumber != order.account
+            for f in fills
+        ):
+            return None
+        parents = [f for f in fills if f.contract.secType == "BAG"]
+        ids = {f.execution.execId for f in parents}
+        if not parents or len(ids) != len(parents) or not all(ids):
+            return None
+        for f in parents:
+            e = f.execution
+            if (f.contract.conId != contract["conId"]
+                    or f.contract.symbol != contract["symbol"]
+                    or {"BOT": "BUY", "SLD": "SELL"}.get(e.side, e.side) != order.action
+                    or Decimal(str(e.shares)) <= 0):
+                return None
+        if sum(Decimal(str(f.execution.shares)) for f in parents) != quantity:
+            return None
+        last = max(parents, key=lambda f: f.execution.cumQty).execution
+        if Decimal(str(last.cumQty)) != quantity:
+            return None
+        result = copy.copy(completed)
+        result.order = copy.copy(order)
+        result.order.permId = perm_id
+        result.order.clientId = self.execution_client_id
+        result.orderStatus = copy.copy(completed.orderStatus)
+        result.orderStatus.filled = float(quantity)
+        result.orderStatus.remaining = 0
+        result.orderStatus.avgFillPrice = last.avgPrice
+        result.fills = fills
+        return result
+
     def _reconcile_post_send_trade(
         self,
         ib: Any,
@@ -604,6 +671,15 @@ class WriterOwnedModelExecutionMechanics:
                     return exact[0]
                 if len(exact) > 1:
                     break
+                if (needs_resolved_bag_identity and attempt in (0, 19)
+                        and callable(getattr(reader, "reqCompletedOrders", None))
+                        and callable(getattr(reader, "reqExecutions", None))):
+                    try:
+                        completed = self._completed_bag_trade(reader, trade, submitted_identity, order_ref)
+                    except (TimeoutError, ConnectionError):
+                        completed = None
+                    if completed is not None:
+                        return completed
                 if attempt < 19:
                     reader.sleep(0.5)
         except Exception:

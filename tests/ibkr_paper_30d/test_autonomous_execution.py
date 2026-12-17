@@ -3034,3 +3034,49 @@ def test_modify_post_write_disconnect_is_not_replayed(tmp_path):
         "MODIFY_RESULT",
     ]
     assert events[-1]["broker_evidence"]["exception_type"] == "ConnectionError"
+
+@pytest.mark.parametrize("mismatched_execution", [False, True])
+def test_filled_bag_disappeared_from_open_orders(tmp_path, mismatched_execution):
+    from ibkr_paper_30d.persistence import Database
+
+    toolbox = _ResolvedBagToolbox()
+    ib = _DelayedResolvedBagIB(toolbox.pre_send_contract, toolbox.resolved_contract)
+    toolbox.ib = ib
+    ib.reqAllOpenOrders = lambda: []
+
+    def completed(*, apiOnly):
+        trade = deepcopy(ib.server_trade)
+        trade.orderStatus.status = "Filled"
+        trade.order.filledQuantity = 1
+        trade.order.orderId = trade.order.clientId = trade.order.totalQuantity = 0
+        return [trade]
+
+    def executions():
+        trade = ib.server_trade
+        if trade is None:
+            return []
+        execution = SimpleNamespace(
+            orderRef=trade.order.orderRef, orderId=trade.order.orderId,
+            clientId=EXECUTION_CLIENT_ID, permId=trade.order.permId,
+            acctNumber=trade.order.account, side=trade.order.action,
+            shares=1, cumQty=1, execId="broker-parent-1", avgPrice=0.16,
+        )
+        if mismatched_execution:
+            execution.orderId += 1
+        return [SimpleNamespace(contract=trade.contract, execution=execution)]
+
+    ib.reqCompletedOrders = completed
+    ib.reqExecutions = executions
+    with Database.open(tmp_path / "completed.sqlite3") as db:
+        executor = AutonomousPaperExecutor(toolbox, armed=True, database=db,
+                                          fresh_safety_check=lambda scope: (),
+                                          operator_control_check=lambda: ())
+        result = executor.execute(bag_proposal(), bundle())
+        anchors = db.execute("SELECT contract_id,perm_id FROM experiment_order_registry ORDER BY sequence").fetchall()
+    assert ib.server_trade is not None, result.reason_codes
+    if mismatched_execution:
+        assert not result.success
+        assert anchors == [(0, 0)]
+    else:
+        assert result.success and result.status == "Filled"
+        assert anchors == [(0, 0), (28812380, 1401602217)]

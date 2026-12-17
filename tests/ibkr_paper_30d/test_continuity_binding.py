@@ -489,3 +489,22 @@ def test_stage_rejects_existing_order_plan(tmp_path, continuity_plan_factory) ->
         service = ContinuityBindingService(db, ContinuityStore(db))
         with pytest.raises(ContinuityBindingError, match="NEW_PROPOSAL"):
             _stage(service, continuity_plan_factory())
+
+def test_bound_bag_registry_carries_broker_parent_id(tmp_path, continuity_plan_factory):
+    import json
+    submitted = dict(_snapshot()["contract"], secType="BAG", conId=0, comboLegs=[
+        dict(conId=901, ratio=1, action="BUY", exchange="SMART"),
+        dict(conId=902, ratio=1, action="SELL", exchange="SMART"),
+    ])
+    plan = _new_plan(continuity_plan_factory, order_binding={"contract_identity_sha256": sha256_json(submitted)})
+    with _open(tmp_path / "bag.sqlite3") as db:
+        service = ContinuityBindingService(db, ContinuityStore(db))
+        pending = service.stage_new_order(plan, proposal_sha256="3"*64, order_ref="order-78",
+            client_order_id=78, contract_identity=submitted, account="DU123456", action="BUY",
+            quantity="1", order_type="LMT", routing="SMART", execution_client_id=17,
+            invocation_id=plan.invocation_id, attempt_id="attempt-bag")
+        resolved = dict(submitted, conId=28812380, comboLegs=list(reversed(submitted["comboLegs"])))
+        service.activate_broker_binding(pending, _snapshot(contract=resolved), plan_sha256=plan.sha256)
+        rows=db.execute("SELECT contract_id,payload_json FROM experiment_order_registry ORDER BY sequence").fetchall()
+    assert [row[0] for row in rows] == [0, 28812380]
+    assert json.loads(rows[1][1])["contract"] == dict(submitted, conId=28812380)

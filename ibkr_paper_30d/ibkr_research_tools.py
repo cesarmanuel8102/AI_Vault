@@ -1563,6 +1563,13 @@ class IBKRResearchToolbox:
         ib = self._connect()
         try:
             fills = ib.reqExecutions(ExecutionFilter())
+            # ib_insync attaches late commission reports to the session's first
+            # Fill object, not necessarily the fresh reqExecutions result.
+            def fill_key(f):
+                e = f.execution
+                return (e.execId, e.acctNumber, e.clientId, e.orderId, e.permId,
+                        e.orderRef, f.contract.conId, e.side, e.shares, e.price)
+            cached = {fill_key(f): f for f in getattr(ib, "fills", lambda: ())()}
             items = []
             for fill in fills:
                 execution = fill.execution
@@ -1572,6 +1579,11 @@ class IBKRResearchToolbox:
                 side = "BUY" if raw_side in {"BOT", "BUY"} else "SELL" if raw_side in {"SLD", "SELL"} else raw_side
                 import hashlib
                 exec_id = str(getattr(execution, "execId", "") or "")
+                if exec_id and (getattr(commission_report, "execId", "") != exec_id
+                                or getattr(commission_report, "currency", "") != "USD"):
+                    original = cached.get(fill_key(fill))
+                    if original is not None:
+                        commission_report = original.commissionReport
                 commission = None
                 if commission_report is not None:
                     report_exec_id = str(

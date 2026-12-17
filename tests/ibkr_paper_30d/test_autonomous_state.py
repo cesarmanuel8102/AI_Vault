@@ -2840,3 +2840,21 @@ def test_durable_registered_model_fill_is_recovered_into_its_sleeve_once(
         adjusted = subject._reconciliation_executions(lambda raw: contract.sha256)
 
         assert adjusted[0]["commission"] == "2.00"
+
+@pytest.mark.parametrize("missing_leg", [False, True])
+def test_bag_parent_summary_requires_all_registered_leg_quantities(tmp_path, missing_leg):
+    with Database.open(tmp_path / "parent-summary.sqlite3") as db:
+        subject = builder(db, FakeToolbox())
+        register_bag_binding(db)
+        parent = bag_fill(con_id=28812380, side="BUY")
+        parent["contract"].update(secType="BAG", comboLegs=[])
+        rows = [parent, bag_fill(con_id=913925915, side="BUY")]
+        if not missing_leg:
+            rows.append(bag_fill(con_id=926221865, side="SELL"))
+        subject._tool = lambda _: {"executions": rows}
+        reasons = subject._sync_executions()
+        if missing_leg:
+            assert reasons
+        else:
+            assert reasons == []
+            assert [f["contract"]["conId"] for f in subject._latest_executions] == [913925915, 926221865]
