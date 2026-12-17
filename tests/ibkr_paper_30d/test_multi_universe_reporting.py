@@ -188,6 +188,51 @@ def test_economic_learning_report_keeps_actual_and_shadow_results_separate() -> 
     assert report["policy_effect"] == "NONE_ADVISORY_ONLY"
 
 
+def test_economic_learning_report_renders_computed_benchmark_gap() -> None:
+    projection = {
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "status": "ADVISORY_OBSERVATION_ONLY",
+        "actual": {"source_event_type": "MODEL_FILL_IMPORTED", "families": []},
+        "shadow": {},
+    }
+    gap = {
+        "schema": "FROZEN_BENCHMARK_GAP_V1",
+        "status": "AVAILABLE",
+        "regular_sleeve": {"benchmark": "SPY", "gap_return": "-0.0123"},
+        "continuous_sleeve": {"benchmark": "BTC", "gap_return": "0.0045"},
+        "combined_overlay": {"benchmark": "SPY_BTC_85_15", "gap_return": "-0.0098"},
+        "interpretation": "BENCHMARK_GAP_REGRET_NOT_LOST_PNL",
+    }
+
+    report = build_economic_learning_report(projection, benchmark_gap=gap)
+
+    assert report["benchmark_gap"] == gap
+    # Copied, not aliased: mutating the caller's dict must not rewrite history.
+    gap["status"] = "MUTATED"
+    assert report["benchmark_gap"]["status"] == "AVAILABLE"
+
+
+def test_economic_learning_report_never_fabricates_benchmark_gap() -> None:
+    projection = {
+        "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",
+        "actual": {"families": []},
+        "shadow": {},
+    }
+    for malformed in (
+        None,
+        {},
+        {"schema": "OTHER", "status": "AVAILABLE"},
+        {"schema": "FROZEN_BENCHMARK_GAP_V1"},
+        {"schema": "FROZEN_BENCHMARK_GAP_V1", "status": "  "},
+        "AVAILABLE",
+        0,
+    ):
+        report = build_economic_learning_report(
+            projection, benchmark_gap=malformed  # type: ignore[arg-type]
+        )
+        assert report["benchmark_gap"] == "UNAVAILABLE_NOT_FABRICATED"
+
+
 def test_learning_reliability_report_discloses_unscored_known_costs():
     report = build_economic_learning_report({
         "schema": "CODEX_ECONOMIC_LEARNING_PROJECTION_V1",

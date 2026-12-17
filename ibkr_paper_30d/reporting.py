@@ -335,10 +335,39 @@ def build_multi_universe_performance_report(
     }
 
 
+def _validated_benchmark_gap(
+    benchmark_gap: Mapping[str, object] | None,
+) -> object:
+    """Return a caller-computed benchmark gap or the unavailable marker.
+
+    Only a mapping carrying the frozen-benchmark schema and an explicit
+    status is rendered; anything else (absent, wrong schema, no status)
+    stays ``UNAVAILABLE_NOT_FABRICATED`` so a malformed input can never
+    masquerade as measured evidence.  The mapping is copied, not aliased.
+    """
+
+    if not isinstance(benchmark_gap, Mapping):
+        return "UNAVAILABLE_NOT_FABRICATED"
+    if benchmark_gap.get("schema") != "FROZEN_BENCHMARK_GAP_V1":
+        return "UNAVAILABLE_NOT_FABRICATED"
+    if not str(benchmark_gap.get("status") or "").strip():
+        return "UNAVAILABLE_NOT_FABRICATED"
+    return deepcopy(dict(benchmark_gap))
+
+
 def build_economic_learning_report(
     projection: Mapping[str, object],
+    *,
+    benchmark_gap: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Render the advisory economic projection without mixing evidence classes."""
+    """Render the advisory economic projection without mixing evidence classes.
+
+    ``benchmark_gap`` is the frozen-benchmark gap/regret computed by the
+    caller from persisted benchmark prices (see ``benchmark_series``).  When
+    it is absent or malformed the report keeps the explicit
+    ``UNAVAILABLE_NOT_FABRICATED`` marker: a missing benchmark price is
+    reported as missing, never interpolated or presented as zero.
+    """
 
     if projection.get("schema") != "CODEX_ECONOMIC_LEARNING_PROJECTION_V1":
         raise ValueError("economic learning projection schema required")
@@ -372,7 +401,7 @@ def build_economic_learning_report(
         "coverage": coverage,
         "method_families": families,
         "shadow": shadow,
-        "benchmark_gap": "UNAVAILABLE_NOT_FABRICATED",
+        "benchmark_gap": _validated_benchmark_gap(benchmark_gap),
         "capital_utilization": "UNAVAILABLE_FROM_CLOSED_FILL_PROJECTION",
         "exclusions": dict(projection.get("exclusions") or {}),
     }
