@@ -34,12 +34,18 @@ máximo de −69 % (BTC solo) a −15,5 %.
 ### Componente B — CONTINUOUS (15 % del capital combinado)
 
 - **Activo:** BTC únicamente (vía IBKR/Paxos en paper; ver §7, decisión abierta).
-- **Señal, al cierre del último día del mes:** si el retorno de BTC de los
-  últimos **252 días calendario** es positivo → largo con el 100 % del sleeve
-  cripto; si no → flat, todo en cash. (Es la señal tipo Moskowitz–Ooi–Pedersen
-  de 12 meses tal como se implementó y midió en el backtest: 252 observaciones
-  diarias. Implementar 365 días sería otra estrategia, no la medida.)
-- **Ejecución:** señal al cierre t; efecto en t+1.
+- **Señal fijada (decisión de Csar, 2026-12-19): retorno BTC a 252 días
+  calendario (observaciones diarias cripto), señal al cierre de mes, efecto
+  siguiente día hábil.** Si ese retorno es positivo → largo con el 100 % del
+  sleeve cripto; si no → flat, todo en cash. Es la señal tipo
+  Moskowitz–Ooi–Pedersen de 12 meses tal como se implementó y midió.
+  Nota de medición de impacto (2026-12-19): la variante alternativa de 252
+  observaciones alineadas a días ETF (≈365 días calendario) sale peor —
+  P_éxito 0,8654/0,8523 y DD −23,3 % — frente a la cifra honesta vigente de
+  esta definición calendario, P 0,8814/0,8703 y DD −15,7 %. Implementar la
+  variante ETF sería operar otra estrategia, no la medida; queda descartada
+  como definición de la spec.
+- **Ejecución:** señal al cierre de mes; efecto el siguiente día hábil.
 
 ### Combinación
 
