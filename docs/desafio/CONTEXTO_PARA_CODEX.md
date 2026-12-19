@@ -475,3 +475,29 @@ fuente en la misma carpeta. En corto:
   sigue siendo el agente Day1 en el Windows de Csar.
 - Brazo shadow: primer día completo el 2026-12-18, Etapa A 13/100
   (resumen en `docs/desafio/shadow/`).
+
+## 12. Tanda de familias 3 medida (2026-12-18, noche)
+
+Pre-registro y resultado en `docs/desafio/TANDA_FAMILIAS_3_PREREGISTRO.md`
+y `docs/desafio/RESULTADO_TANDA_FAMILIAS_3_2026-12-18.md`. Cuatro
+familias medidas en QuantConnect con spec congelada y criterio de
+descarte previo (Sharpe neto < 0,6): **las cuatro descartadas**.
+
+- PUTSPREAD_IVR (venta de volatilidad solo con IV rank alto): CAGR
+  0,80 %, Sharpe −0,273. Condicionar no rescata la familia.
+- MR_INTRADIA_MES (RSI(2) intradía en microfuturo): −65,11 % acumulado,
+  Sharpe −0,468, DD 72,4 %.
+- MOMENTUM_XS_MENSUAL: CAGR 10,52 % / Sharpe 0,453 sin screener y
+  8,98 % / 0,419 con screener mecánico punto-en-el-tiempo. El screener
+  no se ganó su sitio en la comparación controlada; descartado sin
+  retocar umbrales. La familia no llega ni a «positiva».
+- ORB_RVOL: −25,37 % neto, Sharpe −0,855; en bruto +USD 1.379 y fees
+  USD 3.916 a USD 10.000. La fricción mata el intradía amplio.
+
+El 85/15 sigue siendo la única estrategia positiva (P honesta
+0,8814/0,8703) y ninguna está validada al 90 %. El espacio de
+backtests de esta clase queda cerrado; el siguiente valor está en
+evidencia en vivo (protocolo paper del 85/15, shadow Etapa A) y en
+asignación aprendida entre fuentes débiles, no en otra familia del
+mismo tipo. Roll yield quedó aparcada sin falsificar, con pre-registro
+propio pendiente si se retoma.
