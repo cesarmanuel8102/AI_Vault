@@ -1,11 +1,14 @@
 # Ficha de medición — Combinación 85/15 (TSMOM ETFs + TSMOM BTC)
 
-**Preparada:** 2026-12-16, a petición de Csar.
-**Estado:** candidata a medición en el experimento IBKR paper. **No supera el
-umbral del 90 %** (P_éxito 0,882 base / 0,874 con costos ×2, cifras corregidas
-el 2026-12-17 — ver nota de corrección en §3); Csar decidió el 2026-12-16
-preparar esta ficha pese a ello, conociendo la cifra. Nada se ha enviado a
-Codex ni se ha tocado el repo: la ficha llega primero a Csar.
+**Preparada:** 2026-12-16, a petición de Csar. **Actualizada:** 2026-12-19.
+**Estado:** **arranque del protocolo paper ordenado por Csar el 2026-12-19.**
+Estándar operativo vigente desde ese día: **P_éxito ≥0,85 en base y con
+costos ×2**, esperanza neta positiva y Sharpe neto ≥0,8. El 0,90 queda como
+meta de excelencia, no bloquea operar en paper. Con cash remunerado adoptado
+(§2), la cifra honesta es **P 0,8937 base / 0,8813 ×2**, CAGR neto 16,34 %,
+Sharpe 1,37 — cruza el estándar operativo con margen en ambas series.
+Bootstrap P no es probabilidad calibrada de ganar dinero futuro; es la
+métrica de decisión acordada.
 
 ## 1. Qué se mide, en una frase
 
@@ -30,6 +33,12 @@ máximo de −69 % (BTC solo) a −15,5 %.
   `min(1, 0,10 / vol realizada de la cartera, ventana 60 días, anualizada)`,
   recalculado a fin de mes. Sin apalancamiento (tope 1); el excedente, cash.
 - **Ejecución:** señal con datos hasta el cierre t; órdenes efectivas en t+1.
+- **Cash remunerado (adoptado 2026-12-19):** el cash del sleeve (media
+  histórica 34,7 % del NAV combinado) se mantiene en instrumento de
+  T-bills remunerado (p. ej. BIL o equivalente en IBKR paper), no en cash
+  sin remunerar. Aportación medida: +64 pb/año netos, ΔP +0,0123/+0,0110.
+  Es higiene de implementación, no edge. El benchmark de cash pasa a ser
+  **cash remunerado** (§5.5).
 
 ### Componente B — CONTINUOUS (15 % del capital combinado)
 
@@ -68,7 +77,8 @@ por BTC: 2015-10-02 → 2026-12-15.
 
 | Cartera (rebalanceo mensual) | P_éxito base / ×2 | CAGR neto | Sharpe | Max DD | Vol |
 |---|---|---|---|---|---|
-| **85/15 (esta ficha)** | **0,882 / 0,874** | 15,7 % | 1,32 | −15,5 % | 11,5 % |
+| **85/15 + cash remunerado (vigente)** | **0,8937 / 0,8813** | 16,34 % | 1,37 | −14,9 % | 11,5 % |
+| 85/15 sin remunerar (nocional real overlay) | 0,8814 / 0,8703 | 15,60 % | 1,32 | −15,7 % | 11,5 % |
 | 90/10 | 0,882 / 0,868 | 12,1 % | 1,26 | −13,4 % | 9,5 % |
 | 80/20 | 0,878 / 0,869 | 19,2 % | 1,34 | −19,6 % | 13,8 % |
 | 75/25 | 0,873 / 0,866 | 22,8 % | 1,34 | −24,0 % | 16,3 % |
@@ -92,17 +102,20 @@ por BTC: 2015-10-02 → 2026-12-15.
 
 ### Cautelas que forman parte de la ficha
 
-1. **0,882 < 0,90.** Por el criterio original de Csar no se propondría; esta
-   ficha existe por decisión expresa suya del 2026-12-16.
+1. **0,8937/0,8813 cruza el estándar operativo 0,85, no el 0,90.** Csar bajó
+   el estándar operativo el 2026-12-19 y ordenó arrancar el protocolo paper;
+   el 0,90 sigue como meta de excelencia y listón para presentar el modelo
+   como validado.
 2. **Ventana 2015–2026 = era BTC.** Los CAGR están inflados por esa década y
    la P_éxito hereda ese régimen. El CAGR del 15,7 % no es una promesa; la
    magnitud defendible es el Sharpe ~1,3 y el DD contenido.
 3. **Sesgo de selección:** los componentes son los mejores de la búsqueda
    previa, elegidos a posteriori. 0,88 es un techo optimista, no una
    estimación limpia. La medición en vivo es precisamente lo que lo corrige.
-4. Costos de cada componente modelados a nocional USD 10.000; a la escala
-   real del reparto son aproximadamente correctos (la comisión cripto es
-   proporcional, 0,18 %, y el mínimo solo muerde en operaciones < ~USD 970).
+4. Costos recalculados a nocional real overlay (ETF USD 8.500 / BTC
+   USD 1.500) tras auditoría externa del 2026-12-18: P 0,8814/0,8703 sin
+   remunerar; con transferencia mensual entre sleeves pagada, 0,8759/0,8538.
+   La contabilidad overlay hace ese costo cero por construcción (§7.2).
 
 Código y datos: `~/workspace/proactivity/2026-12-16-combinacion/`
 (`combinacion.py`, `robustez.py`, `resultados_*.json`, datos Yahoo).
@@ -113,7 +126,7 @@ Código y datos: `~/workspace/proactivity/2026-12-16-combinacion/`
 - **Tesis:** dos fuentes de momentum poco correlacionadas (0,15), rebalanceadas
   mensualmente, producen esperanza neta positiva tras costos IBKR con
   volatilidad ~12 % anual y drawdowns del orden del −16 %.
-- **Predicción:** retorno neto a 12 meses > 0 con probabilidad ~0,88 según el
+- **Predicción:** retorno neto a 12 meses > 0 con probabilidad ~0,89 según el
   backtest (techo optimista, cautela 3); Sharpe realizado en el entorno de
   1,0–1,3 si el régimen se parece al medido.
 - **Horizonte de juicio:** mínimo 12 meses de medición antes de concluir nada;
@@ -144,8 +157,9 @@ Sin arquitectura nueva: reutilizar el ledger existente
 4. Reporte diario por sleeve y combinado: PnL neto real, comisiones y costos
    (incluido el costo real de la transferencia mensual entre sleeves),
    utilización de capital, y diferencia contra benchmarks congelados.
-5. **Benchmarks congelados** (decisión de Csar): REGULAR = cash y SPY;
-   CONTINUOUS = cash y BTC. Para el combinado, el benchmark natural es la
+5. **Benchmarks congelados** (decisión de Csar; cash remunerado desde
+   2026-12-19): REGULAR = cash remunerado (BIL) y SPY;
+   CONTINUOUS = cash remunerado y BTC. Para el combinado, el benchmark natural es la
    mezcla 85/15 de SPY/BTC buy-and-hold rebalanceada mensualmente, fijada
    antes de empezar. La diferencia se reporta como **benchmark gap/regret,
    nunca como PnL perdido**.
@@ -180,3 +194,10 @@ Sin arquitectura nueva: reutilizar el ledger existente
    capital real, que debe recordarse al leer los resultados.
 3. **Vía de ejecución cripto — CONFIRMADO por Csar el 2026-12-16: BTC en
    paper por IBKR/Paxos** es la ruta del experimento para el componente B.
+4. **Señal BTC — FIJADA por Csar el 2026-12-19: 252 días calendario**
+   (observaciones diarias cripto), §2 componente B.
+5. **Cash remunerado — ADOPTADO el 2026-12-19** (§2): el cash cobra yield
+   de T-bills; benchmark de cash = cash remunerado.
+6. **Estándar operativo — BAJADO por Csar el 2026-12-19 a P ≥0,85 base y
+   ×2** (esperanza neta >0, Sharpe neto ≥0,8) y **arranque del protocolo
+   paper ordenado** ese día. El 0,90 queda como meta de excelencia.
