@@ -446,3 +446,32 @@ Windows-only no coleccionables (`pywintypes`/`win32ts`); los fallos son
 preexistentes del entorno Linux y la lista quedó registrada por el
 coordinador fuera del repo. Nada de esto está desplegado ni validado en
 el Windows de Csar.
+
+## 11. Avances del 2026-12-18 (añadido por Muse)
+
+Resumen completo en `docs/desafio/avances_2026-12-18.md`, con documentos
+fuente en la misma carpeta. En corto:
+
+- Opciones `OPT_PUTSPREAD_SPY_25D_MENSUAL` medidas en QuantConnect con
+  cadenas reales: CAGR 1,98 %, Sharpe −0,063, drawdown 21,7 %.
+  Descartadas sin retocar; no son tercera fuente.
+- Paridad del 85/15 confirmada en QC dentro del rango pre-registrado
+  (equity USD 51.754 vs USD 50.545 local; CAGR 15,84 % vs 15,60 %).
+  P honesta sin cambio: 0,8814/0,8703 < 0,90. Pendiente fijar la
+  definición de la señal BTC (252 días calendario en la ficha vs 252
+  observaciones alineadas en el código) y re-medir el impacto.
+- Tanda de familias 2 medida en QC y descartada entera por el criterio
+  pre-registrado: overnight SPY (Sharpe 0,098), pares Gatev (−0,105) y
+  PEAD (0,156). Diez candidatas más descartadas en diseño, contadas en
+  la multiplicidad.
+- Inventario del hive completo (420 ramas): 0 candidatas con evidencia
+  económica vinculada; shortlist de 3 hipótesis re-especificadas como
+  falsificaciones baratas (MR intradía microfuturos linaje PF100, ORB
+  con relative volume publicado, momentum cross-sectional baja rotación).
+- Conexión IBKR de solo lectura operativa vía Tailscale hacia el Gateway
+  paper (puerto 4002, client ID 19762 separado del 19761, sin capacidad
+  de enviar órdenes en el código). Datos de acciones/ETF en tiempo real
+  suscritos; futuros e índice VIX solo retrasados. El único escritor
+  sigue siendo el agente Day1 en el Windows de Csar.
+- Brazo shadow: primer día completo el 2026-12-18, Etapa A 13/100
+  (resumen en `docs/desafio/shadow/`).
