@@ -92,3 +92,28 @@ verificar fills; el estado interno no debe cerrarse al ordenar.
 Único sistema operativo: 85/15 + BIL, P 0,8937/0,8813, paper desde 2027-01-04
 con señal 2026-12-31. Ninguna familia de opciones medida cruza el estándar.
 Exploración nueva solo opciones; panel detenido hasta nueva orden de Csar.
+
+## Actualización noche 2026-12-20: v2, comités y conteo VWAP
+
+- V2 realizable 2026 (ejecución corregida, sin inválidas ni residuales):
+  F1 -USD 2.192,20 (10 ops), F2 -USD 2.594,40 (14 ops), F3 -USD 410,00
+  (9 ops). Paquete reproducible en docs/desafio/opciones_2026_v2/.
+  Salida parcial con 1 unidad: original redondeaba a 0 (salida fantasma),
+  v2 cierra la unidad entera; es cambio de estrategia, v3 propuesta sin
+  aplicar, decisión de Csar pendiente.
+- Comité causa-efecto parámetros: alto acierto pierde por payoff. Yoel
+  TP10 con 76% exige pérdida media <=31,8% de prima; ampliar TP ya
+  falsificado (TP15 peor en muestra y OOS). Vertical salida 80% ancho con
+  débito <=55% ancho exige p*~43,5% antes de costos; el fallo medido es
+  señal sin magnitud e IV cara, no TP corto.
+- Puerta de no-entrar definida: movimiento restante plausible
+  (min ATR restante, implícito) >= 1,5 x (breakeven ejecutable + spread +
+  comisiones x2); débito <=55% ancho o crédito >=28% ancho; conteo 2026
+  >=12 antes de dinero.
+- Reversión VWAP vendida 0DTE: conteo 2026 sin P&L = 0/50 ejecutables,
+  crédito real 0,13-0,23 < 0,28 exigido. Inoperable sin veredicto de
+  dinero; no bajar la puerta tras ver el dato.
+- Veredicto: familia direccional SPY cerrada tal como está; único shadow
+  defendible, vertical débito retroceso VWAP con puerta de no-entrar.
+  Protocolo 85/15 corregido: serie económica íntegra aunque el sistema
+  falle con capital expuesto; fallo a vista operativa, pérdida en curva.
