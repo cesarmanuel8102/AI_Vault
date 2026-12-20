@@ -9,6 +9,20 @@ acceso IBKR de Muse es solo lectura y no tiene autoridad de órdenes; si
 Csar quiere órdenes paper reales en su cuenta, lo decidirá aparte. El
 paquete para Codex queda como opcional.
 
+> **Enmienda 2026-12-20 — serie económica principal íntegra (antes del
+> inicio, sobre la versión del commit anterior `d21b96a5`).** Motivo: la
+> redacción anterior detenía el reloj en pausa y no contaba el mes con
+> fallo operativo, excluyendo de la medición justo los periodos malos
+> (sesgo de supervivencia / parada opcional). Corrección, sin tocar
+> capital (USD 10.000), inicio (señal 2026-12-31, primer rebalanceo
+> programado 2027-01-04), benchmarks (BIL/SPY/BTC), costos ×1/×2 ni
+> umbrales: **todos los días y meses desde el inicio fijado hasta el
+> endpoint están en la serie principal**; la pausa impide órdenes pero el
+> calendario y los benchmarks avanzan; posiciones y efectivo reales,
+> intervenciones, costos y pérdidas permanecen en la curva; el rebalanceo
+> omitido queda registrado; el primer fallo no desplaza el inicio. Test
+> ejecutable: `tests_85_15/test_serie_economica_integra.py`.
+
 ## 1. Qué arranca
 
 Familia `COMBO_85_15_TSMOM` v1, spec congelada de la ficha
@@ -36,26 +50,35 @@ Cruza el estándar operativo 0,85 en ambas series. Bootstrap P no es
 probabilidad calibrada futura; ventana era BTC y componentes a posteriori:
 techo optimista que la medición en vivo corrige.
 
-## 2. Fecha de inicio propuesta
+## 2. Fecha de inicio fijada
 
 - **Señal de arranque:** cierre del **jueves 2026-12-31** (último día hábil
   del mes).
-- **Primer rebalanceo ejecutado:** siguiente día hábil, **lunes 2027-01-04**
-  (2027-01-01 es feriado de mercado en EE. UU.).
-- El reloj de medición arranca en ese primer rebalanceo ejecutado con
-  registro completo. La posición objetivo vigente hoy (§5, señal 2026-11-30)
-  es la foto actual; la de arranque se calcula con la señal del 31-dic y se
-  deja escrita antes de ejecutar.
+- **Primer rebalanceo programado:** siguiente día hábil, **lunes
+  2027-01-04** (2027-01-01 es feriado de mercado en EE. UU.).
+- El reloj de medición es de calendario y arranca en ese inicio fijado,
+  se ejecute el primer rebalanceo o no: si falla o se omite, queda
+  registrado como omitido con su causa, la serie corre igual desde el
+  2027-01-04 con el efectivo/posiciones reales que haya, y el primer
+  fallo no desplaza el inicio ni el endpoint. La posición objetivo
+  vigente hoy (§5, señal 2026-11-30) es la foto actual; la de arranque se
+  calcula con la señal del 31-dic y se deja escrita antes de ejecutar.
 
 ## 3. Endpoints y criterios
 
-- **Duración mínima:** 12 meses (12 rebalanceos) antes de cualquier juicio
-  económico; antes solo operativa y paradas.
-- **Endpoint primario:** 24 meses. **Extensión única:** a 36 meses si cae en
-  suspenso. Sin segunda extensión.
-- **Éxito operativo (estándar 0,85):** a los 24 meses, P_combinada
-  (α = 0,25, backtest descontado) ≥0,85 en base y ×2, esperanza neta viva
-  >0, Sharpe neto ≥0,8, sin invalidación disparada y operativa íntegra.
+- **Duración mínima:** 12 meses calendario antes de cualquier juicio
+  económico; antes solo operativa y pausas de órdenes.
+- **Endpoint primario:** 24 meses calendario desde el inicio fijado.
+  **Extensión única:** a 36 meses calendario si cae en suspenso. Sin
+  segunda extensión. Los meses cuentan por calendario, no por rebalanceos
+  exitosos.
+- **Éxito económico (estándar operativo 0,85):** a los 24 meses,
+  P_combinada (α = 0,25, backtest descontado) ≥0,85 en base y ×2 sobre la
+  serie íntegra, esperanza neta viva >0, Sharpe neto ≥0,8 y sin
+  invalidación disparada. La operativa íntegra se declara aparte, en su
+  vista (§4): si falló, no se declara autonomía demostrada, pero la
+  declaración económica se hace igual con el fallo y sus costos dentro
+  de la serie.
 - **Excelencia (meta 0,90):** P_combinada ≥0,90 base y ×2 — solo entonces se
   presenta el modelo como validado.
 - **Suspenso:** P_combinada entre 0,70 y 0,85 en alguna serie → extensión a
@@ -65,11 +88,14 @@ techo optimista que la medición en vivo corrige.
   en revisión trimestral tras el mes 12; retorno vivo acumulado negativo a
   24 meses con P_vivo <0,5; operativa rota no reparable.
 - **Parada por futilidad:** a los 12 meses, P_combinada <0,60 base y ×2 →
-  se puede parar y descartar.
-- **Parada operativa inmediata** (reloj detenido, el mes no cuenta): fill no
-  reconocido al cierre, reconciliación fallida, orden viva no atribuida,
-  kill switch, intervención humana en una salida. Reanudar solo con causa
-  raíz documentada.
+  se pueden cesar las órdenes y descartar la familia; la serie se sigue
+  registrando hasta el endpoint.
+- **Pausa operativa inmediata de órdenes** (el calendario y la medición
+  siguen; el mes cuenta): fill no reconocido al cierre, reconciliación
+  fallida, orden viva no atribuida, kill switch, intervención humana en
+  una salida. En pausa se registran cada día posiciones y efectivo
+  reales, benchmarks y rebalanceos omitidos. Reanudar órdenes solo con
+  causa raíz documentada; reanudar no desplaza inicio ni endpoint.
 - Miradas trimestrales solo de seguridad/invalidación; prohibido declarar
   éxito antes del endpoint o parar por «ya va bien».
 
@@ -77,13 +103,33 @@ techo optimista que la medición en vivo corrige.
 
 - **Ledger único:** `sleeve_ledger_events` fuente económica autoritativa;
   atribución familia/sleeve en el envío, no por unión posterior.
-- **Reporte diario 4 categorías, nunca sumadas:** fills económicos del
-  modelo, fills técnicos de canarios, simulaciones shadow, propuestas sin
-  ejecutar. Por día: equity overlay y por sleeve, posiciones, cash
-  remunerado y su yield, PnL neto, comisiones, reconciliación, gap/regret.
+- **Serie principal íntegra:** todos los días y meses del inicio fijado al
+  endpoint, incluidos pausa, fallos, intervenciones y rebalanceos
+  omitidos (registrados con causa). Posiciones y efectivo reales, costos
+  y pérdidas permanecen en la curva; nada se excluye por salir mal.
+- **Valoración ausente:** dato ausente, no cero — última valoración válida
+  y su antigüedad, periodo **provisional** hasta que la valoración que lo
+  cierra lo vuelve **definitivo** incorporando íntegro el retorno del
+  intervalo; nunca retorno cero imputado ni día/mes eliminado. BIL solo
+  devenga por el mecanismo documentado antes de usarlo (posición BIL
+  simulada registrada, o devengo con fuente, fecha y precio/yield
+  declarados); sin mecanismo o sin dato, valoración ausente/provisional.
+- **Categorías separadas, nunca sumadas ni fusionadas:** fills económicos
+  del modelo, fills técnicos de canarios, simulaciones shadow, propuestas
+  sin ejecutar; y la serie `PAPER_SIMULADO_MUSE` de este arranque siempre
+  separada de cualquier serie de fills IBKR reales, que si llega tendrá
+  su propia curva íntegra sin sustituir huecos de esta ni viceversa.
 - **Benchmarks congelados:** REGULAR = cash remunerado (BIL) y SPY;
-  CONTINUOUS = cash remunerado y BTC; combinado = mezcla 85/15 SPY/BTC
-  rebalanceada mensualmente. Diferencia = gap/regret, nunca PnL perdido.
+  CONTINUOUS = cash remunerado y BTC; combinado = mezcla pasiva 85/15
+  SPY/BTC rebalanceada mensualmente, en las mismas fechas de inicio a
+  endpoint, también durante la pausa. Diferencia = gap/regret, nunca PnL
+  perdido.
+- **Dos vistas:** (a) **económica íntegra** — curva principal neta ×1 y ×2
+  contra BIL y contra la mezcla pasiva 85/15 SPY/BTC en las mismas
+  fechas; (b) **calidad operativa** — disponibilidad de registro,
+  rebalanceos programados/ejecutados/omitidos, incidencias,
+  intervenciones y valoración pendiente (días y antigüedad). Que (b)
+  falle no retira nada de (a).
 - **Costos:** neto real = comisiones reales + slippage vs precio de decisión;
   neto ×2 = duplicar ambos (suelo 5 pb/lado si el slippage paper es
   artefacto ≤0).
@@ -127,11 +173,17 @@ yield. La posición de arranque real se recalcula con la señal del
 3. **Fills simulados** el siguiente día hábil a precio ejecutable: compra al
    ask, venta al bid (IBKR solo lectura en horario; fuente pública declarada
    fuera de horario, sin fabricar). Comisión y slippage modelados ×1 y ×2.
-4. **Cash remunerado:** saldo no invertido devenga yield BIL diario según
-   serie declarada; benchmark idéntico para no contar higiene como edge.
-5. **Reporte:** diario de equity/PnL/costos/gap-regret y resumen mensual
-   tras rebalanceo; aprendizaje por familia con predicción, horizonte e
-   invalidación de la ficha §4, sin autoajustar parámetros.
+4. **Cash remunerado:** saldo no invertido solo devenga como BIL por el
+   mecanismo documentado en §4 (posición BIL simulada registrada o
+   devengo con fuente/fecha/precio declarados); benchmark idéntico para
+   no contar higiene como edge. Sin dato, valoración ausente/provisional,
+   nunca yield inventado ni retorno cero definitivo.
+5. **Reporte:** diario y resumen mensual tras cada rebalanceo programado
+   (ejecutado u omitido) en las dos vistas de §4 — económica íntegra y
+   calidad operativa —; aprendizaje por familia con predicción, horizonte
+   e invalidación de la ficha §4, sin autoajustar parámetros. En pausa el
+   reporte diario sigue saliendo con posiciones/efectivo reales y
+   benchmarks del día.
 6. **Sin órdenes al broker, sin tocar el Windows ni la base canónica de
    Csar.** Su agente sigue siendo el único escritor en su cuenta.
 

@@ -1,0 +1,7 @@
+corrida,variante,version,senales_intentadas,ops_qc,spreads_cerrados_limpios,cerradas_externas,rechazos_invalid,margin_calls,residuales_finales,bruto_fills,fees_reconstruidas,fees_qc,dif_fees_qc_menos_rec,neto_cash,equity_reconstruida,equity_qc,dif_equity_qc_menos_rec,retorno_pct_qc,retorno_pct_rec,dd_pct_qc,dd_pct_puntos_planos,pnl_teorico_registrado,pnl_teorico_neto_reconstruido,pnl_teorico_registro,explicacion_diferencia
+F1-ORIGINAL,F1,original_defectuosa,16,16,13,2,18,18,"{""SPY260402P00657000"": 1.0}",-9826.1,97.95,98.95,1.0,-9924.05,75.95,1039.95,964.0,-89.6,-99.241,,0.0,-961.0,-1058.95,-1059,"residual final {'SPY260402P00657000': 1.0} sin fill de cierre en el log; QC lo valora a MTM: diferencia implicita USD 964.00 (= precio 9.64 x 100 si es 1 contrato). FIN_DINERO declara residuales=[]: inconsistencia del log, visible."
+F2-ORIGINAL,F2,original_defectuosa,16,16,11,5,45,33,ninguno,-9080.83,89.5,89.5,0.0,-9170.33,829.67,829.67,0.0,-91.7,-91.703,,-91.7,-2398.0,-2487.5,-2488,
+F3-ORIGINAL,F3,original_defectuosa,10,10,9,1,12,12,ninguno,-6160.0,67.12,67.13,0.0,-6227.13,3772.87,3772.88,0.01,-62.27,-62.271,,-62.27,639.0,571.88,572,
+F1-V2,F1,v2,10,10,10,0,0,0,ninguno,-2136.0,56.2,56.2,0.0,-2192.2,7807.8,7807.8,0.0,-21.922,-21.922,29.9,-28.9,,,,
+F2-V2,F2,v2,14,14,14,0,0,0,ninguno,-2481.0,113.4,113.4,0.0,-2594.4,7405.6,7405.6,0.0,-25.944,-25.944,27.4,-25.94,,,,
+F3-V2,F3,v2,9,9,9,0,0,0,ninguno,-351.0,59.0,59.0,0.0,-410.0,9590.0,9590.0,0.0,-4.1,-4.1,21.3,-19.48,,,,

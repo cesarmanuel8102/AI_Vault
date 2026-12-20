@@ -1,6 +1,7 @@
 # Ficha de medición — Combinación 85/15 (TSMOM ETFs + TSMOM BTC)
 
 **Preparada:** 2026-12-16, a petición de Csar. **Actualizada:** 2026-12-19.
+**Enmendada:** 2026-12-20 (medición íntegra, ver recuadro siguiente).
 **Estado:** **arranque del protocolo paper ordenado por Csar el 2026-12-19.**
 Estándar operativo vigente desde ese día: **P_éxito ≥0,85 en base y con
 costos ×2**, esperanza neta positiva y Sharpe neto ≥0,8. El 0,90 queda como
@@ -9,6 +10,21 @@ meta de excelencia, no bloquea operar en paper. Con cash remunerado adoptado
 Sharpe 1,37 — cruza el estándar operativo con margen en ambas series.
 Bootstrap P no es probabilidad calibrada de ganar dinero futuro; es la
 métrica de decisión acordada.
+
+> **Enmienda 2026-12-20 — serie económica principal íntegra (antes del
+> arranque, sobre la versión del commit anterior `d21b96a5`).** Motivo: la
+> redacción anterior permitía pausar el reloj y no contar los meses con
+> fallo operativo, lo que excluiría de la medición justo los periodos
+> malos (sesgo de supervivencia / parada opcional) e inflaría el
+> resultado. Corrección, sin tocar capital (USD 10.000), inicio (señal
+> 2026-12-31, primer rebalanceo programado 2027-01-04), benchmarks
+> (BIL/SPY/BTC), costos ×1/×2 ni umbrales: **la serie económica principal
+> incluye todos los días y meses desde el inicio fijado hasta el
+> endpoint**; la pausa impide órdenes pero el calendario y los benchmarks
+> avanzan; posiciones y efectivo reales, intervenciones, costos y
+> pérdidas permanecen en la curva; todo rebalanceo omitido queda
+> registrado; el primer fallo no desplaza el inicio. Detalle en §5.7–§5.10
+> y test ejecutable en `tests_85_15/test_serie_economica_integra.py`.
 
 ## 1. Qué se mide, en una frase
 
@@ -149,11 +165,13 @@ Sin arquitectura nueva: reutilizar el ledger existente
 2. Resumen por familia mantenido y superviviente a la compactación del
    prompt: n, PnL neto medio, win rate, ganancia/pérdida media, esperanza,
    intervalo de incertidumbre, régimen y antigüedad de la evidencia.
-3. Las cuatro categorías, siempre separadas y nunca sumadas: fills económicos
+3. Las categorías, siempre separadas y nunca sumadas: fills económicos
    del modelo, fills técnicos de canarios, simulaciones shadow, propuestas
-   que nunca llegaron al broker. Si la familia se mide primero en shadow
-   (§7), sus resultados viven en la categoría shadow, con bid/ask observables,
-   y jamás se mezclan con fills reales.
+   que nunca llegaron al broker, y dentro de lo económico la serie
+   `PAPER_SIMULADO_MUSE` separada de los fills IBKR (§5.9). Si la familia
+   se mide primero en shadow (§7), sus resultados viven en la categoría
+   shadow, con bid/ask observables, y jamás se mezclan con fills reales
+   ni con la serie simulada.
 4. Reporte diario por sleeve y combinado: PnL neto real, comisiones y costos
    (incluido el costo real de la transferencia mensual entre sleeves),
    utilización de capital, y diferencia contra benchmarks congelados.
@@ -166,7 +184,41 @@ Sin arquitectura nueva: reutilizar el ledger existente
 6. Al principio todo es informativo: la medición no bloquea métodos, no
    fuerza operaciones fuera de las reglas de la propia familia y no autoajusta
    límites ni parámetros. Cambiar cualquier parámetro de §2 crea una versión
-   nueva de la familia, con su propio historial.
+   nueva de la familia, con su propio historial; la serie de esta versión
+   sigue registrándose hasta su endpoint con las posiciones y el efectivo
+   reales que queden, no se borra ni se acorta.
+7. **Serie económica principal íntegra (enmienda 2026-12-20):** todos los
+   días y meses desde el inicio fijado (señal 2026-12-31; primer
+   rebalanceo programado 2027-01-04, se ejecute o no) hasta el endpoint
+   forman la curva principal, sin excluir ninguno por pausa, fallo
+   operativo, intervención o rebalanceo omitido. La pausa impide órdenes;
+   el calendario, las posiciones y el efectivo reales y los benchmarks
+   siguen avanzando y valorándose. Intervenciones, cierres forzados,
+   costos y pérdidas entran en la serie con su costo real (y su réplica
+   ×2). Cada rebalanceo omitido se registra como tal, con causa; el
+   primer fallo no desplaza el inicio ni reinicia el reloj.
+8. **Valoración ausente:** es dato ausente, no cero. Se registra la
+   última valoración válida y su antigüedad en días; el periodo queda
+   marcado **provisional** hasta que llega la valoración que lo cierra,
+   y entonces el retorno del intervalo completo entra íntegro como
+   **definitivo**. Nunca se imputa retorno cero ni se elimina el día o
+   el mes. El cash solo devenga como BIL por el mecanismo documentado
+   antes de usarlo (posición BIL real/simulada registrada, o devengo con
+   fuente, fecha y precio/yield declarados); sin ese mecanismo o sin
+   dato, la valoración es ausente/provisional, no un yield inventado.
+9. **Categorías separadas, nunca fusionadas:** la serie
+   `PAPER_SIMULADO_MUSE` (fills simulados de Muse) y la de fills IBKR
+   reales en paper son curvas distintas, cada una íntegra en su
+   categoría. Ninguna sustituye huecos de la otra ni se suman o promedian.
+10. **Dos vistas, siempre juntas y nunca mezcladas:** (a) **económica
+    íntegra** — curva principal neta ×1 y ×2 contra BIL y contra la
+    mezcla pasiva 85/15 SPY/BTC rebalanceada mensualmente, en las mismas
+    fechas de inicio a endpoint (gap/regret, nunca PnL perdido); (b)
+    **calidad operativa** — disponibilidad de registro, rebalanceos
+    programados/ejecutados/omitidos, incidencias, intervenciones y
+    valoración pendiente (días y antigüedad). Que la vista (b) falle no
+    retira días, meses ni pérdidas de la vista (a); solo impide declarar
+    la operativa íntegra/autónoma.
 
 ## 6. Qué NO es esta ficha
 

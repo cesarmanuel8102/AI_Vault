@@ -1,10 +1,13 @@
 # Protocolo de validación en paper — familia 85/15 + brazo shadow LLM (pre-registrado)
 
-**Fecha de pre-registro:** 2026-12-17 · **Estado:** documento implementable,
-pendiente del veredicto de Codex sobre el paquete v2 y de la decisión de Csar
-de arrancar. Nada de este protocolo se ha ejecutado; ningún criterio puede
-cambiarse después de arrancar sin crear una versión nueva del protocolo y
-reiniciar el reloj de medición.
+**Fecha de pre-registro:** 2026-12-17 · **Arranque ordenado por Csar el
+2026-12-19** (estándar operativo P ≥0,85; ver
+`Arranque_Protocolo_Paper_85_15_2026-12-19.md`). **Enmendado el
+2026-12-20, antes del inicio** (señal 2026-12-31), sobre la versión del
+commit anterior `d21b96a5`: medición íntegra (recuadro siguiente). Ningún
+criterio económico puede cambiarse después de arrancar sin crear una
+versión nueva del protocolo; la serie ya iniciada, en cualquier caso, se
+sigue registrando hasta su endpoint y nunca se reinicia ni se acorta.
 
 **Decisiones ya tomadas por Csar (2026-12-16, no reabribles aquí):**
 asignación real en paper (fills económicos, no shadow), contabilidad overlay
@@ -12,11 +15,27 @@ sin mover capital entre sleeves, BTC en paper por IBKR/Paxos, spec congelada
 del paquete v2 (`~/workspace/paquete_codex_combinacion_85_15_v2/`, ficha §2).
 Cualquier cambio de parámetro = familia nueva con historial propio.
 
-**Requisitos previos para arrancar** (spec en `Verdad_Economica_Spec.md`):
+**Requisitos previos para operar** (spec en `Verdad_Economica_Spec.md`):
 cualificación de salida autónoma demostrada, benchmarks congelados
 implementados con colector de precios, un solo ledger económico, atribución
-en el fill y reporte diario de 4 categorías. Sin eso, los ciclos no cuentan
-como económicos: se estaría midiendo con la regla rota.
+en el fill y reporte diario de categorías. Su ausencia no excluye ningún
+día de la serie económica: se registra como incidencia en la vista de
+calidad operativa (§8) y, si impide operar con seguridad, se pausan las
+órdenes — pero el calendario, las posiciones/efectivo reales y los
+benchmarks siguen avanzando hasta el endpoint.
+
+> **Enmienda 2026-12-20 — serie económica principal íntegra.** Motivo: la
+> redacción anterior detenía el reloj en pausa y no contaba los meses con
+> fallo operativo, excluyendo de la medición justo los periodos malos
+> (sesgo de supervivencia / parada opcional). Corrección, sin tocar
+> capital (USD 10.000), inicio (señal 2026-12-31, primer rebalanceo
+> programado 2027-01-04), benchmarks (BIL/SPY/BTC), costos ×1/×2 ni
+> umbrales: **todos los días y meses desde el inicio fijado hasta el
+> endpoint están en la serie principal**; la pausa impide órdenes, no la
+> medición; posiciones y efectivo reales, intervenciones, costos y
+> pérdidas permanecen en la curva; el rebalanceo omitido queda registrado;
+> el primer fallo no desplaza el inicio. Test ejecutable:
+> `tests_85_15/test_serie_economica_integra.py`.
 
 ---
 
@@ -37,12 +56,16 @@ era BTC, componentes elegidos a posteriori). Este protocolo no asume que H1
 sea cierta; define qué evidencia en vivo la confirmaría, la refutaría o la
 dejaría en suspenso.
 
-**Hipótesis H2 (operativa, previa a H1):** el sistema ejecuta la familia sin
-intervención humana durante todo el periodo: señales mensuales generadas,
-órdenes enviadas por el único escritor autorizado, fills reconocidos
-(incluidos inmediatos y parciales), contabilizados en el ledger único,
-reconciliados contra el broker y salidas gestionadas autónomamente. Si H2
-falla, H1 no se puede ni medir y el periodo se pausa (reglas en §7).
+**Hipótesis H2 (operativa, en paralelo a H1, no previa):** el sistema
+ejecuta la familia sin intervención humana durante todo el periodo:
+señales mensuales generadas, órdenes enviadas por el único escritor
+autorizado, fills reconocidos (incluidos inmediatos y parciales),
+contabilizados en el ledger único, reconciliados contra el broker y
+salidas gestionadas autónomamente. Si H2 falla, H1 **se sigue midiendo**
+sobre la serie íntegra — con las posiciones, el efectivo, las
+intervenciones y las pérdidas reales que el fallo haya producido — y el
+fallo se juzga en la vista operativa separada (§8). Pausar órdenes (§7)
+nunca pausa el calendario ni excluye el periodo.
 
 **Lo que este protocolo NO prueba:** rentabilidad con dinero real (paper no
 tiene impacto de mercado ni fills garantizados), escalabilidad a capital
@@ -56,17 +79,22 @@ por rebalanceo. La unidad de evidencia económica es el **retorno neto diario
 de la cartera overlay** (252/año), no la operación suelta; la unidad de
 evidencia operativa es el rebalanceo mensual y cada orden.
 
-- **Duración mínima:** 12 meses completos (12 rebalanceos) antes de cualquier
-  juicio económico. Antes, solo se juzga H2 y las reglas de parada.
-- **Endpoint primario:** 24 meses (24 rebalanceos, ~504 retornos diarios).
-  Ahí se aplica la regla de declaración de §6.
+- **Duración mínima:** 12 meses calendario completos antes de cualquier
+  juicio económico. Antes, solo se juzga H2 y las reglas de parada de
+  órdenes.
+- **Endpoint primario:** 24 meses calendario desde el inicio fijado. Ahí
+  se aplica la regla de declaración de §6.
 - **Extensión pre-registrada:** si a los 24 meses el resultado cae en la zona
-  de suspenso de §6, se extiende una sola vez a 36 meses con los mismos
-  criterios. No hay segunda extensión: a los 36 meses se declara o se
-  descarta.
-- **Reloj:** arranca el primer rebalanceo mensual ejecutado con todos los
-  requisitos previos cumplidos. Los meses con pausa operativa (§7) no
-  cuentan como meses de medición; el reloj se detiene y se documenta.
+  de suspenso de §6, se extiende una sola vez a 36 meses calendario con
+  los mismos criterios. No hay segunda extensión: a los 36 meses se
+  declara o se descarta.
+- **Reloj (calendario, no de rebalanceos exitosos):** el inicio está
+  fijado — señal al cierre del 2026-12-31 y primer rebalanceo programado
+  el 2027-01-04 — se ejecute ese rebalanceo o no, y el primer fallo no
+  lo desplaza. Los meses con pausa operativa (§7) **cuentan** como meses
+  de medición: la pausa impide órdenes, pero el calendario, las
+  posiciones/efectivo reales y los benchmarks avanzan, y cada rebalanceo
+  omitido queda registrado con su causa.
 
 **Potencia honesta (calculada antes de correr, código en
 `hidden_files/fase3/potencia_protocolo.py`):** con vol ~11,5 % y Sharpe
@@ -101,16 +129,30 @@ paper «demuestra» el 90 % está vendiendo ruido.
 ### Por día (ciclo)
 - Equity overlay y por sleeve desde el ledger único, posiciones, cash,
   utilización de capital, PnL neto del día y acumulado, comisiones del día.
-- Precios benchmark del día (SPY, BTC, cash) del colector, con timestamp y
-  fuente; gap/regret acumulado contra cada benchmark congelado.
+- Precios benchmark del día (BIL, SPY, BTC y mezcla pasiva 85/15 SPY/BTC)
+  del colector, con timestamp y fuente, en las mismas fechas que la
+  serie principal también en pausa; gap/regret acumulado contra cada
+  benchmark congelado.
 - Estado de reconciliación contra broker (pasa/falla, diferencias), estado
   del kill switch, órdenes vivas, incidencias operativas.
 - Categoría contable de cada evento: fill económico / canario técnico /
   shadow / propuesta sin ejecutar. Nunca se suman entre categorías.
 
-Todo queda en el ledger único y en el reporte diario de 4 categorías
-(`Verdad_Economica_Spec.md` §3). Si un dato no se puede registrar, se
-registra su ausencia con código de razón; no se fabrica.
+Todo queda en el ledger único y en el reporte diario por categorías
+(`Verdad_Economica_Spec.md` §3), con la serie `PAPER_SIMULADO_MUSE`
+siempre separada de los fills IBKR reales: curvas distintas, ninguna
+sustituye huecos de la otra ni se suman o promedian. Si un dato no se
+puede registrar, se registra su ausencia con código de razón; no se
+fabrica. **Valoración ausente** es dato ausente: se anota la última
+valoración válida y su antigüedad en días, el periodo queda
+**provisional** y pasa a **definitivo** cuando la valoración que lo
+cierra llega, incorporando íntegro el retorno del intervalo. Nunca se
+imputa retorno cero ni se elimina el día o el mes. El cash solo devenga
+como BIL por el mecanismo documentado antes de usarlo (posición BIL
+real/simulada registrada, o devengo con fuente, fecha y precio/yield
+declarados); sin mecanismo o sin dato, valoración ausente/provisional,
+no un yield inventado. En pausa se registra igualmente cada día:
+posiciones y efectivo reales, benchmarks del día y rebalanceos omitidos.
 
 ## 4. Costos: qué cuenta como neto
 
@@ -122,6 +164,9 @@ registra su ausencia con código de razón; no se fabrica.
   lado sobre el nocional operado, como en el backtest, y se declara.
 - El costo de transferencia entre sleeves es cero por construcción (overlay);
   se anota como optimismo conocido en cada reporte, no se inventa un costo.
+- Comisiones y slippage de intervenciones, cierres forzados y salidas tras
+  fallo operativo cuentan igual que los de la operativa normal, en ×1 y
+  duplicados en ×2: el costo de que algo salga mal es parte de la serie.
 
 ## 5. Cómo se calcula P_éxito en vivo y se combina con el backtest
 
@@ -131,8 +176,14 @@ Tres cifras, siempre juntas, ninguna sola:
    con datos nuevos: es la evidencia previa, con su sesgo declarado.
 2. **P_vivo:** bootstrap por bloques de 21 días (10.000 réplicas de 252 días,
    misma definición: esperanza neta anualizada > 0 **y** retorno compuesto
-   12 meses > 0) sobre la serie diaria neta en vivo, base y ×2. Con 12 meses
-   es muy ancha; se reporta con su n y sin maquillar.
+   12 meses > 0) sobre la serie diaria neta en vivo **íntegra** — todos
+   los días del calendario de inicio a endpoint, incluidos pausa, fallos
+   e intervenciones —, base y ×2. Los días con valoración ausente no
+   aportan retorno cero fabricado: mientras el hueco está abierto la
+   cifra es provisional y se declara; al cerrarse, el retorno del
+   intervalo completo entra íntegro (marcado con su longitud) y la cifra
+   pasa a definitiva. Con 12 meses es muy ancha; se reporta con su n y
+   sin maquillar.
 3. **P_combinada (métrica de decisión):** bootstrap por bloques sobre la
    serie concatenada backtest + vivo, donde cada día de backtest entra con
    **peso α = 0,25** y cada día en vivo con peso 1 (muestreo ponderado de
@@ -150,11 +201,21 @@ protocolo deja de aplicar.
 
 ## 6. Criterios de éxito, suspenso y descarte (fijados antes de correr)
 
+Umbrales sin cambio por la enmienda 2026-12-20: estándar operativo
+P ≥0,85 base y ×2 (esperanza neta >0, Sharpe neto ≥0,8; orden de Csar
+2026-12-19, documento de arranque) y 0,90 como meta de excelencia /
+declaración de validación, que es la regla detallada a continuación.
+Todos se evalúan sobre la serie íntegra de §2.
+
 **Declarar >90 % (éxito)** solo en el endpoint primario (24 meses) o en la
 extensión (36), y solo si se cumplen **todas**:
 - P_combinada (α = 0,25) ≥ 0,90 en base **y** en ×2.
-- H2 intacta: cero intervenciones humanas en ejecución/salida durante el
-  periodo contado, reconciliación diaria sin fallos sin resolver.
+- Vista operativa íntegra para declarar además autonomía demostrada:
+  cero intervenciones humanas en ejecución/salida durante el periodo y
+  reconciliación diaria sin fallos sin resolver. Si la vista operativa
+  falla, la declaración económica se hace igual sobre la serie íntegra
+  (con el fallo y sus costos dentro) y lo que no se declara es la
+  operativa íntegra; el fallo nunca excluye días ni pérdidas.
 - Drawdown realizado ≤ 25 % y correlación diaria entre sleeves ≤ 0,5 en
   cualquier trimestre (invalidaciones de la ficha §4 no disparadas).
 - Costos reales dentro de lo modelado: comisión+slippage medio por
@@ -189,36 +250,52 @@ ahora para que nadie mueva la portería después.
   mes 12 (invalidaciones de la ficha).
 - Retorno neto vivo acumulado negativo a los 24 meses con P_vivo < 0,5.
 - H2 rota de forma no reparable: salida no autónoma repetida, fills no
-  reconocidos sin resolver, reconciliación fallida > 5 días de mercado.
-Descartar = la familia deja de operar en paper y se publica el resultado
-completo, incluido el negativo. No se «ajusta» la spec para rescatarla: eso
-sería otra familia y otro protocolo.
+  reconocidos sin resolver, reconciliación fallida > 5 días de mercado
+  (descarta la autonomía, no la medición).
+Descartar = la familia deja de enviar órdenes en paper y se publica el
+resultado completo, incluido el negativo; la serie económica (posiciones
+y efectivo reales que queden, benchmarks) se sigue registrando hasta el
+endpoint fijado. No se «ajusta» la spec para rescatarla: eso sería otra
+familia y otro protocolo.
 
 ## 7. Reglas de parada y miradas intermedias
 
-- **Parada operativa inmediata** (pausa, reloj detenido, no cuenta el mes):
-  fill no reconocido al cierre del día, reconciliación fallida, orden viva
-  no atribuida, kill switch activado, intervención humana en una salida.
-  Se reanuda solo con causa raíz documentada y, si el fallo es de
-  reconocimiento/salida, nueva cualificación de salida autónoma.
+- **Pausa operativa inmediata de órdenes** (el calendario y la medición
+  siguen; el mes cuenta): fill no reconocido al cierre del día,
+  reconciliación fallida, orden viva no atribuida, kill switch activado,
+  intervención humana en una salida. Durante la pausa se registran cada
+  día posiciones y efectivo reales, benchmarks y rebalanceos omitidos
+  con su causa. Se reanudan las órdenes solo con causa raíz documentada
+  y, si el fallo es de reconocimiento/salida, nueva cualificación de
+  salida autónoma; reanudar no desplaza el inicio ni el endpoint.
 - **Miradas trimestrales:** solo seguridad e invalidación (§6) y calidad de
   datos. Está prohibido declarar éxito antes del endpoint primario, parar
   por «ya va bien» o extender por «casi llega» fuera de la extensión única.
   Esto evita el sesgo de parada opcional.
 - **Parada por futilidad:** si a los 12 meses P_combinada < 0,60 en base y
-  ×2, se puede parar y descartar sin esperar a los 24; seguir midiendo no
-  cambiaría la conclusión y consume el experimento.
+  ×2, se pueden cesar las órdenes y descartar la familia sin esperar a
+  los 24; la serie se sigue registrando hasta el endpoint para que el
+  resultado publicado sea el íntegro, no el truncado.
 - Todo cambio de código en la ruta de ejecución durante el periodo exige
   regenerar manifiesto, registrar el cambio y justificar que no altera la
-  spec; si altera señales, tamaños o salidas, el reloj se reinicia.
+  spec; si altera señales, tamaños o salidas, es familia nueva con su
+  propia serie desde su propio inicio, y la serie de esta versión
+  continúa hasta su endpoint. Ningún cambio reinicia este reloj.
 
 ## 8. Reporte y cadencia
 
-Reporte diario automático (4 categorías, benchmarks, gap/regret) y resumen
-mensual tras cada rebalanceo: retorno neto vivo acumulado, DD, costos
-realizados vs modelo, P_vivo y P_combinada con sensibilidad α, estado H2,
-incidencias. Actualización a Csar solo ante logro, invalidación, parada o
-endpoint — no ruido mensual, salvo que él pida otra cadencia.
+Reporte diario automático por categorías y resumen mensual tras cada
+rebalanceo programado (ejecutado u omitido), en **dos vistas separadas**:
+(a) **económica íntegra** — curva principal neta ×1 y ×2 de inicio a la
+fecha contra BIL y contra la mezcla pasiva 85/15 SPY/BTC rebalanceada
+mensualmente en las mismas fechas (gap/regret, nunca PnL perdido),
+retorno neto vivo acumulado, DD, costos realizados vs modelo, P_vivo y
+P_combinada con sensibilidad α, marcando provisional lo que dependa de
+valoración pendiente; (b) **calidad operativa** — disponibilidad de
+registro, rebalanceos programados/ejecutados/omitidos, incidencias,
+intervenciones y valoración pendiente (días y antigüedad). Actualización
+a Csar solo ante logro, invalidación, pausa o endpoint — no ruido
+mensual, salvo que él pida otra cadencia.
 
 ## 9. Brazo shadow del LLM (medición paralela, sin órdenes)
 
@@ -274,8 +351,9 @@ autoridad de broker en este brazo; las familias deterministas no esperan por
 
 ## 10. Decisiones que quedan para Csar
 
-1. Arrancar o no, y cuándo (tras el veredicto de Codex y los requisitos
-   previos de `Verdad_Economica_Spec.md`).
+1. ~~Arrancar o no, y cuándo~~ — decidido por Csar el 2026-12-19:
+   arranca, señal 2026-12-31 y primer rebalanceo programado 2027-01-04,
+   capital USD 10.000 (ver documento de arranque).
 2. Presupuesto semanal duro de tokens/intentos para el brazo shadow LLM.
 3. Confirmar α = 0,25 como descuento del backtest y el endpoint primario de
    24 meses (o fijar otros valores **antes** de arrancar).
