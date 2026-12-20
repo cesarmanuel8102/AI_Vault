@@ -13,11 +13,8 @@ from datetime import date, datetime
 from types import SimpleNamespace
 
 HERE = pathlib.Path(__file__).resolve().parent
-QC_LAB = pathlib.Path(os.environ.get(
-    "SINLOCKOUT_QC_LAB",
-    HERE.parents[3] / "goals"
-    / "sistema-que-aprende-y-opera-con-ganancias-sostenidas-90"
-    / "hidden_files" / "qc_lab"))
+QC_LAB = pathlib.Path(os.environ["SINLOCKOUT_QC_LAB"]) if os.environ.get(
+    "SINLOCKOUT_QC_LAB") else None
 NOW = datetime(2026, 6, 1, 10, 31)  # lejos de TRADE_END y del vencimiento
 
 
@@ -58,7 +55,11 @@ def _load(name, filename, stub_algorithm_imports=False):
         # La v2 tiene guard try/except con stubs propios (incluye Leg);
         # sin el stub anterior en sys.modules usa los suyos.
         sys.modules.pop("AlgorithmImports", None)
-    spec = importlib.util.spec_from_file_location(name, QC_LAB / filename)
+    candidates = [QC_LAB / filename] if QC_LAB else [
+        HERE / "codigo" / "original" / filename,
+        HERE / "codigo" / "v2" / filename]
+    path = next(p for p in candidates if p.exists())
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
