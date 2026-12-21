@@ -1,0 +1,248 @@
+{
+  "project": 41352137,
+  "backtest": "f90668aebdb5df5c223e24967cc4a0c4",
+  "status": "Completed.",
+  "orders": 0,
+  "progress": 1.0,
+  "source_sha256": "cad7100f62962d0b810555c6d9d7e5e6c8fb83d37b99affe8068b8b654415b5b",
+  "cases": {
+    "SPY_MAR": {
+      "counts": {
+        "slices": 414,
+        "U_real": 414,
+        "L_real": 414,
+        "S_real": 414,
+        "valid": 414,
+        "nonpositive": 0,
+        "prior_stop": 0,
+        "expected": 414
+      },
+      "exits": {
+        "03240941": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": 0.0,
+          "halfspread_usd": 19.5,
+          "short_width_fraction": 0.1538,
+          "mid_move_usd": 299.5,
+          "short_width_multiple": 1.5,
+          "elapsed_min": 1,
+          "liq_change": 0.22,
+          "prior_above_stop": true,
+          "spot_step_pct": -0.0768,
+          "spot_since_entry_pct": -1.5416
+        },
+        "03241053": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": 0.0,
+          "halfspread_usd": 43.0,
+          "short_width_fraction": 0.0465,
+          "mid_move_usd": 170.0,
+          "short_width_multiple": 1.0,
+          "elapsed_min": 1,
+          "liq_change": -0.46,
+          "prior_above_stop": true,
+          "spot_step_pct": 0.0321,
+          "spot_since_entry_pct": -0.9395
+        }
+      }
+    },
+    "SPY_LOSS": {
+      "counts": {
+        "slices": 1502,
+        "U_real": 1502,
+        "L_real": 1502,
+        "S_real": 1502,
+        "valid": 1502,
+        "nonpositive": 0,
+        "prior_stop": 0,
+        "expected": 1502
+      },
+      "exits": {
+        "04080931": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": 0.0,
+          "halfspread_usd": 8.0,
+          "short_width_fraction": 0.375,
+          "mid_move_usd": -936.0,
+          "short_width_multiple": 1.0,
+          "elapsed_min": 1051,
+          "liq_change": -3.74,
+          "prior_above_stop": true,
+          "spot_step_pct": 2.5856,
+          "spot_since_entry_pct": 3.2434
+        }
+      }
+    },
+    "SPY_APR": {
+      "counts": {
+        "slices": 2073,
+        "U_real": 2073,
+        "L_real": 2073,
+        "S_real": 2073,
+        "valid": 2073,
+        "nonpositive": 0,
+        "prior_stop": 0,
+        "expected": 2073
+      },
+      "exits": {
+        "04141321": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": 0.0,
+          "halfspread_usd": 12.5,
+          "short_width_fraction": 0.12,
+          "mid_move_usd": 296.0,
+          "short_width_multiple": 1.5,
+          "elapsed_min": 1,
+          "liq_change": 0.02,
+          "prior_above_stop": true,
+          "spot_step_pct": 0.0043,
+          "spot_since_entry_pct": 1.7901
+        },
+        "04171232": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": 0.0,
+          "halfspread_usd": 17.5,
+          "short_width_fraction": 0.4857,
+          "mid_move_usd": 582.0,
+          "short_width_multiple": 5.67,
+          "elapsed_min": 1,
+          "liq_change": 0.01,
+          "prior_above_stop": true,
+          "spot_step_pct": 0.0155,
+          "spot_since_entry_pct": 4.4592
+        }
+      }
+    },
+    "IWM_LOSS": {
+      "counts": {
+        "slices": 212,
+        "U_real": 212,
+        "L_real": 212,
+        "S_real": 212,
+        "valid": 212,
+        "nonpositive": 0,
+        "prior_stop": 0,
+        "expected": 212
+      },
+      "exits": {
+        "06171401": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": -0.0,
+          "halfspread_usd": 1142.0,
+          "short_width_fraction": 0.7373,
+          "mid_move_usd": -26.0,
+          "short_width_multiple": 105.25,
+          "elapsed_min": 1,
+          "liq_change": -1.91,
+          "prior_above_stop": true,
+          "spot_step_pct": -0.7102,
+          "spot_since_entry_pct": -0.2616
+        }
+      }
+    },
+    "IWM_JUN": {
+      "counts": {
+        "slices": 722,
+        "U_real": 722,
+        "L_real": 722,
+        "S_real": 722,
+        "valid": 722,
+        "nonpositive": 0,
+        "prior_stop": 0,
+        "expected": 722
+      },
+      "exits": {
+        "06220957": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": -0.0,
+          "halfspread_usd": 6.0,
+          "short_width_fraction": 0.4167,
+          "mid_move_usd": 181.5,
+          "short_width_multiple": 1.25,
+          "elapsed_min": 1,
+          "liq_change": 0.08,
+          "prior_above_stop": true,
+          "spot_step_pct": 0.0869,
+          "spot_since_entry_pct": 2.285
+        },
+        "06230931": {
+          "flags": [
+            "real",
+            "real",
+            "real"
+          ],
+          "size_ok": [
+            true,
+            true
+          ],
+          "delta_ref": -0.0,
+          "halfspread_usd": 15.0,
+          "short_width_fraction": 0.4,
+          "mid_move_usd": 6.5,
+          "short_width_multiple": 3.0,
+          "elapsed_min": 1051,
+          "liq_change": -1.55,
+          "prior_above_stop": true,
+          "spot_step_pct": -1.7909,
+          "spot_since_entry_pct": 0.0205
+        }
+      }
+    }
+  }
+}

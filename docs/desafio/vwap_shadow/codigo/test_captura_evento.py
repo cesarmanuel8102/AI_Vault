@@ -71,8 +71,8 @@ EVENTO_SINTETICO = {
 
 def correr(*args, debe_fallar=False):
     resultado = subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
-        capture_output=True, text=True)
+        [sys.executable, "-X", "utf8", str(SCRIPT), *args],
+        capture_output=True, text=True, encoding="utf-8")
     if debe_fallar:
         assert resultado.returncode != 0, resultado.stdout
     else:

@@ -1,5 +1,7 @@
 # Shadow VWAP — captura y verificación
 
+[Corte de Codex del 20 de diciembre](CORTE_CODEX_2026-12-20.md) con la auditoría en QuantConnect, los resultados históricos y la [captura prospectiva de solo lectura](codigo/RECORDER.md). El primer corte de Muse se conserva debajo.
+
 Paquete de captura/verificación del shadow VWAP (vertical débito con
 retroceso a VWAP y puerta de no-entrar; SPY/IWM, largo/corto, brazo de
 control emparejado, costos ×1/×2). Sin órdenes y sin conexión a IBKR ni a

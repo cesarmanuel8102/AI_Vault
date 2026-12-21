@@ -1,0 +1,67 @@
+{
+  "periodo": "diagnostico_2026",
+  "calendario": "XNYS exchange_calendars 4.13.4",
+  "eventos_medibles": 30,
+  "retorno_medio_pb": -9.38823915831836,
+  "eventos_sin_rv60": 10,
+  "candidatos_sin_rv60": 479,
+  "fraccion_emparejada": 0.5333333333333333,
+  "control_missing": 14,
+  "cobertura": {
+    "SPY": {
+      "sesiones": 243,
+      "completas": 243,
+      "esperadas": 18918,
+      "validas": 18918
+    },
+    "IWM": {
+      "sesiones": 243,
+      "completas": 243,
+      "esperadas": 18918,
+      "validas": 18918
+    }
+  },
+  "registros": {
+    "CONTROL": 2347,
+    "suppressed_late": 8,
+    "VWAP": 30
+  },
+  "eventos_por_etf": {
+    "SPY": 13,
+    "IWM": 17
+  },
+  "dias_con_evento": 28,
+  "emparejados": 16,
+  "pares_medibles": 16,
+  "diferencia_media_pb": -5.957851530515451,
+  "estado_etf_eventos": {
+    "bar_proxy_sin_yield": 17,
+    "borrow_unverified": 13
+  },
+  "sha256_csv": {
+    "SPY01.csv": "0058a6d135a5c99b9108fd4c768ab4a9f71450aa33f333efeddc39f185c08fd9",
+    "SPY02.csv": "62a16de60422604f783813c0bdf133784482106c669888e58553f0664e2ea9df",
+    "SPY03.csv": "c7b8bcebd703605e1ccc00271e30cfdefc627af5c5a26bf33828e6d7ca3d49ec",
+    "SPY04.csv": "e6b82832b6393ad5766c6052b9773b3bfdd01616191c478075d76dbcf6509c5e",
+    "SPY05.csv": "24c9bad349951817f9b8e82958fa4979f063dd59e893effcfe1994d7f32da9fc",
+    "SPY06.csv": "1638ae3c378609d8999707cdfc449eb753b392b3fbc0067c5fe5e8467ea3b150",
+    "SPY07.csv": "4f3c8257f9692af3e107895860089b39701909e9f1cf0314b1067a112fd55305",
+    "SPY08.csv": "be53f585b18f2cdb4d4ea407ca0c5b1808106af757994e89d5cd7f31bc3b5b6d",
+    "SPY09.csv": "55687bdc091c7af3ec29fccb7a873902e87585d67cfca496bfcd1a14a3d5866d",
+    "SPY10.csv": "2a912e37f7961f105e8f0d1cf8beec801918a81411b74e17ee6fe8157dcb2af2",
+    "SPY11.csv": "1fcea961f97b9e2345b475aaef8316bbfa8e7e40bab5ddf0146013c97a08c36f",
+    "SPY12.csv": "d587cae55b6c6877624cb6664fb2e453881c318dcdbcc9018917a04371885d74",
+    "IWM01.csv": "f1da0d1dab8e4525b106d9b95b423ee86c04bfd6fe11bdbf66eefb1231b118a4",
+    "IWM02.csv": "5a40faac2a226e91677b22bbe7337421a48e08bf8acee26e25bd108f589fd104",
+    "IWM03.csv": "f9d12938d44d455530b715636e91e8460ac95c7985f57c02fbc5cd33ab15e05c",
+    "IWM04.csv": "613bb0f278fa973e1de7f95eb498e0bbcc529258d090db31b88802ad729ca731",
+    "IWM05.csv": "4117bf300890dc48f715e8c0c6deb2ade0635db9c6854a436cbcceaabb5165e1",
+    "IWM06.csv": "9e3a460facf1da31394faeab03f41aa002076016c0d5c5abcec21f5075d92f8c",
+    "IWM07.csv": "cc773e25ea7d00edcf038c694349ddddaff19d67d7f45c0187aa2725a1a13ac8",
+    "IWM08.csv": "205647ff3ec1f0cd2eabf67eebe6a4ed9b2a0250f0e924f6a0f668785246b951",
+    "IWM09.csv": "64a5c0821e87468d208c89e45577d81ade76633db4ef87ff97026ab4d01c011c",
+    "IWM10.csv": "825e6b74d820a0992b0c31d6d3784495d8da0de870c3d01b062e68fa1967eb1d",
+    "IWM11.csv": "e0b9bd716a8bc356d7cdc21d885e8a21ac2305aee1ee7208086f0208b30f476c",
+    "IWM12.csv": "4b7baedca80f4eb33740ec2018971658c276aacde5dbf6680150156a9d0af535"
+  }
+}
