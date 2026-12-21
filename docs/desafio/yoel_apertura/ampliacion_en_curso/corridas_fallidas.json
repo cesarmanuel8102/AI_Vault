@@ -1,0 +1,15 @@
+[
+  {
+    "id": {
+      "projectId": 41383628,
+      "backtestId": "b6eedf49c2788be7661ac9cd938d7808"
+    },
+    "status": "Runtime Error",
+    "error": "2026-12-19 00:00:00 Runtime Error: \n  at on_end_of_algorithm\n    assert self.object_store.save(key,encoded) and self.object_store.read(key)==encoded\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n in main.py: line 115\n",
+    "parametros": {
+      "family": "etf",
+      "first": "20260101",
+      "last": "20261218"
+    }
+  }
+]
