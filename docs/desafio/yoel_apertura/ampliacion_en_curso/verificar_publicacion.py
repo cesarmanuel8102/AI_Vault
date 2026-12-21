@@ -27,6 +27,18 @@ def verify():
         assert dollars(op["bruto"]) - dollars(op["comisiones"]) == dollars(op["neto"]), op
         fills[op["brazo"]].append(op)
     portfolios = rows("comparacion.csv")
+    fill_cash = defaultdict(Decimal)
+    fill_qty = defaultdict(Decimal)
+    fill_fees = defaultdict(Decimal)
+    for fill in rows("fills_qc.csv"):
+        name = fill["cartera"]
+        quantity = dollars(fill["cantidad"])
+        fee = dollars(fill["comision"])
+        assert dollars(fill["ask_envio"]) >= dollars(fill["bid_envio"]) > 0
+        fill_qty[name, fill["contrato"]] += quantity
+        fill_cash[name] -= 100 * quantity * dollars(fill["precio"]) + fee
+        fill_fees[name] += fee
+    assert all(quantity == 0 for quantity in fill_qty.values())
     assert set(fills).issubset({r["brazo"] for r in portfolios})
     for row in portfolios:
         run = runs[row["brazo"]]
@@ -41,6 +53,8 @@ def verify():
         assert abs(sum(pnl) - dollars(row["neto"])) <= Decimal("0.011")
         assert dollars(stats["Net Profit"]) == dollars(row["neto"])
         assert fees == dollars(row["fees"]) == -dollars(stats["Fees"])
+        assert fill_fees[row["brazo"]] == fees
+        assert abs(fill_cash[row["brazo"]] - dollars(row["neto"])) <= Decimal("0.011")
         assert dollars(stats["Holdings"]) == dollars(stats["Unrealized"]) == 0
     print(f"{len(portfolios)} carteras y {sum(map(len, fills.values()))} operaciones conciliadas.")
 
