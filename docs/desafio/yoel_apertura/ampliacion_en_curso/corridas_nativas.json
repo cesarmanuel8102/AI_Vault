@@ -1,0 +1,224 @@
+[
+  {
+    "corrida": "acciones-20200101-20200131",
+    "projectId": 41383553,
+    "backtestId": "5625d76751a0c80a75fe5915b9622033",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383549",
+      "column": "0",
+      "first": "20200101",
+      "last": "20200131"
+    },
+    "metricas": {
+      "Entries": "0",
+      "Closed": "0",
+      "Net Profit": "$0.00",
+      "Fees": "-$0.00",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "21",
+      "No 0DTE Skips": "0",
+      "Quote Skips": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383553/5625d76751a0c80a75fe5915b9622033"
+  },
+  {
+    "corrida": "cartera-cap-20260101-20261218",
+    "projectId": 41383632,
+    "backtestId": "433c5b4abb6d9228d3527a1427d0a23b",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "cap-20260101-20261218",
+      "days": "243"
+    },
+    "metricas": {
+      "Entries": "1",
+      "Closed": "1",
+      "Net Profit": "$2,163.00",
+      "Fees": "-$19.50",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "243",
+      "No 0DTE Skips": "3",
+      "Quote Skips": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383632/433c5b4abb6d9228d3527a1427d0a23b"
+  },
+  {
+    "corrida": "etf-20200101-20200131",
+    "projectId": 41383553,
+    "backtestId": "b9f71126c762781f44922ba730104508",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383549",
+      "column": "1",
+      "first": "20200101",
+      "last": "20200131"
+    },
+    "metricas": {
+      "Entries": "0",
+      "Closed": "0",
+      "Net Profit": "$0.00",
+      "Fees": "-$0.00",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "21",
+      "No 0DTE Skips": "0",
+      "Quote Skips": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383553/b9f71126c762781f44922ba730104508"
+  },
+  {
+    "corrida": "global-20200101-20200131",
+    "projectId": 41383553,
+    "backtestId": "d699b28f267775745b3a88d7d3bb8a31",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383549",
+      "column": "3",
+      "first": "20200101",
+      "last": "20200131"
+    },
+    "metricas": {
+      "Entries": "0",
+      "Closed": "0",
+      "Net Profit": "$0.00",
+      "Fees": "-$0.00",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "21",
+      "No 0DTE Skips": "0",
+      "Quote Skips": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383553/d699b28f267775745b3a88d7d3bb8a31"
+  },
+  {
+    "corrida": "nativa-202001",
+    "projectId": 41383549,
+    "backtestId": "2004aece0fe0d5f0453c9572b7fead84",
+    "estado": "Completed.",
+    "parametros": {
+      "month": "202001"
+    },
+    "metricas": {
+      "Days": "21",
+      "ControlMatches": "21",
+      "FundsDaily": "2186.6666666666665",
+      "CapDaily": "507.23809523809524",
+      "FundsListed": "2204",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41383549/2004aece0fe0d5f0453c9572b7fead84"
+  },
+  {
+    "corrida": "nativa-202002",
+    "projectId": 41383549,
+    "backtestId": "34e09052b785fdabe6e573d93455dcc6",
+    "estado": "Completed.",
+    "parametros": {
+      "month": "202002"
+    },
+    "metricas": {
+      "Days": "19",
+      "ControlMatches": "19",
+      "FundsDaily": "2179.4210526315787",
+      "CapDaily": "505.63157894736844",
+      "FundsListed": "2210",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41383549/34e09052b785fdabe6e573d93455dcc6"
+  },
+  {
+    "corrida": "rank-cap-20260101-20261218",
+    "projectId": 41383628,
+    "backtestId": "01928382a3082cbcc3e5f06c2c5d8cea",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "cap",
+      "first": "20260101",
+      "last": "20261218"
+    },
+    "metricas": {
+      "Days": "243",
+      "ControlMatches": "243",
+      "LocatedDaily": "659.1810699588477",
+      "ScoredDaily": "233.97119341563786",
+      "NominalDaily": "660.9711934156379",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41383628/01928382a3082cbcc3e5f06c2c5d8cea"
+  }
+]
