@@ -1,0 +1,7 @@
+﻿grupo,clase,n,ruptura_neto,retesteo_neto,cambio
+ETF,ambas,12,-4350.380000,-13083.640000,-8733.260000
+ETF,solo_ruptura,9,3058.645000,0,-3058.645000
+ETF,solo_retesteo,0,0,0,0
+TOP50,ambas,93,-49474.925000,-73358.620000,-23883.695000
+TOP50,solo_ruptura,56,-33558.395000,0,33558.395000
+TOP50,solo_retesteo,0,0,0,0

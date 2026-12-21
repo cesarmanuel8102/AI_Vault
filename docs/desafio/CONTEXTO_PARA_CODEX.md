@@ -1,5 +1,7 @@
 # Contexto para Codex — desafío «sistema que aprende y opera» (2026-12-17)
 
+**Ranking de las 09:25 y señal original de Yoel.** [Resultados por período y operación, corridas QC y estado del universo ampliado](yoel_apertura/README.md).
+
 **Actualización para Muse, 21/12/2026.** [Resultados finales de Yoel 0DTE, historial de pruebas y evidencia por operación](yoel_0dte_20261221/README.md).
 
 Documento de traspaso. Si estás leyendo esto al volver, empieza por aquí,

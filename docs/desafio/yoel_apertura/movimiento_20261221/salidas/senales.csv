@@ -1,0 +1,89 @@
+﻿window,arm,metric,value
+extra,M5,Signals,22
+extra,M5,MA20 Signals,15
+extra,M5,MA40 Signals,7
+extra,M5,MA100 Signals,0
+extra,M5,MA200 Signals,0
+extra,M5,Repeated qualifying signals,0
+extra,M5,No 0DTE Skips,18
+extra,M5,Quote Skips,0
+extra,M5,Economics Skips,0
+extra,M5,Quality Skips,0
+extra,M5,Entries,4
+extra,ATR,Signals,22
+extra,ATR,MA20 Signals,15
+extra,ATR,MA40 Signals,7
+extra,ATR,MA100 Signals,0
+extra,ATR,MA200 Signals,0
+extra,ATR,Repeated qualifying signals,0
+extra,ATR,No 0DTE Skips,18
+extra,ATR,Quote Skips,0
+extra,ATR,Economics Skips,0
+extra,ATR,Quality Skips,0
+extra,ATR,Entries,4
+replica,M5,Signals,37
+replica,M5,MA20 Signals,29
+replica,M5,MA40 Signals,5
+replica,M5,MA100 Signals,3
+replica,M5,MA200 Signals,0
+replica,M5,Repeated qualifying signals,3
+replica,M5,No 0DTE Skips,12
+replica,M5,Quote Skips,0
+replica,M5,Economics Skips,0
+replica,M5,Quality Skips,0
+replica,M5,Entries,25
+replica,ATR,Signals,37
+replica,ATR,MA20 Signals,29
+replica,ATR,MA40 Signals,5
+replica,ATR,MA100 Signals,3
+replica,ATR,MA200 Signals,0
+replica,ATR,Repeated qualifying signals,3
+replica,ATR,No 0DTE Skips,12
+replica,ATR,Quote Skips,0
+replica,ATR,Economics Skips,0
+replica,ATR,Quality Skips,0
+replica,ATR,Entries,25
+original,M5,Signals,37
+original,M5,MA20 Signals,24
+original,M5,MA40 Signals,13
+original,M5,MA100 Signals,0
+original,M5,MA200 Signals,0
+original,M5,Repeated qualifying signals,0
+original,M5,No 0DTE Skips,8
+original,M5,Quote Skips,0
+original,M5,Economics Skips,0
+original,M5,Quality Skips,0
+original,M5,Entries,29
+original,ATR,Signals,37
+original,ATR,MA20 Signals,24
+original,ATR,MA40 Signals,13
+original,ATR,MA100 Signals,0
+original,ATR,MA200 Signals,0
+original,ATR,Repeated qualifying signals,0
+original,ATR,No 0DTE Skips,8
+original,ATR,Quote Skips,0
+original,ATR,Economics Skips,0
+original,ATR,Quality Skips,0
+original,ATR,Entries,29
+recent,M5,Signals,3
+recent,M5,MA20 Signals,2
+recent,M5,MA40 Signals,1
+recent,M5,MA100 Signals,0
+recent,M5,MA200 Signals,0
+recent,M5,Repeated qualifying signals,0
+recent,M5,No 0DTE Skips,0
+recent,M5,Quote Skips,0
+recent,M5,Economics Skips,0
+recent,M5,Quality Skips,0
+recent,M5,Entries,3
+recent,ATR,Signals,3
+recent,ATR,MA20 Signals,2
+recent,ATR,MA40 Signals,1
+recent,ATR,MA100 Signals,0
+recent,ATR,MA200 Signals,0
+recent,ATR,Repeated qualifying signals,0
+recent,ATR,No 0DTE Skips,0
+recent,ATR,Quote Skips,0
+recent,ATR,Economics Skips,0
+recent,ATR,Quality Skips,0
+recent,ATR,Entries,3
