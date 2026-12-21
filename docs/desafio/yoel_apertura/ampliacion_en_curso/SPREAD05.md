@@ -1,5 +1,7 @@
 # Yoel 0DTE con límite de horquilla de entrada
 
+La [validación de 2020–2025 y la prueba del strike alternativo](validacion_spread05/README.md) encontraron pérdidas históricas con ambas variantes. Esta página documenta el resultado inicial de 2026.
+
 Se compararon dos cuentas simuladas de 100.000 USD en 243 sesiones hasta el 18 de diciembre de 2026. Ambas podían operar todas las acciones ordinarias estadounidenses del universo diario de gran capitalización. El ranking de las 09:25 se registró para atribución. Cada entrada conservó la señal de Yoel, el objetivo de delta 0,70, vencimiento ese día, hasta el 10 % del efectivo disponible, TP10 y los controles de salida de los minutos 5 y 15.
 
 | Variante | Entradas | Ganadoras | Neto USD | Peor operación USD | Comisiones USD | Drawdown de QC |
