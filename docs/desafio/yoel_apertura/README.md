@@ -16,7 +16,7 @@ Cada brazo empezó con 100.000 USD y dimensionó sus órdenes según su propio s
 - [Estudio de movimiento, vehículos, escenarios de gráfico y premercado](movimiento_20261221/INFORME.md) y [protocolo del ranking](movimiento_20261221/preapertura/PROTOCOLO.md) y [registro de 21 corridas anteriores](movimiento_20261221/registro_qc.json).
 - [Primera ruptura, recuperación del nivel y efectivo](retest_0925/RESULTADOS.md). Esta prueba cambió el disparador de entrada. Sus operaciones se contabilizan por separado de la señal original.
 - [Evidencia de las doce corridas terminadas](corridas_qc.json), con proyecto, backtest, parámetros, estadísticas de QC y URL. Cada carpeta contiene las fuentes LEAN correspondientes. El universo de seis ETF comprende DIA, GLD, IWM, QQQ, SPY y USO.
-- [Ampliación a acciones y ETF](ampliacion_en_curso/ESTADO.md). El comparativo económico de este universo queda pendiente.
+- [Resultados de la ampliación a acciones y ETF](ampliacion_en_curso/RESULTADOS_NATIVOS.md), [corridas finalizadas en QC](ampliacion_en_curso/corridas_nativas.json) y [cobertura histórica de los universos](ampliacion_en_curso/ESTADO.md). Las carteras completas y los pilotos mensuales aparecen con sus fechas por separado.
 - [Corte anterior y controles de salida](../yoel_0dte_20261221/README.md).
 
 ## Reproducir la contabilidad
