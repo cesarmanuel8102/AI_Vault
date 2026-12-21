@@ -12,6 +12,7 @@ El mayor puntaje premercado decide el favorito antes de comprobar la señal orig
 |---|---:|---:|---:|---:|
 | acciones-20200101-20200131 | 0 | 0 | 0.00 | Ninguna |
 | baseamplia-cap-20200101-20200131 | 17 | 8 | -10,021.56 | -5,358.25 |
+| baseamplia-cap-20260101-20261218 | 143 | 29 | -98,934.02 | -7,114.13 |
 | cartera-cap-20200101-20251231 | 2 | 0 | -10,224.85 | -6,548.85 |
 | cartera-cap-20260101-20261218 | 1 | 1 | 2,163.00 | Ninguna |
 | control6-20260101-20261218 | 1 | 1 | 766.26 | Ninguna |
@@ -35,11 +36,14 @@ El bruto usa los precios de ejecución simulados e incorpora la fricción que re
 | Cartera | Bruto USD | Comisiones USD | Suma ganadoras USD | Suma perdedoras USD | Fecha y contrato de la peor operación |
 |---|---:|---:|---:|---:|---|
 | baseamplia-cap-20200101-20200131 | -9,742.21 | 279.35 | 2,332.65 | -12,354.21 | 2020-01-17, AHC   200117C00070000 200117C00070000 |
+| baseamplia-cap-20260101-20261218 | -97,039.92 | 1,894.10 | 7,452.08 | -106,386.10 | 2026-01-09, TGT   260109C00105000 |
 | cartera-cap-20200101-20251231 | -10,194.95 | 29.90 | 0.00 | -10,224.85 | 2020-03-13, DOW   200313P00028500 |
 | cartera-cap-20260101-20261218 | 2,182.50 | 19.50 | 2,163.00 | 0.00 | 2026-04-10, AAOI  260410C00143000 |
 | control6-20260101-20261218 | 781.86 | 15.60 | 766.26 | 0.00 | 2026-12-15, QQQ   261215P00637000 |
 
 En la cartera de referencia `baseamplia-cap-20200101-20200131`, 17 operaciones ejecutadas estuvieron fuera del primer puesto de las 09:25 ET (8 ganadoras y 9 perdedoras). Su aporte neto fue -10,021.56 USD. Es atribución dentro de esa cartera con su propio efectivo y límite de posiciones.
+
+En la cartera de referencia `baseamplia-cap-20260101-20261218`, 142 operaciones ejecutadas estuvieron fuera del primer puesto de las 09:25 ET (28 ganadoras y 114 perdedoras). Su aporte neto fue -99,077.52 USD. Es atribución dentro de esa cartera con su propio efectivo y límite de posiciones.
 
 [Detalle de ejecución de QC con hora ET, contrato, precio, cantidad, motivo y comisión](fills_qc.csv).
 
@@ -49,9 +53,18 @@ Se reconstruye cada operación con el bid y el ask que LEAN guardó al enviar ca
 
 | Cartera | P&L teórico al punto medio USD | Coste de horquilla USD | Diferencia adicional de ejecución USD | Comisiones USD | Neto USD |
 |---|---:|---:|---:|---:|---:|
-| baseamplia-cap-20200101-20200131 | -3,740.50 | 5,000.50 | 1,001.21 | 279.35 | -10,021.56 |
+| baseamplia-cap-20200101-20200131 | -4,111.00 | 4,915.00 | 716.21 | 279.35 | -10,021.56 |
+| baseamplia-cap-20260101-20261218 | 1,127.50 | 94,430.50 | 3,736.92 | 1,894.10 | -98,934.02 |
 | cartera-cap-20200101-20251231 | -2,715.00 | 7,225.00 | 254.95 | 29.90 | -10,224.85 |
 | cartera-cap-20260101-20261218 | 7,200.00 | 4,800.00 | 217.50 | 19.50 | 2,163.00 |
 | control6-20260101-20261218 | 978.00 | 66.00 | 130.14 | 15.60 | 766.26 |
+
+Al vencer la opción se conserva el importe de ejercicio que registró LEAN. Las acciones recibidas o entregadas se contabilizan con multiplicador 1, y los contratos con multiplicador 100. Los cruces de horquilla son una atribución para las cantidades y horas de las órdenes originales. Una estrategia que cambiase de precio también podría cambiar de señales, tamaño y salidas.
+
+En `baseamplia-cap-20200101-20200131`, 9 de 17 entradas tenían una horquilla superior al 10 % del ask. Hubo 1 vencimientos con contratos residuales, 0 entregas de acciones y 0 liquidaciones por margen. El resultado incluye el coste y la variación de esas acciones hasta su liquidación.
+
+En `baseamplia-cap-20260101-20261218`, 127 de 143 entradas tenían una horquilla superior al 10 % del ask. Hubo 4 vencimientos con contratos residuales, 3 entregas de acciones y 2 liquidaciones por margen. El resultado incluye el coste y la variación de esas acciones hasta su liquidación.
+
+[Desglose del control de acciones en 2026, horquillas y vencimientos](CONTROL_ACCIONES_2026.md).
 
 [Intentos que no completaron la verificación](corridas_fallidas.json). Se excluyen de estadísticas económicas.

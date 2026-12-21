@@ -36,7 +36,9 @@
       "SID skips": "0",
       "Ranked sessions": "21",
       "No 0DTE Skips": "0",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383553/5625d76751a0c80a75fe5915b9622033"
   },
@@ -81,9 +83,58 @@
       "SID skips": "0",
       "Ranked sessions": "21",
       "No 0DTE Skips": "174",
-      "Quote Skips": "1"
+      "Quote Skips": "1",
+      "Residual expirations": "1",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41384514/3ef859e51693b4ad96ff7994f9fa479a"
+  },
+  {
+    "corrida": "baseamplia-cap-20260101-20261218",
+    "projectId": 41385219,
+    "backtestId": "340703350e7a768005a9e7aa28b9b01d",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "cap-20260101-20261218",
+      "days": "243",
+      "arm": "todos",
+      "membership": "41381690/cap-deltas.json"
+    },
+    "metricas": {
+      "Entries": "143",
+      "Closed": "143",
+      "Net Profit": "$-98,934.02",
+      "Fees": "-$1,894.10",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "243",
+      "No 0DTE Skips": "1725",
+      "Quote Skips": "101",
+      "Residual expirations": "4",
+      "Physical settlements": "3"
+    },
+    "url": "https://www.quantconnect.com/project/41385219/340703350e7a768005a9e7aa28b9b01d"
   },
   {
     "corrida": "cartera-cap-20200101-20251231",
@@ -124,7 +175,9 @@
       "SID skips": "0",
       "Ranked sessions": "1508",
       "No 0DTE Skips": "13",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383632/d686cec86f64ecafda5ec3a37241622b"
   },
@@ -167,7 +220,9 @@
       "SID skips": "0",
       "Ranked sessions": "243",
       "No 0DTE Skips": "3",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383632/433c5b4abb6d9228d3527a1427d0a23b"
   },
@@ -210,7 +265,9 @@
       "SID skips": "0",
       "Ranked sessions": "243",
       "No 0DTE Skips": "0",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383632/ac8810749ba6b68c9f500fd76391b842"
   },
@@ -251,7 +308,9 @@
       "SID skips": "0",
       "Ranked sessions": "21",
       "No 0DTE Skips": "0",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383553/b9f71126c762781f44922ba730104508"
   },
@@ -292,7 +351,9 @@
       "SID skips": "0",
       "Ranked sessions": "21",
       "No 0DTE Skips": "0",
-      "Quote Skips": "0"
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383553/d699b28f267775745b3a88d7d3bb8a31"
   },

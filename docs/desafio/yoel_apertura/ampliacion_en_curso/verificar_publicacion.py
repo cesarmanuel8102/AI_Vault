@@ -34,9 +34,12 @@ def verify():
         name = fill["cartera"]
         quantity = dollars(fill["cantidad"])
         fee = dollars(fill["comision"])
-        assert dollars(fill["ask_envio"]) >= dollars(fill["bid_envio"]) > 0
+        if fill["motivo"] not in ("VENCIMIENTO", "ENTREGA_ACCIONES"):
+            assert dollars(fill["ask_envio"]) >= dollars(fill["bid_envio"]) > 0
+        multiplier = int(fill["multiplicador"])
+        assert multiplier == (100 if fill["contrato"] == fill["opcion_origen"] else 1)
         fill_qty[name, fill["contrato"]] += quantity
-        fill_cash[name] -= 100 * quantity * dollars(fill["precio"]) + fee
+        fill_cash[name] -= multiplier * quantity * dollars(fill["precio"]) + fee
         fill_fees[name] += fee
     assert all(quantity == 0 for quantity in fill_qty.values())
     assert set(fills).issubset({r["brazo"] for r in portfolios})
