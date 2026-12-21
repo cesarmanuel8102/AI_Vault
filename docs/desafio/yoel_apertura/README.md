@@ -11,6 +11,8 @@ Cada brazo empezó con 100.000 USD y dimensionó sus órdenes según su propio s
 
 ## Dónde revisar cada prueba
 
+- [Control de grandes capitalizaciones y límite de spread del 5 % en 2026](ampliacion_en_curso/SPREAD05.md). Incluye las órdenes y la comprobación de profundidad.
+
 - [Resultados, operaciones y atribución 2018–2019](yoel_0925_2018_2019/comparacion.csv).
 - [Comparación 2020–2026](yoel_0925_2020_2026/comparacion.csv), [operaciones](yoel_0925_2020_2026/operaciones.csv), [ganadoras y perdedoras excluidas](yoel_0925_2020_2026/excluidas.csv), [comparación 2020–2025 y 2026](yoel_0925_2020_2026/por_periodo.csv) y [desglose anual de las carteras continuas](yoel_0925_2020_2026/por_año.csv).
 - [Estudio de movimiento, vehículos, escenarios de gráfico y premercado](movimiento_20261221/INFORME.md) y [protocolo del ranking](movimiento_20261221/preapertura/PROTOCOLO.md) y [registro de 21 corridas anteriores](movimiento_20261221/registro_qc.json).

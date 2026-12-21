@@ -1,6 +1,41 @@
 [
   {
     "id": {
+      "projectId": 41387459,
+      "backtestId": "f21dff41c2516fc3d36378c7074d7ba7"
+    },
+    "status": "Runtime Error",
+    "error": "[ERROR] FATAL UNHANDLED EXCEPTION:",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "cap-20260101-20261218",
+      "days": "243",
+      "arm": "todos",
+      "membership": "41381690/cap-deltas.json",
+      "max_spread_ask": "0.05"
+    }
+  },
+  {
+    "id": {
       "projectId": 41383628,
       "backtestId": "b6eedf49c2788be7661ac9cd938d7808"
     },

@@ -90,6 +90,53 @@
     "url": "https://www.quantconnect.com/project/41384514/3ef859e51693b4ad96ff7994f9fa479a"
   },
   {
+    "corrida": "baseamplia-cap-20200101-20251231",
+    "projectId": 41385219,
+    "backtestId": "63891dfd78aa66bc978a952d59d5061a",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20200101",
+      "last": "20251231",
+      "column": "0",
+      "segments": "cap-20200101-20221231,cap-20230101-20251231",
+      "days": "1508",
+      "arm": "todos",
+      "membership": "41381690/cap-deltas.json"
+    },
+    "metricas": {
+      "Entries": "263",
+      "Closed": "263",
+      "Net Profit": "$-99,640.19",
+      "Fees": "-$2,223.35",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "1508",
+      "No 0DTE Skips": "9113",
+      "Quote Skips": "941",
+      "Residual expirations": "8",
+      "Physical settlements": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41385219/63891dfd78aa66bc978a952d59d5061a"
+  },
+  {
     "corrida": "baseamplia-cap-20260101-20261218",
     "projectId": 41385219,
     "backtestId": "340703350e7a768005a9e7aa28b9b01d",
@@ -135,6 +182,54 @@
       "Physical settlements": "3"
     },
     "url": "https://www.quantconnect.com/project/41385219/340703350e7a768005a9e7aa28b9b01d"
+  },
+  {
+    "corrida": "baseamplia-cap-spread05-20260101-20261218",
+    "projectId": 41387459,
+    "backtestId": "b4f2d6f8778b44f364264e1b97acd0fc",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "cap-20260101-20261218",
+      "days": "243",
+      "arm": "todos",
+      "membership": "41381690/cap-deltas.json",
+      "max_spread_ask": "0.05"
+    },
+    "metricas": {
+      "Entries": "9",
+      "Closed": "9",
+      "Net Profit": "$3,898.94",
+      "Fees": "-$190.50",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "243",
+      "No 0DTE Skips": "1731",
+      "Quote Skips": "2",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41387459/b4f2d6f8778b44f364264e1b97acd0fc"
   },
   {
     "corrida": "cartera-cap-20200101-20251231",
@@ -225,6 +320,96 @@
       "Physical settlements": "0"
     },
     "url": "https://www.quantconnect.com/project/41383632/433c5b4abb6d9228d3527a1427d0a23b"
+  },
+  {
+    "corrida": "cartera-etf-20200101-20251231",
+    "projectId": 41383632,
+    "backtestId": "ed4ce4c938861fe16a74b4bbd7e02b07",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20200101",
+      "last": "20251231",
+      "column": "0",
+      "segments": "etf-20200101-20201231,etf-20210101-20211231,etf-20220101-20221231,etf-20230101-20231231,etf-20240101-20241231,etf-20250101-20251231",
+      "days": "1508"
+    },
+    "metricas": {
+      "Entries": "2",
+      "Closed": "2",
+      "Net Profit": "$-10,791.55",
+      "Fees": "-$313.30",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "1508",
+      "No 0DTE Skips": "10",
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383632/ed4ce4c938861fe16a74b4bbd7e02b07"
+  },
+  {
+    "corrida": "cartera-etf-20260101-20261218",
+    "projectId": 41383632,
+    "backtestId": "97fe905c11042de55a34da9939dfa126",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "etf-20260101-20261218",
+      "days": "243"
+    },
+    "metricas": {
+      "Entries": "0",
+      "Closed": "0",
+      "Net Profit": "$0.00",
+      "Fees": "-$0.00",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "243",
+      "No 0DTE Skips": "2",
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41383632/97fe905c11042de55a34da9939dfa126"
   },
   {
     "corrida": "control6-20260101-20261218",
@@ -358,6 +543,51 @@
     "url": "https://www.quantconnect.com/project/41383553/d699b28f267775745b3a88d7d3bb8a31"
   },
   {
+    "corrida": "global-20260101-20261218",
+    "projectId": 41391119,
+    "backtestId": "7b72438cc6ffead1914c0f4a165a2332",
+    "estado": "Completed.",
+    "parametros": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "new",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5",
+      "rank_project": "41383628",
+      "first": "20260101",
+      "last": "20261218",
+      "column": "0",
+      "segments": "cap-20260101-20261218,etf-20260101-20261218",
+      "days": "243"
+    },
+    "metricas": {
+      "Entries": "0",
+      "Closed": "0",
+      "Net Profit": "$0.00",
+      "Fees": "-$0.00",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "243",
+      "No 0DTE Skips": "2",
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
+    },
+    "url": "https://www.quantconnect.com/project/41391119/7b72438cc6ffead1914c0f4a165a2332"
+  },
+  {
     "corrida": "nativa-202001",
     "projectId": 41383549,
     "backtestId": "2004aece0fe0d5f0453c9572b7fead84",
@@ -452,5 +682,159 @@
       "Mismatch dates": "none"
     },
     "url": "https://www.quantconnect.com/project/41383628/01928382a3082cbcc3e5f06c2c5d8cea"
+  },
+  {
+    "corrida": "rank-etf-20200101-20201231",
+    "projectId": 41385208,
+    "backtestId": "92de6ffecd70e23d78feb0a64dc644a0",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20200101",
+      "last": "20201231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "253",
+      "ControlMatches": "253",
+      "LocatedDaily": "2202.790513833992",
+      "ScoredDaily": "79.14624505928853",
+      "NominalDaily": "2218.98023715415",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/92de6ffecd70e23d78feb0a64dc644a0"
+  },
+  {
+    "corrida": "rank-etf-20210101-20211231",
+    "projectId": 41385208,
+    "backtestId": "54f82333c1ce9583722aae7b503893aa",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20210101",
+      "last": "20211231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "252",
+      "ControlMatches": "252",
+      "LocatedDaily": "2464.4285714285716",
+      "ScoredDaily": "102.75396825396825",
+      "NominalDaily": "2471.0714285714284",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/54f82333c1ce9583722aae7b503893aa"
+  },
+  {
+    "corrida": "rank-etf-20220101-20221231",
+    "projectId": 41385208,
+    "backtestId": "776197b2c1a5d4213230c7c7e4de4fff",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20220101",
+      "last": "20221231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "251",
+      "ControlMatches": "251",
+      "LocatedDaily": "2824.2430278884462",
+      "ScoredDaily": "108.05179282868527",
+      "NominalDaily": "2834.266932270916",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/776197b2c1a5d4213230c7c7e4de4fff"
+  },
+  {
+    "corrida": "rank-etf-20230101-20231231",
+    "projectId": 41385208,
+    "backtestId": "48b749099ccd28c2ace58ed96282cdbc",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20230101",
+      "last": "20231231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "250",
+      "ControlMatches": "250",
+      "LocatedDaily": "2989.056",
+      "ScoredDaily": "95.876",
+      "NominalDaily": "3014.548",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/48b749099ccd28c2ace58ed96282cdbc"
+  },
+  {
+    "corrida": "rank-etf-20240101-20241231",
+    "projectId": 41385208,
+    "backtestId": "9518cf50a87e8996134b09608e420e61",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20240101",
+      "last": "20241231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "252",
+      "ControlMatches": "252",
+      "LocatedDaily": "3358.5198412698414",
+      "ScoredDaily": "115.67460317460318",
+      "NominalDaily": "3406.2063492063494",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/9518cf50a87e8996134b09608e420e61"
+  },
+  {
+    "corrida": "rank-etf-20250101-20251231",
+    "projectId": 41385208,
+    "backtestId": "657f181f6d918ae994328a5a26d13397",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20250101",
+      "last": "20251231",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "250",
+      "ControlMatches": "250",
+      "LocatedDaily": "4059.404",
+      "ScoredDaily": "218.44",
+      "NominalDaily": "4107.832",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/657f181f6d918ae994328a5a26d13397"
+  },
+  {
+    "corrida": "rank-etf-20260101-20261218",
+    "projectId": 41385208,
+    "backtestId": "78d8fba5601843e13d2792b023af57ab",
+    "estado": "Completed.",
+    "parametros": {
+      "family": "etf",
+      "first": "20260101",
+      "last": "20261218",
+      "storage_project": "41383628",
+      "roster": "41383628/directorio-etf-activo.json"
+    },
+    "metricas": {
+      "Days": "243",
+      "ControlMatches": "243",
+      "LocatedDaily": "5065.942386831276",
+      "ScoredDaily": "307.22222222222223",
+      "NominalDaily": "5115.01646090535",
+      "Mismatch dates": "none"
+    },
+    "url": "https://www.quantconnect.com/project/41385208/78d8fba5601843e13d2792b023af57ab"
   }
 ]
