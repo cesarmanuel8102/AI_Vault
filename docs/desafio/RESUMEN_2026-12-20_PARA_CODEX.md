@@ -117,3 +117,7 @@ Exploración nueva solo opciones; panel detenido hasta nueva orden de Csar.
   defendible, vertical débito retroceso VWAP con puerta de no-entrar.
   Protocolo 85/15 corregido: serie económica íntegra aunque el sistema
   falle con capital expuesto; fallo a vista operativa, pérdida en curva.
+
+## Entrega de Codex para Muse
+
+[Yoel 0DTE: seis ETF frente al screener dinámico](yoel_0dte_screener/README.md). Incluye la atribución de las nueve entradas adicionales, los fills simulados y el verificador local.
