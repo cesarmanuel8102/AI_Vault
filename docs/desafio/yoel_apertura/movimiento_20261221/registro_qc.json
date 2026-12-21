@@ -1,0 +1,450 @@
+[
+  {
+    "backtestId": "e6b57aad6eeb3dc90c510af669c6068b",
+    "archivos": [
+      "cartera/id.json",
+      "cartera/result.json"
+    ],
+    "projectId": 41378069,
+    "url": "https://www.quantconnect.com/project/41378069/e6b57aad6eeb3dc90c510af669c6068b",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "original",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "27e8a38962cd566736b5f84f5d6e251c",
+    "archivos": [
+      "cruce_qc/id.json",
+      "cruce_qc/result.json"
+    ],
+    "projectId": 41378304,
+    "url": "https://www.quantconnect.com/project/41378304/27e8a38962cd566736b5f84f5d6e251c",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "eb5a15de978a0d78250818179a5df319",
+    "archivos": [
+      "evaluacion/id.json",
+      "evaluacion/result.json"
+    ],
+    "projectId": 41378175,
+    "url": "https://www.quantconnect.com/project/41378175/eb5a15de978a0d78250818179a5df319",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "c847617f39399fb9cfe1c74d7fdea4a7",
+    "archivos": [
+      "preapertura/ids.json",
+      "preapertura/resultado_qc.json"
+    ],
+    "projectId": 41378025,
+    "url": "https://www.quantconnect.com/project/41378025/c847617f39399fb9cfe1c74d7fdea4a7",
+    "status": "Runtime Error",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": "2026-10-23 20:00:00 Runtime Error: \n  at on_end_of_algorithm\n    assert self.object_store.save(flags_key, flag_text)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n in main.py: line 296\n"
+  },
+  {
+    "backtestId": "5f2137c1cb3f23c961764dd4f387fc16",
+    "archivos": [
+      "preapertura/ids_premarket.json",
+      "preapertura/resultado_premarket.json"
+    ],
+    "projectId": 41378025,
+    "url": "https://www.quantconnect.com/project/41378025/5f2137c1cb3f23c961764dd4f387fc16",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "b6eb6a5bdf007a87940f750f75050ac4",
+    "archivos": [
+      "preapertura/analitica/ids.json",
+      "preapertura/analitica/resultado_qc.json"
+    ],
+    "projectId": 41378324,
+    "url": "https://www.quantconnect.com/project/41378324/b6eb6a5bdf007a87940f750f75050ac4",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "4e1e5bc9f70c01ff8a3d4b5e21b5371b",
+    "archivos": [
+      "preapertura/analitica/ids_agregados.json",
+      "preapertura/analitica/resultado_agregados.json"
+    ],
+    "projectId": 41378324,
+    "url": "https://www.quantconnect.com/project/41378324/4e1e5bc9f70c01ff8a3d4b5e21b5371b",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "60ffab3dcc7d5b7668af737f8f8ac745",
+    "archivos": [
+      "preapertura/analitica/ids_compactos.json",
+      "preapertura/analitica/resultado_compactos.json"
+    ],
+    "projectId": 41378324,
+    "url": "https://www.quantconnect.com/project/41378324/60ffab3dcc7d5b7668af737f8f8ac745",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "8c4ef1838e799770a8095cab727645e7",
+    "archivos": [
+      "preapertura/analitica/ids_inicial.json",
+      "preapertura/analitica/resultado_inicial.json"
+    ],
+    "projectId": 41378324,
+    "url": "https://www.quantconnect.com/project/41378324/8c4ef1838e799770a8095cab727645e7",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "4984ff729486bf65db9e9bb221f3fd6e",
+    "archivos": [
+      "rupturas/id.json",
+      "rupturas/result.json"
+    ],
+    "projectId": 41378393,
+    "url": "https://www.quantconnect.com/project/41378393/4984ff729486bf65db9e9bb221f3fd6e",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "c859095ba5606428b05ef9f901484f4e",
+    "archivos": [
+      "salidas/extra-id.json",
+      "salidas/extra.json"
+    ],
+    "projectId": 41377899,
+    "url": "https://www.quantconnect.com/project/41377899/c859095ba5606428b05ef9f901484f4e",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2022",
+      "end_year": "2022",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "extra",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "55d9313f2b7254f6c3f1e80f9b074b3c",
+    "archivos": [
+      "salidas/original-id.json",
+      "salidas/original.json"
+    ],
+    "projectId": 41377899,
+    "url": "https://www.quantconnect.com/project/41377899/55d9313f2b7254f6c3f1e80f9b074b3c",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "original",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "d73abf192a9ea570c898dbc5a61f3e36",
+    "archivos": [
+      "salidas/recent-id.json",
+      "salidas/recent.json"
+    ],
+    "projectId": 41377899,
+    "url": "https://www.quantconnect.com/project/41377899/d73abf192a9ea570c898dbc5a61f3e36",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2026",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "recent",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "a06b83b2ba01f995150375ace584970b",
+    "archivos": [
+      "salidas/replica-id.json",
+      "salidas/replica.json"
+    ],
+    "projectId": 41377899,
+    "url": "https://www.quantconnect.com/project/41377899/a06b83b2ba01f995150375ace584970b",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2023",
+      "end_year": "2024",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "replica",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "61af962b268983dca72a245b2ec95d41",
+    "archivos": [
+      "salidas/control_archivado/extra-m5-id.json",
+      "salidas/control_archivado/extra-m5.json"
+    ],
+    "projectId": 41376500,
+    "url": "https://www.quantconnect.com/project/41376500/61af962b268983dca72a245b2ec95d41",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2022",
+      "end_year": "2022",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "extra",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "f1df6107994e4b38198a7064ae34bea6",
+    "archivos": [
+      "salidas/control_archivado/original-m5-id.json",
+      "salidas/control_archivado/original-m5.json"
+    ],
+    "projectId": 41376500,
+    "url": "https://www.quantconnect.com/project/41376500/f1df6107994e4b38198a7064ae34bea6",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2025",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "original",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "515bae98cbbc4d864e7d719564bcb785",
+    "archivos": [
+      "salidas/control_archivado/recent-m5-id.json",
+      "salidas/control_archivado/recent-m5.json"
+    ],
+    "projectId": 41376500,
+    "url": "https://www.quantconnect.com/project/41376500/515bae98cbbc4d864e7d719564bcb785",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2026",
+      "end_year": "2026",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "recent",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "c0c5921aeced3dcc7af11d394b9ac73f",
+    "archivos": [
+      "salidas/control_archivado/replica-m5-id.json",
+      "salidas/control_archivado/replica-m5.json"
+    ],
+    "projectId": 41376500,
+    "url": "https://www.quantconnect.com/project/41376500/c0c5921aeced3dcc7af11d394b9ac73f",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": {
+      "target_delta": "0.70",
+      "target_dte": "0",
+      "take_profit": "0.10",
+      "max_hold_minutes": "0",
+      "start_year": "2023",
+      "end_year": "2024",
+      "failure_minutes": "15",
+      "failure_min_pnl": "-0.40",
+      "failure_underlying_adverse": "true",
+      "economics_gate": "true",
+      "quality_filter": "false",
+      "trace_mode": "false",
+      "window": "replica",
+      "mode": "fill",
+      "allocation": "0.1",
+      "checks": "m5"
+    },
+    "error": null
+  },
+  {
+    "backtestId": "59ea2fe60df088b83cb2b7f32e78e945",
+    "archivos": [
+      "screener/id.json",
+      "screener/result.json"
+    ],
+    "projectId": 41378051,
+    "url": "https://www.quantconnect.com/project/41378051/59ea2fe60df088b83cb2b7f32e78e945",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  },
+  {
+    "backtestId": "7ff8f46d9005a84e3f3673aa18e87952",
+    "archivos": [
+      "senal/resultado.json",
+      "senal/run.json"
+    ],
+    "projectId": 41377931,
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null,
+    "url": "https://www.quantconnect.com/project/41377931/7ff8f46d9005a84e3f3673aa18e87952"
+  },
+  {
+    "backtestId": "eeecb78b16a549ddafa9b5a4ecf07068",
+    "archivos": [
+      "vehiculos/backtest.json",
+      "vehiculos/parametros.json",
+      "vehiculos/qc_result.json"
+    ],
+    "projectId": 41377926,
+    "url": "https://www.quantconnect.com/project/41377926/eeecb78b16a549ddafa9b5a4ecf07068",
+    "status": "Completed.",
+    "completed": true,
+    "progress": 1,
+    "parameterSet": [],
+    "error": null
+  }
+]

@@ -12,8 +12,8 @@ Cada brazo empezó con 100.000 USD y dimensionó sus órdenes según su propio s
 ## Dónde revisar cada prueba
 
 - [Resultados, operaciones y atribución 2018–2019](yoel_0925_2018_2019/comparacion.csv).
-- [Comparación 2020–2026](yoel_0925_2020_2026/comparacion.csv), [operaciones](yoel_0925_2020_2026/operaciones.csv), [ganadoras y perdedoras excluidas](yoel_0925_2020_2026/excluidas.csv) y [desglose anual de las carteras continuas](yoel_0925_2020_2026/por_año.csv).
-- [Estudio de movimiento, vehículos, escenarios de gráfico y premercado](movimiento_20261221/INFORME.md) y [protocolo del ranking](movimiento_20261221/preapertura/PROTOCOLO.md).
+- [Comparación 2020–2026](yoel_0925_2020_2026/comparacion.csv), [operaciones](yoel_0925_2020_2026/operaciones.csv), [ganadoras y perdedoras excluidas](yoel_0925_2020_2026/excluidas.csv), [comparación 2020–2025 y 2026](yoel_0925_2020_2026/por_periodo.csv) y [desglose anual de las carteras continuas](yoel_0925_2020_2026/por_año.csv).
+- [Estudio de movimiento, vehículos, escenarios de gráfico y premercado](movimiento_20261221/INFORME.md) y [protocolo del ranking](movimiento_20261221/preapertura/PROTOCOLO.md) y [registro de 21 corridas anteriores](movimiento_20261221/registro_qc.json).
 - [Primera ruptura, recuperación del nivel y efectivo](retest_0925/RESULTADOS.md). Esta prueba cambió el disparador de entrada. Sus operaciones se contabilizan por separado de la señal original.
 - [Evidencia de las doce corridas terminadas](corridas_qc.json), con proyecto, backtest, parámetros, estadísticas de QC y URL. Cada carpeta contiene las fuentes LEAN correspondientes. El universo de seis ETF comprende DIA, GLD, IWM, QQQ, SPY y USO.
 - [Ampliación a acciones y ETF](ampliacion_en_curso/ESTADO.md). El comparativo económico de este universo queda pendiente.

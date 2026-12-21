@@ -7,3 +7,7 @@ Para ETF se están contrastando listados históricos con fecha efectiva. La prim
 Ningún resultado de los seis ETF ni del antiguo Top 50 se atribuye al universo ampliado.
 
 La segunda corrida de pertenencia terminó en QC, pero la API truncó las estadísticas mensuales a 200 caracteres y limitó el número de métricas. Esas estadísticas no reconstruyen la pertenencia completa. La tercera versión (cap3.py) guarda las diferencias en Object Store y publica por separado el resultado de la relectura.
+
+## Cobertura accionaria verificada
+
+La [tercera corrida de QC](https://www.quantconnect.com/project/41381690/0e0ed6188137254f21a91a4dd68c4cb7) completó 1.751 sesiones entre enero de 2020 y el 18 de diciembre de 2026. El universo incluyó 1.060 identificadores distintos; hubo entre 357 y 695 por sesión. QC confirmó la escritura y relectura del archivo de diferencias de pertenencia, de 227.979 caracteres, en la clave privada de investigación `41381690/cap-deltas.json`. La métrica de cartera de esta corrida de universo no mide rendimiento de la estrategia. El ranking ampliado de las 09:25 y sus fills de opciones siguen pendientes.
