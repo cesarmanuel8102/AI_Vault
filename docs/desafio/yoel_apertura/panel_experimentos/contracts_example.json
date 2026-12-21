@@ -1,0 +1,26 @@
+{
+  "schema": "YOEL_EXACT_OPTION_CONTRACTS_V1",
+  "example": true,
+  "source": "Contracts explicitly qualified by Cesar in the chat on 2026-12-21",
+  "notice": "These contracts expire on 2026-12-21. For later capture dates select exact current contracts yourself; the collector never rolls dates or strikes automatically.",
+  "contracts": [
+    {
+      "secType": "OPT",
+      "symbol": "QQQ",
+      "lastTradeDateOrContractMonth": "20261221",
+      "strike": 675,
+      "right": "C",
+      "exchange": "SMART",
+      "currency": "USD"
+    },
+    {
+      "secType": "OPT",
+      "symbol": "QQQ",
+      "lastTradeDateOrContractMonth": "20261221",
+      "strike": 675,
+      "right": "P",
+      "exchange": "SMART",
+      "currency": "USD"
+    }
+  ]
+}

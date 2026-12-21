@@ -1,0 +1,3 @@
+# Preserve the exact bytes used by source, dataset and generated-plan hashes.
+# In particular, Windows checkouts must not convert generated LF files to CRLF.
+* -text

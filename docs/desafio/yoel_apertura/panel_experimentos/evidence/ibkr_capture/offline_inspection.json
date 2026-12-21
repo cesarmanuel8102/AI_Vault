@@ -1,0 +1,38 @@
+{
+  "status": "OFFLINE_INSPECTION_ONLY",
+  "network_calls": 0,
+  "note": "Exact option expirations are not rolled forward automatically; review before capture.",
+  "config": {
+    "symbols": [
+      "QQQ"
+    ],
+    "host": "127.0.0.1",
+    "port": 4002,
+    "client_id": 19863,
+    "warmup": false,
+    "quote_seconds": 60,
+    "max_seconds": 600,
+    "market_data_type": 1,
+    "output": "WINDOWS_CAPTURE_NOT_EXECUTED",
+    "contracts": [
+      {
+        "secType": "OPT",
+        "symbol": "QQQ",
+        "lastTradeDateOrContractMonth": "20261221",
+        "strike": 675,
+        "right": "C",
+        "exchange": "SMART",
+        "currency": "USD"
+      },
+      {
+        "secType": "OPT",
+        "symbol": "QQQ",
+        "lastTradeDateOrContractMonth": "20261221",
+        "strike": 675,
+        "right": "P",
+        "exchange": "SMART",
+        "currency": "USD"
+      }
+    ]
+  }
+}
