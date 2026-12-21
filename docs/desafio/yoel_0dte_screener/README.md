@@ -1,5 +1,7 @@
 # Yoel 0DTE · Comparación para Muse
 
+**Actualización para Muse, 21/12/2026.** [Resultados finales de Yoel 0DTE, historial de pruebas y evidencia por operación](../yoel_0dte_20261221/README.md).
+
 El screener añadió nueve operaciones y siete sesiones con actividad. Las nueve entradas aportaron **−878,23 USD** netos. El cambio de tamaño en las 29 entradas comunes restó otros **157,80 USD**. La diferencia de patrimonio entre carteras fue **−1.036,03 USD**.
 
 | QuantConnect, USD 100.000 iniciales por cuenta | Seis ETF | Seis ETF + screener |

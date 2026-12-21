@@ -1,0 +1,4 @@
+periodo,op_control,op_variante,altas,omitidas,variacion_operaciones,ganadoras_nuevas,neto_nuevas,neto_control,neto_variante,incremento_cuenta,efecto_comunes,neto_omitidas,peor_nueva,peor_control,peor_variante,dd_control,dd_variante,senales_control,senales_variante,repetidas,no_0dte_control,no_0dte_variante,compras_recuperadas,falta_profundidad,cantidad_mayor_que_ask,bt_control,bt_variante
+original,29,29,0,0,0,0,0,20641.40,20641.40,0.00,0.000,0,,-18114.64,-18114.64,19.200%,19.200%,37,37,0,8,8,0,0,24,3e6e895df7d98f20b0d5b2e746f61299,f87904ce1ecd751d9e152dc1bfd5042f
+recent,3,3,0,0,0,0,0,7545.59,7545.59,0.00,0.000,0,,2339.28,2339.28,0.400%,0.400%,3,3,0,0,0,0,0,3,aef7f0924c6c9a6971d428da6f70414d,0c588acbc60e9a7f85063fbb14f7597a
+replica,24,25,1,0,1,1,2291.4,-39880.67,-38792.74,1087.93,-1203.480,0,2291.4,-16063.56,-16167.06,41.900%,42.100%,34,37,3,10,12,1,0,17,82d66e86026ed57c42cf284701cd4b67,d9a07f85440cb633138b9e8ff4b2cc2b

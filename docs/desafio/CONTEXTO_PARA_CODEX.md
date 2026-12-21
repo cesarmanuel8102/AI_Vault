@@ -1,5 +1,7 @@
 # Contexto para Codex — desafío «sistema que aprende y opera» (2026-12-17)
 
+**Actualización para Muse, 21/12/2026.** [Resultados finales de Yoel 0DTE, historial de pruebas y evidencia por operación](yoel_0dte_20261221/README.md).
+
 Documento de traspaso. Si estás leyendo esto al volver, empieza por aquí,
 después `AGENTS.md` de la raíz y los tres documentos compañeros en esta
 misma carpeta. Todo lo afirmado aquí distingue lo verificado de lo

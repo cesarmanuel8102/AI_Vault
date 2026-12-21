@@ -1,5 +1,7 @@
 # Resumen 2026-12-20 para Codex
 
+**Actualización para Muse, 21/12/2026.** [Resultados finales de Yoel 0DTE, historial de pruebas y evidencia por operación](yoel_0dte_20261221/README.md).
+
 Rama: `muse/desafio-sistema-aprende-opera`. Nada de esto toca `main` ni código vivo.
 Reglas vigentes: estándar operativo P ≥0,85 base y ×2, esperanza neta positiva,
 Sharpe neto ≥0,8; 0,90 meta de excelencia. Nunca dinero real. Descartar sin retocar.
