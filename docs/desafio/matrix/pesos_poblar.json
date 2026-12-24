@@ -1,0 +1,115 @@
+{
+ "n_completas": 68,
+ "n_total_ordenes": 135,
+ "cut": 34,
+ "base_mse_oos": 0.09062864972660019,
+ "mean_mse_oos": 0.08223138128366142,
+ "r2_oos_vs_media": -0.10211756523913862,
+ "features": {
+  "direccion_call": {
+   "corr_y": -0.0791448278951142,
+   "perm_importance": 0.0009805454259538687,
+   "coef_mitad1": -0.02347884215222892,
+   "coef_mitad2": -0.007344210313515446,
+   "signo_estable": true
+  },
+  "delta_abs": {
+   "corr_y": -0.08032428288760639,
+   "perm_importance": 0.0005692206795870625,
+   "coef_mitad1": -0.0030107760079254096,
+   "coef_mitad2": 0.003786593517947928,
+   "signo_estable": false
+  },
+  "gamma_x_spot": {
+   "corr_y": 0.2155586223321208,
+   "perm_importance": 0.0004108405897087636,
+   "coef_mitad1": 0.004285729553988063,
+   "coef_mitad2": 0.007955764634812885,
+   "signo_estable": true
+  },
+  "theta_sobre_prima": {
+   "corr_y": -0.30918082204469566,
+   "perm_importance": 0.02625380435982165,
+   "coef_mitad1": -0.07149386407062147,
+   "coef_mitad2": -0.07353181524379297,
+   "signo_estable": true
+  },
+  "vega_sobre_prima": {
+   "corr_y": 0.1739772422711113,
+   "perm_importance": 0.008401717323021196,
+   "coef_mitad1": 0.036489948571235345,
+   "coef_mitad2": 0.017003167333290808,
+   "signo_estable": true
+  },
+  "iv": {
+   "corr_y": -0.12085633033268961,
+   "perm_importance": 0.00033093736882952585,
+   "coef_mitad1": 0.012517210800834011,
+   "coef_mitad2": 0.032952236590767854,
+   "signo_estable": true
+  },
+  "pendiente_term": {
+   "corr_y": 0.12974122475678057,
+   "perm_importance": -0.0032654532850800028,
+   "coef_mitad1": -0.022170509277291132,
+   "coef_mitad2": 0.0049586723493994,
+   "signo_estable": false
+  },
+  "dte": {
+   "corr_y": -0.16331892314637644,
+   "perm_importance": -0.00017800837722585505,
+   "coef_mitad1": 0.0015939704422119124,
+   "coef_mitad2": 0.015226286116942576,
+   "signo_estable": true
+  },
+  "moneyness": {
+   "corr_y": -0.19444975264883932,
+   "perm_importance": 0.003128568243739263,
+   "coef_mitad1": -0.032924385565553854,
+   "coef_mitad2": -0.058143951813172425,
+   "signo_estable": true
+  },
+  "spread_pct_prima": {
+   "corr_y": 0.053870132687143586,
+   "perm_importance": -0.00247494554520393,
+   "coef_mitad1": 0.07825604671347022,
+   "coef_mitad2": -0.00079205214687591,
+   "signo_estable": false
+  },
+  "prima_usd": {
+   "corr_y": -0.09306912712057859,
+   "perm_importance": -0.005532692313894333,
+   "coef_mitad1": 0.055209714001094805,
+   "coef_mitad2": 0.015160067190025443,
+   "signo_estable": true
+  },
+  "vix": {
+   "corr_y": -0.1956197497915731,
+   "perm_importance": 6.845298960593549e-05,
+   "coef_mitad1": -0.0036259582498425497,
+   "coef_mitad2": -0.028495425510002902,
+   "signo_estable": true
+  },
+  "regimen_tendencia": {
+   "corr_y": 0.1281355758413111,
+   "perm_importance": 7.47699408811392e-05,
+   "coef_mitad1": 0.010650145771123807,
+   "coef_mitad2": -0.003206202150261427,
+   "signo_estable": false
+  },
+  "atr_pct": {
+   "corr_y": -0.18299868285027404,
+   "perm_importance": 0.004950701305391339,
+   "coef_mitad1": -0.055671119644500736,
+   "coef_mitad2": -0.02278171695542508,
+   "signo_estable": true
+  },
+  "celda": {
+   "corr_y": -0.21225002493139794,
+   "perm_importance": 0.00020521054906526282,
+   "coef_mitad1": -0.0010675389945445242,
+   "coef_mitad2": -0.043536036246953874,
+   "signo_estable": true
+  }
+ }
+}
