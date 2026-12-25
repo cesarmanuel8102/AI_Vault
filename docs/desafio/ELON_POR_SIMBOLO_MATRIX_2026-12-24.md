@@ -49,3 +49,24 @@ Ventana OOS 2026-08-17 a 2026-12-23, spec congelada, costes analíticos 5 pb/lad
 ## Veredicto
 
 La Matrix con esta muestra valida el sensor (conteos, pareo, descomposición) y falsifica la generalización amplia: pooled negativo en base y ×2. Operable estricto: SPCX. HOOD queda como candidato débil a shadow si Csar lo ordena, no como operable demostrado. Completar los 18 símbolos restantes antes de cerrar el universo.
+
+## Actualización 2026-12-25: 36/42 con logs (cuota agotada en SMH)
+
+Reanudación aprobada por Csar («Déjala corriendo hoy y avísame al terminar»). La cuota diaria de logs de QC se había reiniciado y alcanzó para 12 de los 18 pendientes; en SMH volvió el error exacto: «API Error Message: You have exceeded your daily backtest logs allocation. Please upgrade your plan to continue.» SMH corrió sin log descargable; XLK, XLF, XLE, DIA y GLD no se corrieron. No se siguió a ciegas. Logs primarios de los 12 guardados y verificados (líneas TRADE = n en cada uno).
+
+| Símbolo | n | Acierto % | Rango med % | Esp base %/op | Esp base R | Comp base % | Esp ×2 %/op | Esp ×2 R | Comp ×2 % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| XOM | 80 | 51.2 | 0.81 | -0.000 | -0.045 | -0.11 | -0.100 | -0.370 | -7.79 |
+| PANW | 79 | 43.0 | 2.63 | -0.050 | -0.017 | -4.71 | -0.150 | -0.119 | -11.96 |
+| CVX | 81 | 48.1 | 0.72 | -0.050 | -0.130 | -3.95 | -0.150 | -0.475 | -11.43 |
+| IWM | 89 | 49.4 | 0.40 | -0.060 | -0.407 | -5.57 | -0.160 | -1.048 | -13.62 |
+| JPM | 83 | 39.8 | 0.78 | -0.100 | -0.365 | -8.02 | -0.200 | -0.711 | -15.36 |
+| LLY | 76 | 42.1 | 1.31 | -0.110 | -0.203 | -8.03 | -0.210 | -0.407 | -14.78 |
+| UNH | 79 | 39.2 | 1.10 | -0.110 | -0.295 | -8.25 | -0.210 | -0.537 | -15.23 |
+| SPY | 89 | 37.1 | 0.24 | -0.110 | -1.258 | -9.17 | -0.210 | -2.440 | -16.92 |
+| COST | 77 | 40.3 | 0.74 | -0.120 | -0.364 | -8.87 | -0.220 | -0.718 | -15.63 |
+| HD | 83 | 42.2 | 0.97 | -0.120 | -0.251 | -9.64 | -0.220 | -0.528 | -16.85 |
+| QQQ | 89 | 37.1 | 0.44 | -0.120 | -0.666 | -10.52 | -0.220 | -1.252 | -18.15 |
+| BAC | 81 | 34.6 | 0.83 | -0.130 | -0.453 | -10.15 | -0.230 | -0.788 | -17.15 |
+
+Lectura: los Overview positivos de anoche (XOM +8,20 %, CVX +4,14 %, IWM +3,22 %, PANW +3,24 %) eran brutos sin costes; con 5 pb/lado los 12 nuevos pierden, ninguno es operable ni en % ni en R, así que no hay operable nuevo que pasar por la Matrix. XOM es el menos malo (prácticamente cero en base, −0,045R) pero muere en ×2. Pooled de los 12: −0,383R base / −0,806R ×2 (986 ops); pooled 36/42 ≈ −0,257R base (2.941 ops, usando el pooled redondeado de anoche). El «solo SPCX» estricto se sostiene en 36/42; quedan SMH, XLK, XLF, XLE, DIA, GLD (XLE era el quinto Overview positivo, +4,06 % bruto) para el reintento tras el reinicio de cuota. Nada valida ni va a paper; multiplicidad declarada. Matrix certera feb–dic 2024 no se tocó: sin cuota tras ELON, como estaba ordenado.
