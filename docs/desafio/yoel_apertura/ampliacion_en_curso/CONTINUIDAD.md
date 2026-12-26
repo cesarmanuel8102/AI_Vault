@@ -1,5 +1,9 @@
 # Continuidad de los backtests ampliados
 
+**Trabajo cerrado el 26 de diciembre de 2026.** Los puntos que siguen conservan el historial de preparación. No relanzar las colas. Los 47 IDs del [registro](corridas_nativas.json) se verificaron como completados en 12 proyectos de QC. Los 17 tramos ETF se enlazaron con efectivo y medias, sin solapamientos. El último tramo fue [2669d9e9ac143a8662f0a93b01c373ee](https://www.quantconnect.com/project/41669612/2669d9e9ac143a8662f0a93b01c373ee). [Informe final](RESULTADOS_NATIVOS.md) y [tabla por ventana](exclusiones_ampliadas.csv).
+
+En esta carpeta, ejecutar con Python sin optimizaciones `python verificar_publicacion.py` y `python verificar_tramos.py`. El primero concilia 35 carteras o tramos y 966 operaciones, incluidos pilotos y variantes que no se suman entre sí. El segundo regenera las cuatro filas de exclusiones y comprueba la continuidad del control ETF. Ambos usan los archivos publicados, sin conexión al broker ni consumo de nodos.
+
 La carpeta de trabajo de Windows es `D:/Yoel79_Universos_20261220/apertura_amplia_2020_26`. Los cálculos de mercado y las órdenes se ejecutan en QuantConnect. La extracción auxiliar de Hugging Face quedó sustituida por historia nativa de QC y no bloquea este trabajo.
 
 1. En `amplio_qc/`, cada `*-id.json` identifica una corrida ya enviada. Consultar `backtests/read` antes de repetir. Una corrida de ranking en estado Completed acredita solo la selección; la cartera requiere su propio ID, sus fills y la conciliación con QC.

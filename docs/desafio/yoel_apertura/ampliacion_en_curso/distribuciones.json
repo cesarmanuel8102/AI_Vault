@@ -1,0 +1,35 @@
+[
+  {
+    "projectId": 41685695,
+    "backtestId": "aca04c535d1888b9d34f59cef4f127fe",
+    "parametros": {
+      "checks_by_sid": "{\"HYXU V5G7LGIT6AN9\":[\"HYXU\",[\"20210322\"]],\"COWZ WGIRYD2AUPUT\":[\"COWZ\",[\"20210322\"]],\"UNL UHQJ0EDGU6HX\":[\"UNL\",[\"20210322\"]],\"PGX TZRMAZ1KKI1X\":[\"PGX\",[\"20210621\"]]}"
+    },
+    "distribuciones": [
+      [
+        "COWZ",
+        "20210322",
+        "0.13"
+      ],
+      [
+        "PGX",
+        "20210621",
+        "0.06"
+      ]
+    ]
+  },
+  {
+    "projectId": 41681686,
+    "backtestId": "4d7446a3b74cad0ded72c111ab4a4f4c",
+    "parametros": {
+      "holdings_dates": "{\"SHY\":[\"20200420\"],\"GSLC\":[\"20200824\"],\"UNL\":[\"20200824\"],\"FV\":[\"20201123\"],\"USDU\":[\"20201221\"]}"
+    },
+    "distribuciones": [
+      [
+        "USDU",
+        "20201221",
+        "0.17"
+      ]
+    ]
+  }
+]

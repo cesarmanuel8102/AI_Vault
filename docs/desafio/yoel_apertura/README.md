@@ -1,5 +1,9 @@
 # Investigación Yoel 0DTE y ranking de las 09:25 ET
 
+**Cierre del universo ampliado · 26 de diciembre de 2026.** [Comparación de carteras, peor pérdida y ganadoras excluidas](ampliacion_en_curso/RESULTADOS_NATIVOS.md) · [CSV de exclusiones](ampliacion_en_curso/exclusiones_ampliadas.csv) · [IDs de QuantConnect](ampliacion_en_curso/corridas_nativas.json). En 1.751 sesiones el primer puesto por familia dejó fuera 199 de las 200 operaciones rentables de los cuatro controles amplios. El único acierto del líder en 2026 fue AAOI. Las cuentas empiezan con 100.000 USD por ventana. La referencia de seis ETF que sigue corresponde al estudio anterior.
+
+## Estudio inicial de los seis ETF
+
 Corte del 21 de diciembre de 2026. Opciones simuladas en QuantConnect. Mantenemos el primer rebote de Yoel, 10 % del efectivo disponible, TP10, delta objetivo 0,70 y límites por profundidad de bid y ask.
 
 | Ventana y universo | Todos los ETF | Solo el primero | Los otros cinco | Ganadoras de la base excluidas |
