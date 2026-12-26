@@ -1,0 +1,1 @@
+{"status": "PASS", "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508", "counts": {"portfolios": 8, "operations": 164, "fills": 400, "quoted_fills": 392, "unquoted_events": 8, "option_events": 392, "stock_events": 8}, "scenarios": 32}

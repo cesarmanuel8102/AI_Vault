@@ -1,0 +1,13 @@
+{
+  "scope": "Offline functional verification only; no Gateway connection or market-data download executed",
+  "tests_passed": 9,
+  "test_exit_code": 0,
+  "offline_inspection": "PASS",
+  "economic_execution": false,
+  "source_sha256": {
+    "capture_ibkr.py": "16a87cd6dd573ca2325a42d7d4d3db07fb95ca0e4644e4a0b3e5ea8a95fdd560",
+    "test_capture_ibkr.py": "bcd2dc0b95d924c8dd3ba70e9f671190c7db8a3c1f8500b6df90c5c7cbcecb24",
+    "IBKR_CAPTURE.md": "a6e46064e4d1e30fe0d9e73858db2f4151996f5da1731375eb229d1968b121c6",
+    "contracts_example.json": "1b125ca0f8b0c6097fe5b497c2f16be17241b5eb75c4eea1cca07524d8e97e1c"
+  }
+}

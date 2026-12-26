@@ -1,0 +1,118 @@
+{
+  "schema": "yoel-qc-plan-v1",
+  "id": "SEL-02-20200101-20251231",
+  "kind": "strategy",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "files": {
+    "first_rebound_core.py": {
+      "path": "../selection/selection_trades/first_rebound_core.py",
+      "sha256": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48"
+    },
+    "main.py": {
+      "path": "../selection/selection_trades/main.py",
+      "sha256": "63f259948815d99ce990b6f931f0a308bfe36e8add10b54554bd514612f51ec7"
+    },
+    "selection_policy.py": {
+      "path": "../selection/selection_trades/selection_policy.py",
+      "sha256": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839"
+    },
+    "zero_dte_core.py": {
+      "path": "../selection/selection_trades/zero_dte_core.py",
+      "sha256": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+    }
+  },
+  "base_parameters": {
+    "target_delta": "0.70",
+    "target_dte": "0",
+    "take_profit": "0.10",
+    "max_hold_minutes": "0",
+    "start_year": "2025",
+    "end_year": "2026",
+    "failure_minutes": "15",
+    "failure_min_pnl": "-0.40",
+    "failure_underlying_adverse": "true",
+    "economics_gate": "true",
+    "quality_filter": "false",
+    "trace_mode": "false",
+    "window": "new",
+    "mode": "fill",
+    "allocation": "0.1",
+    "checks": "m5",
+    "rank_project": "__NEW_RANK_PROJECT_ID__",
+    "first": "20200101",
+    "last": "20251231",
+    "column": "0",
+    "segments": "panel-ranked-cap-20200101-20221231-v1,panel-ranked-cap-20230101-20251231-v1",
+    "days": "1508",
+    "rank_k": "1"
+  },
+  "variants": {
+    "control": {},
+    "SEL-02": {
+      "rank_k": "2"
+    }
+  },
+  "reference": {
+    "Entries": "2",
+    "Closed": "2",
+    "Net Profit": "$-10,224.85",
+    "Fees": "-$29.90",
+    "Holdings": "$0.00",
+    "Unrealized": "$0.00",
+    "SID skips": "0",
+    "Ranked sessions": "1508",
+    "No 0DTE Skips": "13",
+    "Quote Skips": "0",
+    "Residual expirations": "0",
+    "Physical settlements": "0"
+  },
+  "economic_status": "NOT_RUN",
+  "research_status": "EXPLORATORY",
+  "log_tags": [
+    "BOOK",
+    "CHECK",
+    "PANELDATA",
+    "PANELENTRY",
+    "PANELEXIT",
+    "TPNET",
+    "EXPIRY",
+    "LIQUIDITY",
+    "RANK_PREFIX",
+    "SELECT"
+  ],
+  "acceptance_limit": "Statistics gate is provisional; fill/exercise/cash reconciliation remains required.",
+  "require_input_identity": true,
+  "expected_input_keys": [
+    "__NEW_RANK_PROJECT_ID__/panel-ranked-cap-20200101-20221231-v1.json",
+    "__NEW_RANK_PROJECT_ID__/panel-ranked-cap-20230101-20251231-v1.json"
+  ],
+  "prerequisite": {
+    "state": "../../runs/rank_cap.state.json",
+    "plan_sha256": "c3cfe799f25a9bb9d2142f389aef8d89fe8c0f53bef5f03ea1bafb7958ae0496",
+    "required_runs": [
+      "control",
+      "rank-prefix-cap-20230101-20251231",
+      "rank-prefix-cap-20260101-20261218"
+    ]
+  },
+  "binding_status": "NEEDS_COMPLETED_RANK_JOBS",
+  "published_reference": {
+    "projectId": 41383632,
+    "backtestId": "d686cec86f64ecafda5ec3a37241622b",
+    "metricas": {
+      "Entries": "2",
+      "Closed": "2",
+      "Net Profit": "$-10,224.85",
+      "Fees": "-$29.90",
+      "Holdings": "$0.00",
+      "Unrealized": "$0.00",
+      "SID skips": "0",
+      "Ranked sessions": "1508",
+      "No 0DTE Skips": "13",
+      "Quote Skips": "0",
+      "Residual expirations": "0",
+      "Physical settlements": "0"
+    }
+  },
+  "exploratory_threshold": false
+}

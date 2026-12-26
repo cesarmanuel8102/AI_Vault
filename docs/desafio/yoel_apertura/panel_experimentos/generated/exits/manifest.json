@@ -1,0 +1,188 @@
+{
+  "schema": "yoel_exit_experiments/v1",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "source_git_blob_sha": {
+    "main.py": "4ce4bd72c2e851f7f911863da205d1b3e1ab5640",
+    "first_rebound_core.py": "919d3259f578dd8a2401ed1c1fb16ddb88ca2a34",
+    "zero_dte_core.py": "27d9da6237a250a1b9199bab089eb1b388fcca38",
+    "corridas_qc.json": "f31c21738b22c7060650fedd8f3cbc56d72b7005"
+  },
+  "published_baseline": {
+    "projectId": 41381429,
+    "backtestId": "66438d92d1dbf528c2952f4d2edcb401",
+    "expected_entries": 72,
+    "expected_closed": 72,
+    "published_net_usd": -22851.35,
+    "published_fees_usd": 2474.9,
+    "url": "https://www.quantconnect.com/project/41381429/66438d92d1dbf528c2952f4d2edcb401"
+  },
+  "required_object_store_keys": [
+    "41381396/yoel-frozen-0925.json"
+  ],
+  "object_store_identity": "UNKNOWN_UNTIL_PANELDATA_LOG_IS_RETRIEVED",
+  "code_packages": {
+    "original": {
+      "directory": "original",
+      "files": [
+        "main.py",
+        "first_rebound_core.py",
+        "zero_dte_core.py"
+      ],
+      "sha256": {
+        "main.py": "6029cc8abb18aca45f187d3f39102ea7efb1a017947e993f7a3c26bd65388853",
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    },
+    "common": {
+      "directory": "common",
+      "files": [
+        "main.py",
+        "first_rebound_core.py",
+        "zero_dte_core.py",
+        "exit_policy.py"
+      ],
+      "sha256": {
+        "main.py": "9eb6c54f165a71f8066d83cdee49bceebbfc162a9406a4442bfe033210ac1ec5",
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+        "exit_policy.py": "a9c4cef9a853cba042264b41c14e8176367cff8b2c4b9c97e8d4ab0761342ee2"
+      }
+    }
+  },
+  "runs": [
+    {
+      "experiment_id": "EXIT-BASE",
+      "package": "original",
+      "parameters": {
+        "target_delta": "0.70",
+        "target_dte": "0",
+        "take_profit": "0.10",
+        "max_hold_minutes": "0",
+        "start_year": "2020",
+        "end_year": "2026",
+        "failure_minutes": "15",
+        "failure_min_pnl": "-0.40",
+        "failure_underlying_adverse": "true",
+        "economics_gate": "true",
+        "quality_filter": "false",
+        "trace_mode": "false",
+        "window": "new",
+        "mode": "fill",
+        "allocation": "0.1",
+        "checks": "m5",
+        "screen_key": "41381396/yoel-frozen-0925.json",
+        "arm": "todos"
+      },
+      "depends_on": [],
+      "role": "REPRODUCE_PUBLISHED_CONTROL"
+    },
+    {
+      "experiment_id": "EXIT-CTRL",
+      "package": "common",
+      "parameters": {
+        "target_delta": "0.70",
+        "target_dte": "0",
+        "take_profit": "0.10",
+        "max_hold_minutes": "0",
+        "start_year": "2020",
+        "end_year": "2026",
+        "failure_minutes": "15",
+        "failure_min_pnl": "-0.40",
+        "failure_underlying_adverse": "true",
+        "economics_gate": "true",
+        "quality_filter": "false",
+        "trace_mode": "false",
+        "window": "new",
+        "mode": "fill",
+        "allocation": "0.1",
+        "checks": "m5",
+        "screen_key": "41381396/yoel-frozen-0925.json",
+        "arm": "todos",
+        "m5_requires_underlying_adverse": "true",
+        "tp_basis": "gross_bid"
+      },
+      "depends_on": [
+        "EXIT-BASE"
+      ],
+      "role": "VERIFY_INSTRUMENTATION_PARITY"
+    },
+    {
+      "experiment_id": "PER-01",
+      "package": "common",
+      "parameters": {
+        "target_delta": "0.70",
+        "target_dte": "0",
+        "take_profit": "0.10",
+        "max_hold_minutes": "0",
+        "start_year": "2020",
+        "end_year": "2026",
+        "failure_minutes": "15",
+        "failure_min_pnl": "-0.40",
+        "failure_underlying_adverse": "true",
+        "economics_gate": "true",
+        "quality_filter": "false",
+        "trace_mode": "false",
+        "window": "new",
+        "mode": "fill",
+        "allocation": "0.1",
+        "checks": "m5",
+        "screen_key": "41381396/yoel-frozen-0925.json",
+        "arm": "todos",
+        "m5_requires_underlying_adverse": "false",
+        "tp_basis": "gross_bid"
+      },
+      "depends_on": [
+        "EXIT-CTRL"
+      ],
+      "changed_parameter": "m5_requires_underlying_adverse"
+    },
+    {
+      "experiment_id": "CAP-01",
+      "package": "common",
+      "parameters": {
+        "target_delta": "0.70",
+        "target_dte": "0",
+        "take_profit": "0.10",
+        "max_hold_minutes": "0",
+        "start_year": "2020",
+        "end_year": "2026",
+        "failure_minutes": "15",
+        "failure_min_pnl": "-0.40",
+        "failure_underlying_adverse": "true",
+        "economics_gate": "true",
+        "quality_filter": "false",
+        "trace_mode": "false",
+        "window": "new",
+        "mode": "fill",
+        "allocation": "0.1",
+        "checks": "m5",
+        "screen_key": "41381396/yoel-frozen-0925.json",
+        "arm": "todos",
+        "m5_requires_underlying_adverse": "true",
+        "tp_basis": "net_liquidation_estimate"
+      },
+      "depends_on": [
+        "EXIT-CTRL"
+      ],
+      "changed_parameter": "tp_basis"
+    }
+  ],
+  "log_tags": [
+    "BOOK",
+    "CHECK",
+    "PANELDATA",
+    "PANELENTRY",
+    "PANELEXIT",
+    "TPNET",
+    "EXPIRY"
+  ],
+  "validation_status": "BUILT_ONLY_NOT_QC_COMPILED_OR_BACKTESTED",
+  "limitations": [
+    "2020-2026 results have already been observed; candidates are exploratory, not out-of-sample proof.",
+    "CAP-01 freezes current bid, available depth and model state for hypothetical sell blocks.",
+    "Actual prices/depth may change after the first close; once closing, the original algorithm continues closing.",
+    "PANELEXIT covers market-sale blocks; expiration/exercise economics require the complete authoritative fills ledger.",
+    "Fees must be USD; unrecognized currency or unavailable quote/costs produces no net target signal."
+  ]
+}

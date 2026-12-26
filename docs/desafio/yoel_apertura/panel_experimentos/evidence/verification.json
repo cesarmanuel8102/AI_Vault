@@ -1,0 +1,173 @@
+{
+  "verified_at_utc": "2026-12-21T17:54:38.891988+00:00",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "status": "LOCAL_VALIDATION_PASS_QC_BLOCKED",
+  "checks": [
+    {
+      "name": "published_ledger",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "/workspace/scratch/8799909ee390/AI_Vault_yoel_lab/docs/desafio/yoel_apertura/ampliacion_en_curso/verificar_publicacion.py"
+      ],
+      "cwd_relative": ".",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "matches_expected": true,
+      "output_sha256": "dc8c9b01b20d6a791f16dc09caa3503b679794134c9e960c212289f16c379f53"
+    },
+    {
+      "name": "accounting",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "accounting.py"
+      ],
+      "cwd_relative": "docs/desafio/yoel_apertura/panel_experimentos",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "matches_expected": true,
+      "output_sha256": "1809ccb8872b2ddec4eb038ae8f7710d725a056fa03b5a027c200d0f8c822d7b"
+    },
+    {
+      "name": "prepare_plans",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "prepare_qc_plans.py"
+      ],
+      "cwd_relative": "docs/desafio/yoel_apertura/panel_experimentos",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "matches_expected": true,
+      "output_sha256": "d3887f28891e07166e4b94fd0dbfb98bd8320998cab7e06f1a7a3f0c3e93f199"
+    },
+    {
+      "name": "all_tests",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd_relative": "docs/desafio/yoel_apertura/panel_experimentos",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "matches_expected": true,
+      "output_sha256": "588915a50947640c0e2f4026e187b1e7158ba453a3b651b5e81ed3d73dfe3c7d"
+    },
+    {
+      "name": "capture_inspection",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "capture_ibkr.py",
+        "inspect",
+        "--contracts",
+        "contracts_example.json"
+      ],
+      "cwd_relative": "docs/desafio/yoel_apertura/panel_experimentos",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "matches_expected": true,
+      "output_sha256": "989a1afff6628d954001f68e537f7c3066affbcf11d22deea3aaf9a8fe8d7208"
+    },
+    {
+      "name": "qc_attempt",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "cloud_runner.py",
+        "run",
+        "--spec",
+        "generated/qc_plans/exit_original.json",
+        "--state",
+        "runs/exit_original.state.json",
+        "--max-polls",
+        "1"
+      ],
+      "cwd_relative": "docs/desafio/yoel_apertura/panel_experimentos",
+      "exit_code": 2,
+      "expected_exit_code": 2,
+      "matches_expected": true,
+      "output_sha256": "f86eb8dceb85cc01f0a315f858f2741701937acf7f95d6aea4f22f5691f38215"
+    }
+  ],
+  "code_and_plan_sha256": {
+    "accounting.py": "e88097334e2b13bec7563be9e926a3de7992f1143fb29642beedcd27635da43d",
+    "build_exit_variants.py": "9e46009d86d560a9f959f739ee06fb578ca4bca885e5af5c493f0993f003a1aa",
+    "build_selection_variants.py": "e4ae11072103d5a47ab60d8495dfde67ae53d609f13e7ab22db084a0c4951b88",
+    "capture_ibkr.py": "16a87cd6dd573ca2325a42d7d4d3db07fb95ca0e4644e4a0b3e5ea8a95fdd560",
+    "cloud_runner.py": "116fb1e5cf58116fdf200fe728bbfd3bd6961d5ab8a776bd2fb90da9e4eee836",
+    "collect_qc_evidence.py": "4aafbd26ae8d253f8e3de137d8ffdb1f90e48833248b2b77a6ffcf5b1d9f60a9",
+    "compare_fill_ledgers.py": "b83a9446bc412d60c9782eed305bd68ddc548c62540b04643037ec7b683bf679",
+    "contracts_example.json": "1b125ca0f8b0c6097fe5b497c2f16be17241b5eb75c4eea1cca07524d8e97e1c",
+    "exit_policy.py": "a9c4cef9a853cba042264b41c14e8176367cff8b2c4b9c97e8d4ab0761342ee2",
+    "generated/exits/CAP-01.parameters.json": "ca63266c41ea936d1cd27f9c5dc40385fbec3eac2697987f1b56ae27b619e818",
+    "generated/exits/EXIT-BASE.parameters.json": "baa58bdc52a076452394a7ad99b7bb5bf28dbd72d00cd85d0a966333a16c6b54",
+    "generated/exits/EXIT-CTRL.parameters.json": "0affeab945de15aea02f51a6f5e00dfdacf3198a7597998a4a0b9164d4bf16ce",
+    "generated/exits/PER-01.parameters.json": "97f1bb4ce294e0290dce8b825e8f0822c91646fdc656485f5a2e273e4a56043f",
+    "generated/exits/common/exit_policy.py": "a9c4cef9a853cba042264b41c14e8176367cff8b2c4b9c97e8d4ab0761342ee2",
+    "generated/exits/common/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/exits/common/main.py": "9eb6c54f165a71f8066d83cdee49bceebbfc162a9406a4442bfe033210ac1ec5",
+    "generated/exits/common/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/exits/manifest.json": "c0b795827e1973bb816386db99601195b6380cbb0bbf36daf6bf032ee5f1e9f4",
+    "generated/exits/original/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/exits/original/main.py": "6029cc8abb18aca45f187d3f39102ea7efb1a017947e993f7a3c26bd65388853",
+    "generated/exits/original/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/qc_plans/exit_original.json": "6436df5890a3b11ec1077de6ab93d9b19225d33c06db21e963d0722a5cbe7b19",
+    "generated/qc_plans/exits.json": "6ff5f6fafcf603dc33f8dc35d78b964d7450189344d37bd6efdacc0c018a678a",
+    "generated/qc_plans/index.json": "d3887f28891e07166e4b94fd0dbfb98bd8320998cab7e06f1a7a3f0c3e93f199",
+    "generated/qc_plans/liq_01_20200101-20251231.json": "88c0c1fe4f12f629edab641dad4fa6370bb5c196a9b911604ba8c4e3c186307b",
+    "generated/qc_plans/liq_01_20260101-20261218.json": "18735110b95e41e33c979c887e712b0efd61ccc699496a251f722c8f2fee64ad",
+    "generated/qc_plans/liq_01_all-20260101-20261218.json": "f70584e7df64b67ad961aead105f555fc7cc87437bf0fb0af3deeaeb934dfe92",
+    "generated/qc_plans/rank_cap.json": "c675bea2e06e2ac882fc4aac0ad47a0062a1f594b439944988a1b630c8d6d750",
+    "generated/qc_plans/sel_02_20200101-20251231.json": "ea032c31ecfb435483ae3dd69c9e19e8a6feba8619624a2d5be039a7a667a996",
+    "generated/qc_plans/sel_02_20260101-20261218.json": "5cfbd82c69a43e565b871b11e1a22f130a768cca8f6ce9c0a4273be7f7dfdb4c",
+    "generated/selection/cases.json": "92a2e1927a9b56c36fc5e1802ccecc6123774bc67442696e4d2550ebe79423bb",
+    "generated/selection/liquidity_all_cap/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/selection/liquidity_all_cap/main.py": "c5473af12c2c46383886141e28e31104b2f1ba2cfbe8102e1385294aa795179f",
+    "generated/selection/liquidity_all_cap/selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "generated/selection/liquidity_all_cap/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/selection/liquidity_trades/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/selection/liquidity_trades/main.py": "9016bce5de93fa35283e5d4c5c59ceeed82eda7bacba3e26c40aaa069176a0a5",
+    "generated/selection/liquidity_trades/selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "generated/selection/liquidity_trades/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/selection/manifest.json": "918dde89d29c08349af93a07cf3df0096445b047c8b44495b56f50ce1814474e",
+    "generated/selection/original_all_cap/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/selection/original_all_cap/main.py": "42500b6f2eeca6fa8f63ddbceef7e5b3f407a708e1ca23c6f00270c2d328e110",
+    "generated/selection/original_all_cap/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/selection/original_trades/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/selection/original_trades/main.py": "7d051f13eb5588bfff7757252595ac4b2f39f30e2a20cdb98df1fc0be5a73670",
+    "generated/selection/original_trades/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "generated/selection/rank_prefix/main.py": "e67b7f74659cee70b90a4558922c346a87eb33dc074ff22a58018185fc165e72",
+    "generated/selection/rank_prefix/selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "generated/selection/selection_trades/first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+    "generated/selection/selection_trades/main.py": "63f259948815d99ce990b6f931f0a308bfe36e8add10b54554bd514612f51ec7",
+    "generated/selection/selection_trades/selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "generated/selection/selection_trades/zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b",
+    "prepare_qc_plans.py": "ce1fd86a49daad3c9207bdcd1d9e1b36cfbce5f42da98ad1a6aa122cff80c3a6",
+    "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "test_accounting.py": "49d4fc87c271426e3440780ae8f17d2b2714b5a8bb98799eab025c592b5ef601",
+    "test_build_exit_variants.py": "06e851687bd61ef7a13141b48b19121094b273f8eaf7ecd8bd947532ae1a200f",
+    "test_build_selection_variants.py": "f029f6f25addffc18c58ba70c44d5fffbfbffda17b7b8f7dd90525242e1c4dba",
+    "test_capture_ibkr.py": "bcd2dc0b95d924c8dd3ba70e9f671190c7db8a3c1f8500b6df90c5c7cbcecb24",
+    "test_cloud_runner.py": "34dba0dacdb827a07d7c773ea054a720a94d8c8b989654ec73cd9735fd243da8",
+    "test_collect_qc_evidence.py": "75516b9792ec2a6de7c002981e556c132cadb16de9210526fdc9a3e116f18b55",
+    "test_compare_fill_ledgers.py": "1110ee584cd9ec52c2f3c64c9f4a99583b01a595337d8dd9f4c102aec2666a07",
+    "test_exit_policy.py": "1806f2da82fda42bc89f7a232ec296786d1f9475fc6e2e71e3f934bb12aefd00",
+    "test_selection_policy.py": "3c68f8e8e7fcab9393529c207d2e98799fb91b7626deba4269e421af8db962ad"
+  },
+  "new_qc_backtests_executed": 0,
+  "new_gateway_captures_executed": 0,
+  "research_results": [
+    "8 portfolios/164 operations/400 events reconciled",
+    "32 fixed-fill cost scenarios"
+  ],
+  "limitations": [
+    "Python tests and compilation do not verify LEAN runtime compatibility",
+    "QC browser was unauthenticated; local lean import unavailable",
+    "Massive historical option quote request returned NOT_ENTITLED",
+    "No full economic replica or new strategy profitability has been established"
+  ]
+}

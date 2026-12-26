@@ -1,0 +1,15 @@
+{
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "inputs": {
+    "comparacion.csv": "1348ae4b9c4cfd98c79710439d05c58b8a526f16f996f6ff66d8f99b48ef0f65",
+    "operaciones.csv": "651a8963a1a0d7efd753504c862d3e2d26012ab4899a287ff26a76f106d54c4e",
+    "fills_qc.csv": "1a541808261d147e241d58a65edc773b354c5a6c6604913de752caa777b854c3",
+    "corridas_nativas.json": "a55fbe4c5836b7d8d6cf5d4a1118a788e575707ed139b998a6225162f2e8a6d7"
+  },
+  "code_sha256": "e88097334e2b13bec7563be9e926a3de7992f1143fb29642beedcd27635da43d",
+  "artifacts": {
+    "fill_ledger.csv": "c7fedfb6a26456c23a0cd50b482e7e9c87422bd969d2f4ea9136a484bd5b3e32",
+    "scenarios.csv": "bb474d2618aee7c25959e4f7090a80d079b6abb6188f837dc796d3448c023f4f",
+    "audit.json": "dd38622e0f45cf7d01e1f20788e80da44a8c1ea36ea6ec17c6cc410cb9331b54"
+  }
+}
