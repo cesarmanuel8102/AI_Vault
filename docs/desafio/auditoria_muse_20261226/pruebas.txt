@@ -1,0 +1,7 @@
+........................................................................ [ 24%]
+........................................................................ [ 49%]
+........................................................................ [ 73%]
+........................................................................ [ 98%]
+....                                                                     [100%]
+292 passed in 4.25s
+OK: enero permanece en la curva principal con PnL -1.735 USD (caída + comisiones) aunque la evaluación operativa FALLA; 28/28 días, benchmarks avanzando en pausa, hueco de valoración provisional sin retorno cero, inicio sin desplazar.

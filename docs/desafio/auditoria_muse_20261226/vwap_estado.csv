@@ -1,0 +1,9 @@
+fecha,etf,validas,esperadas,estado,primer_fallo,senales,sha256_sesion
+2026-12-21,SPY,37,78,incompleta,"['2026-12-21T10:00:00-05:00', 'barra_ausente']",None,70c3aa56dfa576e17cadbd20b92e02fa250a27d4a881f684c5b7a5249e749ba6
+2026-12-21,IWM,36,78,incompleta,"['2026-12-21T09:50:00-05:00', 'barra_ausente']",None,70c3aa56dfa576e17cadbd20b92e02fa250a27d4a881f684c5b7a5249e749ba6
+2026-12-22,SPY,0,78,incompleta,"['2026-12-22T09:30:00-05:00', 'barra_ausente']",None,20f9ff903ffc8fe76512d2b11585e3367370de9da47c49f98ff7acca31dd7a79
+2026-12-22,IWM,0,78,incompleta,"['2026-12-22T09:30:00-05:00', 'barra_ausente']",None,20f9ff903ffc8fe76512d2b11585e3367370de9da47c49f98ff7acca31dd7a79
+2026-12-23,SPY,0,78,incompleta,"['2026-12-23T09:30:00-05:00', 'barra_ausente']",None,ed4e150d0156aa9708a6805be76f69e541e131468f9aef4baa02115e7e85ddca
+2026-12-23,IWM,0,78,incompleta,"['2026-12-23T09:30:00-05:00', 'barra_ausente']",None,ed4e150d0156aa9708a6805be76f69e541e131468f9aef4baa02115e7e85ddca
+2026-12-24,SPY,0,42,incompleta,"['2026-12-24T09:30:00-05:00', 'barra_ausente']",None,e2a35c8f05370fdf8191ca9b2bb39eba697a53cd01565acc5239a04063e328a4
+2026-12-24,IWM,0,42,incompleta,"['2026-12-24T09:30:00-05:00', 'barra_ausente']",None,e2a35c8f05370fdf8191ca9b2bb39eba697a53cd01565acc5239a04063e328a4
