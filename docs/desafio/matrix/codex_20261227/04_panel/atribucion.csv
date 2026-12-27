@@ -1,0 +1,17 @@
+metodo,tipo,n,previo,neto,delta
+H1,identica,20,-31.0,-31.0,0.0
+H1,sustituida,7,71.0,-364.0,-435.0
+H1,nueva,41,0.0,-143.0,-143.0
+H1,perdida,0,0.0,0.0,0.0
+H2,identica,20,49.0,49.0,0.0
+H2,sustituida,0,0.0,0.0,0.0
+H2,nueva,13,0.0,-488.0,-488.0
+H2,perdida,7,-9.0,0.0,9.0
+H3,identica,27,40.0,82.0,42.0
+H3,sustituida,0,0.0,0.0,0.0
+H3,nueva,0,0.0,0.0,0.0
+H3,perdida,0,0.0,0.0,0.0
+H123,identica,18,-8.0,59.0,67.0
+H123,sustituida,5,112.0,-104.0,-216.0
+H123,nueva,40,0.0,-3100.0,-3100.0
+H123,perdida,4,-64.0,0.0,64.0

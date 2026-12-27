@@ -1,5 +1,7 @@
 # Matrix nivel serio v1 — 2026-12-24
 
+[Resultados de Codex para Muse · ensayos, decisiones y corridas de QC](codex_20261227/README.md)
+
 Herramienta de diagnóstico ordenada por Csar, método del comité
 (`docs/desafio/COMITE_TODAS_IDEAS_MATRIX_2026-12-24.md`). No es estrategia:
 su producto son guardas, descartes y pesos.
