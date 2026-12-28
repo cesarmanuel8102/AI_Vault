@@ -9,6 +9,7 @@
 | [3. Movimiento](03_movimiento/INFORME.md) | Otra muestra, 2022–2023. Movimiento gana 40 USD. V2 recalibrada pierde 1.352,93 USD. |
 | [4. Panel H1–H3](04_panel/INFORME.md) | H3 gana 82 USD pero pierde 36 con costes estresados. Para el universo ampliado usar H1M y H123M. Se mantienen los IDs de intentos sustituidos por el problema FB/META. |
 | [5. V3 de Codex](05_v3/INFORME.md) | 11 de 63 entradas, −12 USD, peor −97. El límite de prima explica 2.658 de los 3.133 USD de mejora. [Decisiones](05_v3/decisiones.csv). |
+| [6. Expansión y precio de reventa](06_expansion_valor/INFORME.md) | Tres nuevas pruebas en QC. A pierde 405 USD, B pierde 424 y AB pierde 342. La intersección simulada V3+B gana 71 USD con 8 entradas. No supera los criterios. |
 | [Anexo de V3](05_v3/auxiliar/INFORME.md) | Replicación parcial con otro universo y otros años. No sumar los resultados. |
 
 [Registro de QC](QC.csv). Un identificador puede figurar como referencia en más de una etapa. Los pilotos, repeticiones de diagnóstico y corridas sustituidas no cuentan como muestras adicionales. V3T comparte los 22 fills de V3. Los informes identifican los ensayos válidos y las limitaciones.
