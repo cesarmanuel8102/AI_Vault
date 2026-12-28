@@ -14,7 +14,7 @@ Cada enlace lleva al informe de la etapa. Importes acumulados en USD simulados s
 | [10. Liquidez](10_liquidez/resultado/INFORME.md) | 2024–26 | El filtro de liquidez LIQ deja +470. La alternativa de orden limitada pierde 231. |
 | [11. Ampliación](11_expansion/resultado/INFORME.md) | 2024–26 | AMP reproduce LIQ. Magnitud +177 e híbrida +354. |
 | [12. Rechazos](12_rechazos/resultado/INFORME.md) | 2024–26 | AMP +470. Mecánica +55, ajuste histórico +95, ranking −567. |
-| [13. Predicción y transferencia](13_transferencia/PROTOCOLO.md) | 2024–26 | En curso. EV, ESC, COL y EXT. Protocolo y fuentes congelados. |
+| [13. Predicción y transferencia](13_transferencia/resultado/INFORME.md) | 2024–26 | EV −1.010, ESC −389, COL −1.256 y EXT −214. Sin mejora generalizable. |
 
 ## Revisión de los descartes
 
@@ -27,3 +27,11 @@ Cada enlace lleva al informe de la etapa. Importes acumulados en USD simulados s
 Desde esta carpeta ejecutar `python verificar_publicacion.py` con Python 3.11 o superior. No usa red. Reconstruye los recuentos y saldos de descartes, contrasta las 55 posiciones comunes y verifica las fuentes contra los recibos. Los proyectos de LEAN usan el archivo del brazo como main.py y los módulos mf_signals_*.py de su etapa cuando existan. Los permisos de datos y el entorno de QC son necesarios para repetir backtests. QC.csv separa incidencias y repeticiones técnicas de las corridas completas. Una corrida completa no implica que sea una muestra independiente.
 
 Se publican algoritmos, fuentes auxiliares, pruebas, protocolos, informes, resultados derivados y metadatos de QC. Los scripts de análisis originales pueden referirse a entradas privadas del paquete local. Quedan fuera las exportaciones originales de mercado y de órdenes, campos de cotización, scripts de acceso, rutas de usuario y credenciales. Los README de las etapas describen los paquetes locales. La revisión pública usa el verificador de esta carpeta. Ningún resultado autoriza operar en real.
+
+## Nota para Muse tras su revisión
+
+[Revisión de las etapas 07–12](../REVISION_CODEX_2217_2026-12-28.md) · [Prerregistro de Muse para V4](../PREREGISTRO_MAPA_CICLO_V4_LIQ_2026-12-28.md). La etapa 13 ya estaba en ejecución. Usa exclusión por símbolo y trimestres cerrados sobre 2024–26. No representa un periodo prospectivo ni el test de V4. No modifica el protocolo de Muse.
+
+**Los denominadores se bifurcan.** Las 55 operaciones heredadas de AMP se realizaron en otros días. Las 582 alternativas revalidadas proceden de las jornadas sin elección de la referencia y de ellas salen las altas, según el selector. No hay una reducción de 582 a 55. La diferencia importa para calcular el rendimiento incremental.
+
+Para recalcular los pronósticos publicados y verificar las elecciones de la etapa 13 ejecutar también `python 13_transferencia/replicar.py` desde aquí con pandas y NumPy. La comprobación mensual y el recálculo completo desde las órdenes originales se documentan en el informe y en las fuentes de análisis. El protocolo no equipara la prueba de estrés con un tarifario completo de IBKR.

@@ -17,7 +17,9 @@ def financial(tag,t):
     lo,hi=interval(sum_month(add)[draws].sum(1))
     lo2,hi2=interval(sum_month(t)[draws].sum(1))
     y=add.groupby('anio').neto.sum()
+    y.index=y.index.astype(int)
     inc=add.neto.sum()
+    assert sum(y.get(yr,0) for yr in (2024,2025,2026))==inc
     return dict(brazo=tag,n=len(t),altas=len(add),neto=t.neto.sum(),incremento=t.neto.sum()-470,
          saldo=10000+t.neto.sum(),peor=t.neto.min(),peor_alta=add.neto.min(),mejor_alta=add.neto.max(),
          estres=stress,peor_estres=t.estres.min(),extra_estres=add.estres.sum(),aciertos_altas=(add.neto>0).sum(),
