@@ -1,0 +1,4 @@
+metodo,n,positivas,aciertos,ganadoras_detectadas,perdedoras_detectadas,acierto
+Matrix,582,3,362,1,361,0.6219931271
+Con ajuste,582,64,347,24,323,0.5962199313
+Siempre pérdida,582,0,363,0,363,0.6237113402

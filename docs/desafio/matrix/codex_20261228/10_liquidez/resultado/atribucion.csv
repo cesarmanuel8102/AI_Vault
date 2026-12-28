@@ -1,0 +1,11 @@
+arm,ref,tipo,n,previo,nuevo,delta,efecto_entrada,efecto_salida
+BOTH,LIQ,mismo,30,306,64,-242,48,-290
+BOTH,LIQ,omitida,25,164,0,-164,0,0
+BOTH,SCAN,mismo,25,180,36,-144,34,-178
+BOTH,SCAN,omitida,118,-2405,0,2405,0,0
+BOTH,SCAN,sustitucion,5,79,28,-51,0,0
+LIM,SCAN,mismo,66,-540,-231,309,575,-266
+LIM,SCAN,omitida,82,-1606,0,1606,0,0
+LIQ,SCAN,mismo,50,344,344,0,0,0
+LIQ,SCAN,omitida,93,-2569,0,2569,0,0
+LIQ,SCAN,sustitucion,5,79,126,47,0,0

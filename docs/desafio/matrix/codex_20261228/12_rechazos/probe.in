@@ -1,0 +1,97 @@
+    def shot(self,data,s):
+        a=self.quote(data,s)
+        if not a:return None
+        t=data.bars.get(s)
+        vol=int(t.volume) if t and t.end_time==self.time and not t.is_fill_forward else 0
+        return [round(a[0]*100),round(a[1]*100),vol]
+
+    def inspect_more(self,data,old):
+        if old['pick'] is not None:return
+        self.c['vacant']+=1
+        self.c['considered']+=len(self.more)
+        choices=[]
+        for b in self.more:
+            self.choose(data,b)
+            if b['pick']:why='pass'
+            elif b['reason']!='ok':why='atm'
+            elif not b['valid']:why='unavailable'
+            elif not b.get('seen'):why='model'
+            else:why=b['seen'][0].split(',')[-1]
+            self.why[why]+=1
+            b['why']=why
+            b['probe']={}
+            b['rep']=None
+            b['score']=0.
+            b['adj']=None
+            b['n']=0
+            b['ok']=False
+            self.probes.append(b)
+            for k,v in b['pool'].items():
+                s=next(iter(v['legs']))
+                q=self.shot(data,s)
+                pred=v.get('usd')
+                b['probe'][k]=[round(float(s.id.strike_price)*1000),q,pred,None,None]
+                if b['rep'] is None and pred is not None and liquid(q):
+                    b['rep']=k
+                    p,a,_=b['probe']['ATM'][1]
+                    b['score']=b['x']/(1.+(a-p+2)/a)
+                    total,n=self.memory.get((b['k'],k),(0.,0))
+                    b['n']=n
+                    b['adj']=pred+q[1]*total/(20+n)
+            if not b['rep']:continue
+            quote=b['probe'][b['rep']]
+            if MODE=='APR' and b['adj']<=quote[1][1]-quote[1][0]+2+1e-8:continue
+            if MODE=='AUD':continue
+            score=quote[2] if MODE=='ORD' else b['score']
+            choices.append((-score,b['k'],b))
+        if choices:self.newpick=min(choices,key=lambda v:v[:2])[2]
+
+    def begin_probes(self,data):
+        for b in self.probes:
+            q=self.quote(data,b['s'])
+            b['ref']=sum(q)/2 if q else None
+            for k,h in b['probe'].items():
+                h[3]=self.shot(data,next(iter(b['pool'][k]['legs'])))
+            k=b['rep']
+            if not k or not b['ref'] or not self.original_ok(data,b):continue
+            _,u,p,h,_=b['probe'][k]
+            if not liquid(h,u[1]-u[0]) or h[1]>b['limit']+1.e-8:continue
+            b['ok']=True
+            if b is not self.newpick:continue
+            if MODE=='APR' and b['adj']<=h[1]-h[0]+2+1.e-8:continue
+            if self.portfolio.invested or self.transactions.get_open_orders() or self.portfolio.cash<h[1]+1:raise RuntimeError('overlap')
+            b['actual']=k
+            self.send(b['pool'][k],1)
+
+    def observe_exits(self,data,hm):
+        for b in self.probes:
+            if not b['ref']:continue
+            if hm<1132 and b['trigger'] is None:
+                q=self.quote(data,b['s'])
+                if q and (sum(q)/2/b['ref']-1)*b['d']>=b['vol']*math.sqrt(60/390):b['trigger']=hm
+                continue
+            for k,h in b['probe'].items():
+                if not h[3] or h[4]:continue
+                v=b['pool'][k]
+                s=next(iter(v['legs']))
+                q=self.quote(data,s)
+                if not q:continue
+                h[4]=[hm,round(q[0]*100),round(q[1]*100)]
+                if b['actual']==k:
+                    if self.transactions.get_open_orders(s) or int(self.portfolio[s].quantity)!=1:raise RuntimeError('entry unresolved')
+                    self.send(v,-1)
+                    b['closed']=True
+
+    def finish_probes(self):
+        for b in self.probes:
+            k=b['rep']
+            if b['actual'] and not b['closed']:raise RuntimeError('exit unresolved')
+            if b['ok']:
+                _,q,p,h,e=b['probe'][k]
+                if e:
+                    key=(b['k'],k)
+                    total,n=self.learn.get(key,(0.,0))
+                    self.learn[key]=(total+(e[1]-h[1]-2-p)/q[1],n+1)
+            self.trace.append([self.signal[0],b['k'],b['group'],b['d'],b['why'],b['probe'],int(bool(b['ref'])),b['trigger'],k,b['score'],b['adj'],b['n'],int(b['ok'])])
+        self.actions.append([self.signal[0],self.newpick['k'] if self.newpick else '-',self.newpick['actual'] if self.newpick else None])
+

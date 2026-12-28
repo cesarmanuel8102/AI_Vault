@@ -1,0 +1,13 @@
+{
+  "modules": {
+    "mf_signals_2022.py": "ac5eb249252bdadbf02ab4ed0d867f69191dac6bdd70b128596fc6b19ad54cdb",
+    "mf_signals_2023.py": "ded28abbdff918ac3d91764873a468253b8ab834b821f53d3f7eb2ee763c3ccb",
+    "mf_signals_2024.py": "f0b7b1e3e1b384af380406623d0b44f8b5c4a161ec4b3b1a5c016ac4300b4b53",
+    "mf_signals_2025.py": "cea2212dbbba992cd2b74e8915f710ec797cb2459fa82ae603725c1cf4801083",
+    "mf_signals_2026.py": "9060b6c2a5239e669f68815d4723d7e89c26708c73f24542d256bf205dd9b8a1"
+  },
+  "projectId": 41809397,
+  "backtestId": "eb609d5ca5ec3c22c47ae22d52cdc7c0",
+  "sha256": "7dfdd0185139fcc0b5dd113ce8dddaccd4857a1322d5e0503ca9c0e9e7e5e2ed",
+  "protocol": "bd3e64df94c7bdb02b4b91d967245283a6104505998206a59e52df0a27bf4daa"
+}

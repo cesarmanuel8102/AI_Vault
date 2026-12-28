@@ -1,0 +1,22 @@
+def movement(records):
+    out={}
+    for kind in ['ATM','ITM']:
+        rows=[t for t in records if t[1]==kind]
+        by=[]
+        for y in [0,1]:
+            sums={}
+            for day,k,x,hit,ret in rows:
+                if hit==y:sums.setdefault(day,[]).append(ret)
+            if not sums:break
+            by.append(float(np.mean([np.mean(g) for g in sums.values()])))
+        if len(by)==2:
+            m=model([(d,x,h) for d,k,x,h,r in rows])
+            out[kind]=m,by
+    return out
+
+def specialist(x,g):
+    fit,by=g
+    p=max(0.,min(1.,predict(x,fit)[0]))
+    return p,by[1]*p+by[0]*(1-p),fit[2][0]
+
+

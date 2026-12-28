@@ -1,0 +1,50 @@
+from prep import *
+s=read('ref/LIQ.py')
+def sub(x,y):
+    global s
+    assert s.count(x)==1,x
+    s=s.replace(x,y)
+sub('    def startday(self):',"""        self.univ={}
+        self.univ_day=None
+        self.universe_settings.resolution=Resolution.MINUTE
+        self.universe_settings.data_normalization_mode=DataNormalizationMode.RAW
+        self.add_universe(self.expand_selection)
+
+"""+read('wide.in')+"""
+    def startday(self):
+        self.newpick=None
+        self.opend={}
+        self.more=[]""")
+sub("        if self.assess:self.c['eval']+=1","""        if self.assess:
+            self.c['eval']+=1
+            if self.univ_day!=self.day:self.c['stale_universe']+=1
+            if not self.univ:self.c['no_universe']+=1""")
+sub("        if self.signal or (SELECT and self.year==2021):","""        if hm==931 and self.assess:
+            for s in self.univ:
+                t=data.bars.get(s)
+                if t and t.end_time==self.time and not t.is_fill_forward:self.opend[s]=float(t.open)
+        if self.signal or (SELECT and self.year==2021):""")
+sub('        self.done.add(hm)',"""        if self.signal and self.assess and 1030<=hm<=1259:
+            if hm==1030:self.additional(data)
+            old=self.work[self.signal[1]]
+            if hm==1031:self.search(data,old)
+            b=self.newpick
+            if b:
+                orig=self.extra
+                self.extra=True
+                if hm==1032:self.enter(data,b)
+                if 1032<hm<=1259:self.track(data,b,hm)
+                if hm==1259 and b['pending']:self.record_day(b)
+                self.extra=orig
+            if hm==1259:
+                a=b or old
+                self.trace.append('MXE %d %s %s %d %s %s %s %s %s %s'%(self.signal[0],a.get('group','O'),a['k'],a['d'],a['pick'] or '-',a['actual'] or '-',a.get('end',0),a.get('again','-'),len(self.more),','.join(t.value for t in self.univ) or '-'))
+        self.done.add(hm)""")
+sub('                if hm==1259 and self.test:self.report(b)',"                if hm==1259 and self.test and b['pending']:self.record_day(b)")
+sub("        for r in self.trace:self.log(r)","""        for key in 'vacant shortA shortF scannedA scannedF no0A no0F gateA gateF no_history flat no_open recheck eval stale_universe no_universe'.split():self.set_runtime_statistic(key,str(self.c[key]))
+        for r in self.trace:self.log(r)""")
+s=s[:s.index('    def report(')]+s[s.index('    def on_data('):]
+write('AMP',s)
+
+
+

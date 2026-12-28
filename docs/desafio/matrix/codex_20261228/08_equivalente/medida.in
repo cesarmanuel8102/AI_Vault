@@ -1,0 +1,38 @@
+def family_fit(rows,split):
+    if not split:return {None:model(rows)}
+    fits={}
+    for j,k in enumerate(KINDS):
+        sample=[z for z in rows if z[1][j]==1.]
+        if sample:fits[k]=model(sample)
+    return fits
+
+def norm(x):return .5*math.erfc(-x/math.sqrt(2.))
+
+def signed_delta(S,K,mid,d):
+    if not S>0 or not K>0 or not max(0.,d*(S-K))<mid<(S if d>0 else K):return None
+    low=0.;high=16.
+    logm=math.log(S/K)
+    for _ in range(44):
+        v=(low+high)/2
+        u=logm/v+v*.5
+        p=d*(S*norm(d*u)-K*norm(d*(u-v)))
+        if p<mid:low=v
+        else:high=v
+    return d*norm(d*u)
+
+def exact_size(target,delta,cost,cap,depth,legs,available,fixed=0):
+    if target is None or target<=0:return 0,'target'
+    if delta is None or delta<=0:return 0,'delta'
+    low=max(1,math.ceil(.8*target/delta-1e-8))
+    high=math.floor(1.2*target/delta+1e-8)
+    if fixed:low=max(fixed,low);high=min(high,fixed)
+    if high<low:return 0,'band'
+    high=min(high,math.floor((min(cap,available-legs)+1.e-8)/cost))
+    if high<low:return 0,'cap'
+    high=min(high,int(depth))
+    if high<low:return 0,'depth'
+    return min(high,max(low,math.floor(target/delta+.5))),'ok'
+
+def scale(p,cap,n,legs):
+    return p*cap*n+2*legs*(n-1)
+

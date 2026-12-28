@@ -1,0 +1,61 @@
+    def snap(self,b,data,s):
+        q=self.quote(data,s)
+        tm=self.time.hour*60+self.time.minute
+        if q is None:
+            b['path'][tm]='-'
+        else:
+            qb=data.quote_bars[s]
+            b['path'][tm]=','.join(map(str,[round(q[0]*100),round(q[1]*100),int(qb.last_bid_size),int(qb.last_ask_size)]))
+        return q
+
+    def place(self,b,data,buy):
+        s=b['symbol']
+        q=self.snap(b,data,s)
+        if not q:raise RuntimeError('order quote missing')
+        lim=passive(*q,buy)
+        b['sent']=self.time
+        name='B' if buy else 'S'
+        b['ticket']=self.limit_order(s,1 if buy else -1,lim,tag=name+'|'+str(self.signal[0])+'|'+b['pick'])
+        b['state']=name
+        self.c[name]+=1
+
+    def execute(self,b,data,hm):
+        state=b.get('state','')
+        if state in ('','done','not_filled'):return
+        s=b['symbol']
+        if state in ('B','S'):
+            ticket=b['ticket']
+            quote=self.snap(b,data,s)
+            if ticket.status==OrderStatus.FILLED:
+                if state=='S':
+                    b['state']='done'
+                    self.c['passive']+=1
+                    return
+                b['state']='holding'
+                self.c['buys']+=1
+            elif self.time-b['sent']>=timedelta(minutes=2) or (state=='B' and b['trigger'] is not None):
+                if ticket.status==OrderStatus.INVALID:raise RuntimeError('invalid ticket')
+                response=ticket.cancel('timeout or H3')
+                if not response.is_success:raise RuntimeError('cancel refused')
+                b['state']='cancel'+state
+            else:return
+        if b['state'] in ('cancelB','cancelS'):
+            if b['ticket'].status!=OrderStatus.CANCELED:return
+            if b['state']=='cancelB':
+                b['state']='not_filled'
+                self.c['expired']+=1
+                return
+            b['state']='fallback'
+        if b['state']=='fallback':
+            q=self.snap(b,data,s)
+            if q is None:return
+            if self.transactions.get_open_orders(s) or int(self.portfolio[s].quantity)!=1:raise RuntimeError('fallback position')
+            self.securities[s].set_fill_model(b['regular'])
+            self.market_order(s,-1,tag='X|'+str(self.signal[0])+'|'+b['pick'])
+            b['state']='done'
+            self.c['cross']+=1
+            return
+        if b['state']=='holding' and 'end' in b['live'][b['pick']]:
+            if int(self.portfolio[s].quantity)!=1:raise RuntimeError('missing long')
+            self.place(b,data,False)
+

@@ -1,0 +1,59 @@
+from AlgorithmImports import *
+CASES=__CASES__
+
+class MatrixQuoteAudit(QCAlgorithm):
+    def initialize(self):
+        self.set_cash(10000)
+        self.set_start_date(2024,1,1)
+        self.set_end_date(2026,12,24)
+        self.set_time_zone('America/New_York')
+        self.cases={r[0]:r for r in CASES}
+        self.u={k:self.add_equity('META' if k=='FB' else k,Resolution.MINUTE,data_normalization_mode=DataNormalizationMode.RAW).symbol for k in sorted(set(r[2] for r in CASES))}
+        self.opt=None
+        self.day=None
+        self.invalid=0
+        self.n=0
+    def on_order_event(self,e):
+        if e.status==OrderStatus.INVALID:self.invalid+=1
+    def on_data(self,data):
+        day=str(self.time.date())
+        if day!=self.day:
+            if self.portfolio.invested or self.transactions.get_open_orders():raise RuntimeError('inventory')
+            if self.opt:self.remove_security(self.opt)
+            self.opt=None
+            self.day=day
+            self.shots={}
+        if day not in self.cases:return
+        _,i,k,c,strike,xt=self.cases[day]
+        t=self.time.hour*60+self.time.minute
+        if t==624 and not self.opt:
+            side=OptionRight.CALL if c=='C' else OptionRight.PUT
+            sym=Symbol.create_option(self.u[k],Market.USA,OptionStyle.AMERICAN,side,strike/1000.,self.time)
+            sec=self.add_option_contract(sym,Resolution.MINUTE)
+            sec.set_fee_model(ConstantFeeModel(1))
+            self.opt=sec.symbol
+            return
+        if not self.opt or t in self.shots:return
+        if -4<=t-632<=2 or -4<=t-xt<=2:
+            q=data.quote_bars.get(self.opt)
+            bar=data.bars.get(self.opt)
+            a=[]
+            if q and q.bid and q.ask and q.end_time==self.time and not q.is_fill_forward:
+                a=[round(float(z)*100) for z in [q.bid.close,q.ask.close]]+[int(q.last_bid_size),int(q.last_ask_size)]
+            else:a=[-1]*4
+            if bar and bar.end_time==self.time and not bar.is_fill_forward:
+                a+=[int(bar.volume),round(100*float(bar.close))]
+            else:a+=[0,-1]
+            self.shots[t]=','.join(map(str,[t]+a))
+            if t in (632,xt):
+                if not 0<a[0]<=a[1] or min(a[2:4])<1:raise RuntimeError('quote mismatch '+day)
+                self.market_order(self.opt,1 if t==632 else -1,tag=('E' if t==632 else 'X')+'|'+str(i))
+            if t==xt+2:
+                self.log('MLQ '+str(i)+' '+' '.join(self.shots.values()))
+                self.n+=1
+    def on_end_of_algorithm(self):
+        self.set_runtime_statistic('Remaining',str(int(self.portfolio.invested)+len(self.transactions.get_open_orders())))
+        self.set_runtime_statistic('invalid',str(self.invalid))
+        self.set_runtime_statistic('cases',str(self.n))
+        self.set_runtime_statistic('LastDay',self.day)
+

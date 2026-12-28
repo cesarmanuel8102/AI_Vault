@@ -1,0 +1,25 @@
+    def depth(self,data,v):
+        return min(min(data.quote_bars[s].last_bid_size,data.quote_bars[s].last_ask_size) for s in v['legs'])
+
+    def exposure(self,data,b,legs):
+        q=self.quote(data,b['s'])
+        if not q:return None
+        S=sum(q)*.5
+        total=0.
+        for s,side in legs.items():
+            if s==b['s']:total+=side;continue
+            p=self.quote(data,s)
+            if not p:return None
+            r=1 if s.id.option_right==OptionRight.CALL else -1
+            d=signed_delta(S,float(s.id.strike_price),sum(p)*.5,r)
+            if d is None:return None
+            total+=100*d*side
+        return total*b['d']
+
+    def size(self,data,b,v,cost,fixed=0):
+        target=self.exposure(data,b,{b['orig']:1})
+        delta=self.exposure(data,b,v['legs'])
+        depth=int(self.depth(data,v))
+        n,why=exact_size(target,delta,cost,v['cap'],depth,len(v['legs']),float(self.portfolio.cash),fixed)
+        return n,why,round(target or 0.,6),round(delta or 0.,6),depth,round(cost,5),v['cap']
+

@@ -1,0 +1,17 @@
+def gate(bid,ask,vol,pred,prev=None):
+    width=ask-bid
+    if width>.10000001:return 'abs'
+    if width>.025*(bid+ask)+1.e-8:return 'rel'
+    if vol<1:return 'vol'
+    if prev is not None and width>2*max(.01,prev)+1.e-8:return 'jump'
+    if pred<=width*100+2.+1.e-8:return 'cost'
+    return 'pass'
+
+def observe(data,s,time,pred,prev=None):
+    q=data.quote_bars[s]
+    t=data.bars.get(s)
+    volume=int(t.volume) if t is not None and t.end_time==time and not t.is_fill_forward else 0
+    b,a=float(q.bid.close),float(q.ask.close)
+    reason=gate(b,a,volume,pred,prev)
+    return reason,a-b,','.join(map(str,[round(b*100),round(a*100),int(q.last_bid_size),int(q.last_ask_size),volume,round(pred,7),reason]))
+

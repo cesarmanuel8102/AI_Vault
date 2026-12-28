@@ -1,0 +1,26 @@
+from datetime import timedelta
+def passive(b,a,buy):
+    n=round((b+a)*100)
+    return (n//2 if buy else (n+1)//2)/100.
+
+def through(b,a,lim,buy):
+    return a<lim-1.e-8 if buy else b>lim+1.e-8
+
+class PatientFill(ImmediateFillModel):
+    def __init__(self,owner):
+        super().__init__()
+        self.owner=owner
+    def limit_fill(self,asset,order):
+        host=self.owner
+        evt=OrderEvent(order,host.utc_time,OrderFee.ZERO)
+        if not timedelta(0)<host.utc_time-order.time<=timedelta(minutes=2):return evt
+        q=asset.cache.get_data[QuoteBar]()
+        if q is None or q.end_time!=host.time or q.is_fill_forward or q.bid is None or q.ask is None:return evt
+        b,a=float(q.bid.close),float(q.ask.close)
+        if not admissible(b,a,q.last_bid_size,q.last_ask_size,True):return evt
+        if through(b,a,float(order.limit_price),order.quantity>0):
+            evt.status=OrderStatus.FILLED
+            evt.fill_price=order.limit_price
+            evt.fill_quantity=order.quantity
+        return evt
+

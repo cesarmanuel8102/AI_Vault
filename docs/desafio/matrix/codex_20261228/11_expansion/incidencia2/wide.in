@@ -1,0 +1,88 @@
+    def expand_selection(self,rows):
+        if self.time.year<2024:return []
+        names=set('XLB XLC XLI XLP XLRE XLU XLV XLY TLT GLD SLV HYG EEM EFA USO'.split())
+        block=set(CORE+EXTRA+('META',))
+        caps=[];funds=[]
+        for f in rows:
+            s=f.symbol
+            name=s.value
+            vol=float(f.dollar_volume)
+            if vol<=0 or not math.isfinite(vol):continue
+            if name in names:
+                funds.append((-vol,name,s))
+                continue
+            if f.has_fundamental_data and f.market_cap>0:
+                caps.append((-float(f.market_cap),-vol,name,f))
+        if not caps:return list(self.univ)
+        keep={}
+        for cap,v,n,f in sorted(caps,key=lambda y:y[:3]):
+            if f.company_reference.country_id!='USA' or f.security_reference.security_type!='ST00000001':continue
+            cid=f.company_reference.company_id
+            if not cid or cid in keep:continue
+            keep[cid]=(v,n,f.symbol)
+            if len(keep)>=50:break
+        equities=sorted([x for x in keep.values() if x[1] not in block],key=lambda t:t[:2])[:5]
+        self.univ={s:'A' for v,n,s in equities}
+        self.univ.update({s:'F' for v,n,s in sorted(funds,key=lambda t:t[:2])[:5]})
+        self.univ_day=self.time.date()
+        return list(self.univ)
+
+    def additional(self,data):
+        self.more=[]
+        for s,group in self.univ.items():
+            self.c['short'+group]+=1
+            bar=data.bars.get(s)
+            if s not in self.opend or bar is None or bar.is_fill_forward or bar.end_time!=self.time:
+                self.c['no_open']+=1
+                continue
+            spot=float(bar.close)
+            r=spot/self.opend[s]-1
+            if not r:
+                self.c['flat']+=1
+                continue
+            d=1 if r>0 else -1
+            side=OptionRight.CALL if d>0 else OptionRight.PUT
+            chain={(d,0,round(float(opt.id.strike_price)*1000)):opt for opt in self.option_chain_provider.get_option_contract_list(s,self.time) if opt.id.date.date()==self.day and opt.id.option_right==side}
+            if not chain:
+                self.c['no0'+group]+=1
+                continue
+            h=[float(x.close) for x in self.history[TradeBar](s,21,Resolution.DAILY,fill_forward=False,data_normalization_mode=DataNormalizationMode.SCALED_RAW) if x.time.date()<self.day and x.end_time<=self.time and x.close>0 and not x.is_fill_forward]
+            if len(h)!=21:
+                self.c['no_history']+=1
+                continue
+            hist=np.asarray(h)
+            vol=float((hist[1:]/hist[:-1]-1).std(ddof=1))
+            if not vol or not math.isfinite(vol):
+                self.c['flat']+=1
+                continue
+            cap=self.signal[5]
+            b=dict(k=s.value,s=s,d=d,x=abs(r)/vol,gap=(self.opend[s]/hist[-1]-1)*d,vol=vol,limit=cap,pool={},valid={},live={},pick=None,actual=None,trigger=None,reason='ok',pending=False,placed=0,closed=False,group=group)
+            seen=set()
+            for kind in ['ATM','ITM']:
+                spec=structure(kind,d,spot,chain)
+                if not spec:continue
+                sym=chain[spec[0][0]]
+                if sym in seen or not self.subscribe(sym):continue
+                seen.add(sym)
+                if kind=='ATM':b['orig']=sym
+                b['pool'][kind]=dict(kind=kind,legs={sym:1},width=0,cap=cap,dte=0)
+            if 'orig' in b:
+                self.more.append(b)
+                self.c['scanned'+group]+=1
+
+    def search(self,data,old):
+        if old['pick'] is not None:return
+        self.c['vacant']+=1
+        candidates=[]
+        for u in self.more:
+            self.choose(data,u)
+            if u['pick'] is None:continue
+            p,q=self.quote(data,u['orig'])
+            score=u['x']/(1.+(q-p+.02)/q)
+            candidates.append((-score,u['k'],u))
+            self.c['gate'+u['group']]+=1
+        if candidates:
+            self.newpick=min(candidates,key=lambda x:x[:2])[2]
+            self.c['recheck']+=1
+
+

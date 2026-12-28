@@ -1,0 +1,18 @@
+def regmag(rows):
+    out={}
+    for kind in ['ATM','ITM']:
+        z=[t for t in rows if t[1]==kind]
+        if not z:continue
+        days=Counter(a[0] for a in z)
+        w=np.array([1./days[a[0]] for a in z])
+        m=np.array([a[3] for a in z])
+        r=np.array([a[4] for a in z])
+        mu=float(np.average(m,weights=w))
+        mean=float(np.average(r,weights=w))
+        norm=float(w@((m-mu)**2))
+        if norm<=1e-12:continue
+        slope=float(w@((m-mu)*(r-mean)))/norm
+        f=model([(d,x,u) for d,k,x,u,y in z])
+        out[kind]=(f,mu,slope,mean)
+    return out
+
