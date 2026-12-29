@@ -1,0 +1,9 @@
+muestra,casos,ofertas,compras,fallan37,fallan38,base,inmediata_mismas,tardia,cambio_por_prima,cambio_por_salida,perdida_por_vetos,latencia,n39
+all,todas,121,101,13,7,-47,-200,250,79,371,-153,530,95
+all,confirma,23,21,1,1,949,685,472,-406,193,-264,480,21
+all,no_confirma,98,80,12,6,-996,-885,-222,485,178,111,50,74
+all,faltan,0,0,0,0,0,0,0,0,0,0,0,0
+ex,todas,76,59,11,6,-817,-821,-277,203,341,-4,6,55
+ex,confirma,13,12,0,1,440,294,303,-178,187,-146,275,12
+ex,no_confirma,63,47,11,5,-1257,-1115,-580,381,154,142,-269,43
+ex,faltan,0,0,0,0,0,0,0,0,0,0,0,0

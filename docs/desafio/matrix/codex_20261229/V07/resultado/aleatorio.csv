@@ -1,0 +1,9 @@
+universo,metrica,media,minimo,p025,mediana,p975,maximo
+todos,neto,878.8874,-567,121,878,1641.025,2359
+todos,peor,-192.7995,-204,-204,-194,-152,-127
+todos,sacrificadas,10.8403,3,7,11,15,19
+todos,ahorro,1337.4524,578,927,1340,1756.025,2133
+sin_NVDA,neto,6.0987,-1305,-652,3,662,1177
+sin_NVDA,peor,-192.7995,-204,-204,-194,-152,-127
+sin_NVDA,sacrificadas,5.4619,0,2,5,9,11
+sin_NVDA,ahorro,1033.8085,311,641,1032,1431,1755

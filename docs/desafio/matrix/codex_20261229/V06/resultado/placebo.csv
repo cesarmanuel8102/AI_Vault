@@ -1,0 +1,7 @@
+estrato,grupos_libres,n_libres,metrica,observado,media,inf,sup,igual_o_mejor
+menu,4,126,net,531,1269.115,640.975,1919,0.9909
+menu,4,126,stress,-299.5,437.20555,-182,1073.525,0.9914
+menu+key,10,97,net,531,1174.721,689.975,1650.025,0.9954
+menu+key,10,97,stress,-299.5,326.1876,-150,795.025,0.9952
+menu+key+side,11,92,net,531,1104.1493,623,1580.025,0.991
+menu+key+side,11,92,stress,-299.5,254.8535,-213.0125,721.025,0.99

@@ -1,0 +1,5 @@
+excede,gana,size,sum,mean,min,max
+False,False,65,-3152,-48.49230769,-204,-1
+False,True,47,3362,71.53191489,2,208
+True,False,27,-1688,-62.51851852,-182,-2
+True,True,24,2548,106.1666667,7,415

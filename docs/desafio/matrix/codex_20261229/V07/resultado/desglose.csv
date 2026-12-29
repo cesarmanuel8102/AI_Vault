@@ -1,0 +1,9 @@
+universo,modo,ganancia_bruta_perdedoras,dano_perdedoras,ahorro_neto_perdedoras,n_mejoradas,n_empeoradas,dano_ganadoras,beneficio_ganadoras,cambio_neto_ganadoras,impacto_sacrificadas,impacto_recortadas
+todos,V4,0,0,0,0,0,0,0,0,0,0
+todos,V7,1544,-396,1148,36,22,-1493,0,-1493,-1493,0
+todos,FIJA,3051,-407,2644,67,24,-3234,166,-3068,-1875,-1359
+todos,AZAR,1546.4782,-209.0258,1337.4524,33.7928,12.6007,-1609.3108,80.7458,-1528.565,-919.9427,-689.3681
+sin_NVDA,V4,0,0,0,0,0,0,0,0,0,0
+sin_NVDA,V7,1279,-338,941,23,18,-734,0,-734,-734,0
+sin_NVDA,FIJA,2365,-349,2016,43,20,-1814,127,-1687,-1002,-812
+sin_NVDA,AZAR,1213.0801,-179.2716,1033.8085,22.0681,10.5774,-919.4163,60.7065,-858.7098,-494.0269,-425.3894

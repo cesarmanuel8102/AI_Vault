@@ -1,0 +1,17 @@
+control,casos,n,cambio,stress,v6,ref
+V4,ambos,135,-429,-626.5,531,960
+V4,solo_dyn,0,0,0,0,0
+V4,solo_control,8,-364,-318,0,364
+V4,ambos_distintos,76,-429,-626.5,420,849
+ATM,ambos,126,-459,-661.5,712,1171
+ATM,solo_dyn,9,-181,-233,-181,0
+ATM,solo_control,7,-322,-288.5,0,322
+ATM,ambos_distintos,75,-459,-661.5,422,881
+ITM,ambos,91,-339,-253,519,858
+ITM,solo_dyn,44,12,-210.5,12,0
+ITM,solo_control,1,-42,-29.5,0,42
+ITM,ambos_distintos,23,-339,-253,495,834
+OTM,ambos,82,-132,-331.5,-23,109
+OTM,solo_dyn,53,554,208.5,554,0
+OTM,solo_control,5,-117,-100,0,117
+OTM,ambos_distintos,66,-132,-331.5,-240,-108

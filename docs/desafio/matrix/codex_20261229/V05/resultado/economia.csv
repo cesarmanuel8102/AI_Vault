@@ -1,0 +1,4 @@
+tag,n,positivas,negativas,neto,peor,mejor,saldo,cruce,comision,medio,estres,cambio,cambio_estres,inf,sup,inf_cash,sup_cash,excluye_positivas,excluye_negativas,ahorra,sacrifica,lider_delta,sin_lider_delta,dd
+CTRL,163,71,92,1070,-204,415,11070,442.5,326,1838.5,301.5,0,-0,0,0,-1113.05,3304.05,0,0,0,0,AAPL,0,-582
+RV,149,65,84,1177,-204,415,11177,412.5,298,1887.5,466.5,107,165,-156.025,365.025,-978.05,3374.025,6,8,265,158,QQQ,31,-584
+HIST,115,43,72,416,-182,415,10416,311,230,957,-125,-654,-426.5,-1938.025,560,-1319,2292.05,28,20,1511,2165,AVGO,-858,-763

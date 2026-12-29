@@ -1,0 +1,7 @@
+universo,metodo,n,gana,pierde,cero,neto,saldo,peor,fecha,ticker,vs_V4,vs_V7,ganadoras_V4,sacrificadas,ahorro,coste_ganadoras,perdedoras_rescatadas
+todos,V4,163,71,92,0,1070,11070,-204,2024-12-13,AVGO,0,345,71,0,0,0,0
+todos,V7,163,56,107,0,725,10725,-148,2026-03-05,SPY,-345,0,71,16,1148,-1493,1
+todos,V8,163,61,102,0,1026,11026,-204,2024-12-13,AVGO,-44,301,71,10,716,-760,0
+sin_NVDA,V4,104,41,63,0,-169,9831,-204,2024-12-13,AVGO,0,-207,41,0,0,0,0
+sin_NVDA,V7,104,35,69,0,38,10038,-148,2026-03-05,SPY,207,0,41,7,941,-734,1
+sin_NVDA,V8,104,37,67,0,243,10243,-204,2024-12-13,AVGO,412,205,41,4,541,-129,0

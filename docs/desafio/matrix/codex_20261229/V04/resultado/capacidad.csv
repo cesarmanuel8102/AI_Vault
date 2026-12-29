@@ -1,0 +1,11 @@
+tag,prueba,unidades_adicionales,sin_salida_verificable,altas_gana,altas_pierde,delta_medido,neto_total,estres_delta,peor_dia,base_pasa,tamano_pasa
+REF,segunda entrada,0,0,0,0,0,470,0,-194,False,False
+REF,segundo contrato,0,0,0,0,0,470,0,-194,False,False
+PRO,segunda entrada,1,0,1,0,134,458,117.5,-204,False,False
+PRO,segundo contrato,10,0,6,4,36,360,-22.5,-340,False,False
+PAG,segunda entrada,0,0,0,0,0,135,0,-204,False,False
+PAG,segundo contrato,5,0,3,2,88,223,52,-340,False,False
+DOS,segunda entrada,6,0,2,4,111,-310,51.5,-283,False,False
+DOS,segundo contrato,30,0,14,16,-88,-509,-288.5,-566,False,False
+TRES,segunda entrada,87,0,36,51,704,1774,195,-204,False,False
+TRES,segundo contrato,84,2,33,51,519,,132,,False,False

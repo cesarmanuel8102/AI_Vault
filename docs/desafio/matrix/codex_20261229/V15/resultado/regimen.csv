@@ -1,0 +1,9 @@
+muestra,S,tipo,elegibles,con_modelo,original,op,base,nuevo,delta
+all,0,call,47,39,6,2,300,-1,-301
+all,0,put,74,53,15,12,172,86,-86
+all,1,call,15,7,15,15,132,132,0
+all,1,put,27,15,27,27,985,985,0
+ex,0,call,27,19,2,2,127,127,0
+ex,0,put,49,29,10,9,176,16,-160
+ex,1,call,8,3,8,8,208,208,0
+ex,1,put,20,4,20,20,440,440,0

@@ -1,0 +1,7 @@
+universo,accion,n,recuperan_V4,pierden_V4,tasa_ganar,mejor_esperar,peor_esperar,empate,H3,salida_V7,diferencia,vs7_ganadoras,vs7_perdedoras,perdedoras_mejoran,perdedoras_empeoran
+todos,mantener,20,6,14,0.3,10,10,0,-864,-1165,301,733,-432,4,10
+todos,vender,55,10,45,0.1818181818,28,26,1,-1918,-1962,44,760,-716,18,26
+todos,total,75,16,59,0.2133333333,38,36,1,-2782,-3127,345,1493,-1148,22,36
+sin_NVDA,mantener,15,3,12,0.2,7,8,0,-842,-1047,205,605,-400,4,8
+sin_NVDA,vender,33,4,29,0.1212121212,18,15,0,-1782,-1370,-412,129,-541,14,15
+sin_NVDA,total,48,7,41,0.1458333333,25,23,0,-2624,-2417,-207,734,-941,18,23
