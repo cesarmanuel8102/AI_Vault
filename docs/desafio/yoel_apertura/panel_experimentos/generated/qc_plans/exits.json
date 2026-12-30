@@ -1,0 +1,86 @@
+{
+  "schema": "yoel-qc-plan-v1",
+  "id": "EXIT-CTRL",
+  "kind": "strategy",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "files": {
+    "main.py": {
+      "path": "../exits/common/main.py",
+      "sha256": "9eb6c54f165a71f8066d83cdee49bceebbfc162a9406a4442bfe033210ac1ec5"
+    },
+    "first_rebound_core.py": {
+      "path": "../exits/common/first_rebound_core.py",
+      "sha256": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48"
+    },
+    "zero_dte_core.py": {
+      "path": "../exits/common/zero_dte_core.py",
+      "sha256": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+    },
+    "exit_policy.py": {
+      "path": "../exits/common/exit_policy.py",
+      "sha256": "a9c4cef9a853cba042264b41c14e8176367cff8b2c4b9c97e8d4ab0761342ee2"
+    }
+  },
+  "base_parameters": {
+    "target_delta": "0.70",
+    "target_dte": "0",
+    "take_profit": "0.10",
+    "max_hold_minutes": "0",
+    "start_year": "2020",
+    "end_year": "2026",
+    "failure_minutes": "15",
+    "failure_min_pnl": "-0.40",
+    "failure_underlying_adverse": "true",
+    "economics_gate": "true",
+    "quality_filter": "false",
+    "trace_mode": "false",
+    "window": "new",
+    "mode": "fill",
+    "allocation": "0.1",
+    "checks": "m5",
+    "screen_key": "41381396/yoel-frozen-0925.json",
+    "arm": "todos",
+    "m5_requires_underlying_adverse": "true",
+    "tp_basis": "gross_bid"
+  },
+  "variants": {
+    "control": {},
+    "PER-01": {
+      "m5_requires_underlying_adverse": "false"
+    },
+    "CAP-01": {
+      "tp_basis": "net_liquidation_estimate"
+    }
+  },
+  "reference": {
+    "Entries": "72",
+    "Closed": "72",
+    "Net Profit": "$-22,851.35",
+    "Fees": "-$2,474.90",
+    "Holdings": "$0.00",
+    "Unrealized": "$0.00"
+  },
+  "economic_status": "NOT_RUN",
+  "research_status": "EXPLORATORY",
+  "log_tags": [
+    "BOOK",
+    "CHECK",
+    "PANELDATA",
+    "PANELENTRY",
+    "PANELEXIT",
+    "TPNET",
+    "EXPIRY",
+    "LIQUIDITY",
+    "RANK_PREFIX",
+    "SELECT"
+  ],
+  "acceptance_limit": "Statistics gate is provisional; fill/exercise/cash reconciliation remains required.",
+  "require_input_identity": true,
+  "expected_input_keys": [
+    "41381396/yoel-frozen-0925.json"
+  ],
+  "prerequisite": {
+    "state": "../../runs/exit_original.state.json",
+    "plan_sha256": "8f27dcf73040cd2532f2b3b5ad1ec2cc78d4b52228ad6d1f7872745d444bfc81"
+  }
+}

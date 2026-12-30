@@ -1,0 +1,15 @@
+{
+  "status": "PASS",
+  "tests": 17,
+  "failures": 0,
+  "errors": 0,
+  "scope": "functional tests and Python compile only; not QC/LEAN compilation or economic backtest",
+  "sha256": {
+    "exit_policy.py": "a9c4cef9a853cba042264b41c14e8176367cff8b2c4b9c97e8d4ab0761342ee2",
+    "build_exit_variants.py": "9e46009d86d560a9f959f739ee06fb578ca4bca885e5af5c493f0993f003a1aa",
+    "test_exit_policy.py": "1806f2da82fda42bc89f7a232ec296786d1f9475fc6e2e71e3f934bb12aefd00",
+    "test_build_exit_variants.py": "06e851687bd61ef7a13141b48b19121094b273f8eaf7ecd8bd947532ae1a200f",
+    "EXITS.md": "458fa03436317c1973bcc1e00469f70d745ee7fa2d0a0f07e84aad6b5c3747e3",
+    "generated/exits/manifest.json": "c0b795827e1973bb816386db99601195b6380cbb0bbf36daf6bf032ee5f1e9f4"
+  }
+}

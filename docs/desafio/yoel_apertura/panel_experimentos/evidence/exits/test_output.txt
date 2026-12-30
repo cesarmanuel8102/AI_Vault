@@ -1,0 +1,22 @@
+test_candidate_removes_direction_only_at_m5 (test_exit_policy.M5PolicyTests.test_candidate_removes_direction_only_at_m5) ... ok
+test_control_preserves_loss_and_direction_boundaries (test_exit_policy.M5PolicyTests.test_control_preserves_loss_and_direction_boundaries) ... ok
+test_arithmetic_overflow_cannot_become_a_profitable_target (test_exit_policy.NetEstimateTests.test_arithmetic_overflow_cannot_become_a_profitable_target) ... ok
+test_frozen_depth_charges_each_hypothetical_block (test_exit_policy.NetEstimateTests.test_frozen_depth_charges_each_hypothetical_block) ... ok
+test_gross_target_does_not_imply_net_target (test_exit_policy.NetEstimateTests.test_gross_target_does_not_imply_net_target) ... ok
+test_invalid_and_unknown_inputs_do_not_produce_an_exit_estimate (test_exit_policy.NetEstimateTests.test_invalid_and_unknown_inputs_do_not_produce_an_exit_estimate) ... ok
+test_model_exception_is_not_silently_treated_as_zero_cost (test_exit_policy.NetEstimateTests.test_model_exception_is_not_silently_treated_as_zero_cost) ... ok
+test_multiplier_is_supplied_not_hardcoded (test_exit_policy.NetEstimateTests.test_multiplier_is_supplied_not_hardcoded) ... ok
+test_prior_realized_cash_and_remaining_contracts_are_not_double_counted (test_exit_policy.NetEstimateTests.test_prior_realized_cash_and_remaining_contracts_are_not_double_counted) ... ok
+test_artifacts_include_exact_original_and_compile_independently (test_build_exit_variants.VariantBuildTests.test_artifacts_include_exact_original_and_compile_independently) ... ok
+test_cap_retains_position_when_costs_put_net_below_target (test_build_exit_variants.VariantBuildTests.test_cap_retains_position_when_costs_put_net_below_target) ... ok
+test_close_preserves_blocks_and_records_actual_cash_not_estimated_profit (test_build_exit_variants.VariantBuildTests.test_close_preserves_blocks_and_records_actual_cash_not_estimated_profit) ... ok
+test_each_candidate_changes_exactly_one_parameter (test_build_exit_variants.VariantBuildTests.test_each_candidate_changes_exactly_one_parameter) ... ok
+test_instrumented_control_matches_original_decisions (test_build_exit_variants.VariantBuildTests.test_instrumented_control_matches_original_decisions) ... ok
+test_mutated_baseline_is_rejected_before_generation (test_build_exit_variants.VariantBuildTests.test_mutated_baseline_is_rejected_before_generation) ... ok
+test_per_changes_m5_only_without_catchup (test_build_exit_variants.VariantBuildTests.test_per_changes_m5_only_without_catchup) ... ok
+test_unknown_quote_does_not_turn_into_an_estimated_net_exit (test_build_exit_variants.VariantBuildTests.test_unknown_quote_does_not_turn_into_an_estimated_net_exit) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.245s
+
+OK

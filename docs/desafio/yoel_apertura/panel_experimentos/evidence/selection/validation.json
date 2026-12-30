@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "tests": 22,
+  "errors": 0,
+  "failures": 0,
+  "qc_executed": false,
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "files": {
+    "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+    "build_selection_variants.py": "e4ae11072103d5a47ab60d8495dfde67ae53d609f13e7ab22db084a0c4951b88",
+    "test_selection_policy.py": "3c68f8e8e7fcab9393529c207d2e98799fb91b7626deba4269e421af8db962ad",
+    "test_build_selection_variants.py": "f029f6f25addffc18c58ba70c44d5fffbfbffda17b7b8f7dd90525242e1c4dba",
+    "manifest.json": "918dde89d29c08349af93a07cf3df0096445b047c8b44495b56f50ce1814474e",
+    "cases.json": "92a2e1927a9b56c36fc5e1802ccecc6123774bc67442696e4d2550ebe79423bb"
+  }
+}

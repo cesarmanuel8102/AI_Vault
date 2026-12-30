@@ -1,0 +1,22 @@
+{
+  "target_delta": "0.70",
+  "target_dte": "0",
+  "take_profit": "0.10",
+  "max_hold_minutes": "0",
+  "start_year": "2020",
+  "end_year": "2026",
+  "failure_minutes": "15",
+  "failure_min_pnl": "-0.40",
+  "failure_underlying_adverse": "true",
+  "economics_gate": "true",
+  "quality_filter": "false",
+  "trace_mode": "false",
+  "window": "new",
+  "mode": "fill",
+  "allocation": "0.1",
+  "checks": "m5",
+  "screen_key": "41381396/yoel-frozen-0925.json",
+  "arm": "todos",
+  "m5_requires_underlying_adverse": "true",
+  "tp_basis": "gross_bid"
+}

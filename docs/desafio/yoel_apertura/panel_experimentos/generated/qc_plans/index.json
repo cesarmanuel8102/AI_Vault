@@ -1,0 +1,162 @@
+{
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "status": "PREPARED_NOT_RUN",
+  "plans": [
+    {
+      "name": "exit_original",
+      "path": "exit_original.json",
+      "sha256": "8f27dcf73040cd2532f2b3b5ad1ec2cc78d4b52228ad6d1f7872745d444bfc81",
+      "variants": [
+        "control"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 3,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control"
+        ],
+        "kind": "strategy",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    },
+    {
+      "name": "exits",
+      "path": "exits.json",
+      "sha256": "b6b8f862ca16841b8324e5c367f2a7436624609c1b42b2073fe41feeb513f727",
+      "variants": [
+        "control",
+        "PER-01",
+        "CAP-01"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 4,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control",
+          "PER-01",
+          "CAP-01"
+        ],
+        "kind": "strategy",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    },
+    {
+      "name": "rank_cap",
+      "path": "rank_cap.json",
+      "sha256": "c3cfe799f25a9bb9d2142f389aef8d89fe8c0f53bef5f03ea1bafb7958ae0496",
+      "variants": [
+        "control",
+        "rank-prefix-cap-20230101-20251231",
+        "rank-prefix-cap-20260101-20261218"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 2,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control",
+          "rank-prefix-cap-20230101-20251231",
+          "rank-prefix-cap-20260101-20261218"
+        ],
+        "kind": "data_build",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    },
+    {
+      "name": "liq_01_all-20260101-20261218",
+      "path": "liq_01_all-20260101-20261218.json",
+      "sha256": "98f5e8dc9a10fc89abf13b761dded2008b56e01ca48266602f26050c4de44ac7",
+      "variants": [
+        "control",
+        "LIQ-01"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 4,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control",
+          "LIQ-01"
+        ],
+        "kind": "strategy",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    },
+    {
+      "name": "sel_02_20200101-20251231",
+      "path": "sel_02_20200101-20251231.json",
+      "sha256": "c415a70f2cfbf721136562f847d7af5ac97a90e971a9cb00bb3036cafdb8700a",
+      "variants": [
+        "control",
+        "SEL-02"
+      ],
+      "validation": {
+        "status": "BLOCKED_UNRESOLVED_RANK_PROJECT",
+        "economic_execution": false
+      }
+    },
+    {
+      "name": "liq_01_20200101-20251231",
+      "path": "liq_01_20200101-20251231.json",
+      "sha256": "e35725c06c673e863e932f105fa06cba0e3786d5d649f887dc811e6bbfbb6f92",
+      "variants": [
+        "control",
+        "LIQ-01"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 4,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control",
+          "LIQ-01"
+        ],
+        "kind": "strategy",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    },
+    {
+      "name": "sel_02_20260101-20261218",
+      "path": "sel_02_20260101-20261218.json",
+      "sha256": "e3aa6413a816fbde8e1b4cf088ab040f05ebdd482031a1d8433bb0456d7d8d39",
+      "variants": [
+        "control",
+        "SEL-02"
+      ],
+      "validation": {
+        "status": "BLOCKED_UNRESOLVED_RANK_PROJECT",
+        "economic_execution": false
+      }
+    },
+    {
+      "name": "liq_01_20260101-20261218",
+      "path": "liq_01_20260101-20261218.json",
+      "sha256": "1f5f49bbafbccd1e7ca9b73625d0bc3820599fb7396fa3ca3a90367c0ecb130c",
+      "variants": [
+        "control",
+        "LIQ-01"
+      ],
+      "validation": {
+        "status": "OFFLINE_VALIDATED",
+        "files": 4,
+        "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+        "variants": [
+          "control",
+          "LIQ-01"
+        ],
+        "kind": "strategy",
+        "economic_execution": false,
+        "qc_compilation": false
+      }
+    }
+  ],
+  "state_directory": "../../runs",
+  "ranking_project": null
+}

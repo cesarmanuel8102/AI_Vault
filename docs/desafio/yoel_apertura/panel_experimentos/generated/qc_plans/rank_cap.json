@@ -1,0 +1,75 @@
+{
+  "schema": "yoel-qc-plan-v1",
+  "id": "RANK-CAP-PREFIX",
+  "kind": "data_build",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "files": {
+    "main.py": {
+      "path": "../selection/rank_prefix/main.py",
+      "sha256": "e67b7f74659cee70b90a4558922c346a87eb33dc074ff22a58018185fc165e72"
+    },
+    "selection_policy.py": {
+      "path": "../selection/rank_prefix/selection_policy.py",
+      "sha256": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839"
+    }
+  },
+  "base_parameters": {
+    "family": "cap",
+    "first": "20200101",
+    "last": "20221231",
+    "rank_reference_key": "41383628/cap-20200101-20221231.json"
+  },
+  "variants": {
+    "control": {},
+    "rank-prefix-cap-20230101-20251231": {
+      "first": "20230101",
+      "last": "20251231",
+      "rank_reference_key": "41383628/cap-20230101-20251231.json"
+    },
+    "rank-prefix-cap-20260101-20261218": {
+      "first": "20260101",
+      "last": "20261218",
+      "rank_reference_key": "41383628/cap-20260101-20261218.json"
+    }
+  },
+  "reference": {
+    "Top1 parity": "PASS",
+    "Rank schema": "yoel-ranked-prefix/v1"
+  },
+  "economic_status": "NOT_RUN",
+  "research_status": "EXPLORATORY",
+  "log_tags": [
+    "BOOK",
+    "CHECK",
+    "PANELDATA",
+    "PANELENTRY",
+    "PANELEXIT",
+    "TPNET",
+    "EXPIRY",
+    "LIQUIDITY",
+    "RANK_PREFIX",
+    "SELECT"
+  ],
+  "acceptance_limit": "Statistics gate is provisional; fill/exercise/cash reconciliation remains required.",
+  "require_input_identity": true,
+  "expected_input_keys_by_variant": {
+    "control": [
+      "41383628/cap-20200101-20221231.json",
+      "41381690/cap-deltas.json",
+      "41381396/yoel-frozen-0925.json",
+      "{project_id}/panel-ranked-cap-20200101-20221231-v1.json"
+    ],
+    "rank-prefix-cap-20230101-20251231": [
+      "41383628/cap-20230101-20251231.json",
+      "41381690/cap-deltas.json",
+      "41381396/yoel-frozen-0925.json",
+      "{project_id}/panel-ranked-cap-20230101-20251231-v1.json"
+    ],
+    "rank-prefix-cap-20260101-20261218": [
+      "41383628/cap-20260101-20261218.json",
+      "41381690/cap-deltas.json",
+      "41381396/yoel-frozen-0925.json",
+      "{project_id}/panel-ranked-cap-20260101-20261218-v1.json"
+    ]
+  }
+}

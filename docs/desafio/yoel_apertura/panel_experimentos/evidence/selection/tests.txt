@@ -1,0 +1,27 @@
+test_disabled_preserves_control_even_if_quote_invalid (test_selection_policy.LiquidityTests.test_disabled_preserves_control_even_if_quote_invalid) ... ok
+test_future_stale_ff_zero_depth_crossed_nan_rejected (test_selection_policy.LiquidityTests.test_future_stale_ff_zero_depth_crossed_nan_rejected) ... ok
+test_no_zero_negative_or_unbounded_threshold (test_selection_policy.LiquidityTests.test_no_zero_negative_or_unbounded_threshold) ... ok
+test_threshold_is_spread_over_ask_and_boundary_inclusive (test_selection_policy.LiquidityTests.test_threshold_is_spread_over_ask_and_boundary_inclusive) ... ok
+test_causal_cutoff_and_actual_decision (test_selection_policy.RankingTests.test_causal_cutoff_and_actual_decision) ... ok
+test_k1_matches_frozen_legacy (test_selection_policy.RankingTests.test_k1_matches_frozen_legacy) ... ok
+test_legacy_cannot_supply_second_rank (test_selection_policy.RankingTests.test_legacy_cannot_supply_second_rank) ... ok
+test_rank_zero_scores_nonfinite_and_duplicates_fail (test_selection_policy.RankingTests.test_rank_zero_scores_nonfinite_and_duplicates_fail) ... ok
+test_second_rank_is_independent_candidate_not_fallback (test_selection_policy.RankingTests.test_second_rank_is_independent_candidate_not_fallback) ... ok
+test_sorted_ties_and_unclean_leader_preserve_original_winner (test_selection_policy.RankingTests.test_sorted_ties_and_unclean_leader_preserve_original_winner) ... ok
+test_unknown_schema_unsorted_and_wrong_family_rejected (test_selection_policy.RankingTests.test_unknown_schema_unsorted_and_wrong_family_rejected) ... ok
+test_all_cap_keeps_membership_and_full_signal_logic (test_build_selection_variants.GenerationTests.test_all_cap_keeps_membership_and_full_signal_logic) ... ok
+test_anchor_mismatch_fails (test_build_selection_variants.GenerationTests.test_anchor_mismatch_fails) ... ok
+test_changed_source_bytes_fail_before_generation (test_build_selection_variants.GenerationTests.test_changed_source_bytes_fail_before_generation) ... ok
+test_disabled_liquidity_control_preserves_original_sizing_and_cleanup (test_build_selection_variants.GenerationTests.test_disabled_liquidity_control_preserves_original_sizing_and_cleanup) ... ok
+test_hashes_exact_consumed_object_without_second_read (test_build_selection_variants.GenerationTests.test_hashes_exact_consumed_object_without_second_read) ... ok
+test_k1_subscription_matches_original_no_fallback_no_identity_change (test_build_selection_variants.GenerationTests.test_k1_subscription_matches_original_no_fallback_no_identity_change) ... ok
+test_k2_changes_membership_only_and_reaches_second_candidate (test_build_selection_variants.GenerationTests.test_k2_changes_membership_only_and_reaches_second_candidate) ... ok
+test_prepared_comparisons_each_change_one_parameter (test_build_selection_variants.GenerationTests.test_prepared_comparisons_each_change_one_parameter) ... ok
+test_rank_query_and_score_formula_unchanged (test_build_selection_variants.GenerationTests.test_rank_query_and_score_formula_unchanged) ... ok
+test_spread_rejection_drops_signal_without_trying_another_contract (test_build_selection_variants.GenerationTests.test_spread_rejection_drops_signal_without_trying_another_contract) ... ok
+test_unchanged_exit_cost_signal_methods (test_build_selection_variants.GenerationTests.test_unchanged_exit_cost_signal_methods) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.357s
+
+OK

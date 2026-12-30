@@ -1,0 +1,1 @@
+{"status": "BLOCKED_DEPENDENCY", "missing": "lean", "economic_execution": false, "instruction": "Use the authenticated LEAN environment already used for this repository."}

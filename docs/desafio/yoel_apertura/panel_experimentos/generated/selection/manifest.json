@@ -1,0 +1,248 @@
+{
+  "base_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "rank_source_git_blob": "e49f1e133d56b7ed7813b04517b0d8bd3555ea31",
+  "trades_source_git_blob": "29e629f050eb7b283d824f30c651019a23054ef4",
+  "all_cap_source_git_blob": "a73c0d46ae5c87b3e22f7fca2e2c697f37d1dd73",
+  "core_source_git_blobs": {
+    "first_rebound_core.py": "919d3259f578dd8a2401ed1c1fb16ddb88ca2a34",
+    "zero_dte_core.py": "27d9da6237a250a1b9199bab089eb1b388fcca38"
+  },
+  "status": "GENERATED_NOT_QC_EXECUTED",
+  "projects": {
+    "rank_prefix": {
+      "mutations": [
+        {
+          "label": "policy_import",
+          "old_sha256": "261a9112a2918e2aba03e19a2f221a027ab4b6f9e946a6c39814f54e18e07dfc",
+          "new_sha256": "8c68d7734285d11a7dd709f2a55b22cf7da5937135a70a7ada1e2351a0fa615f",
+          "occurrences": 1
+        },
+        {
+          "label": "explicit_reference_and_fixed_family",
+          "old_sha256": "5c4b33196909e17a4a9b172094d22991a3be9d5c3fae987426bf9c50a2697f88",
+          "new_sha256": "572f65c4bde3c7a258c6d7479a1175d1e8679132360ca7b71fd2bd0a23897283",
+          "occurrences": 1
+        },
+        {
+          "label": "persist_two_clean_ranks_same_score_and_cutoff",
+          "old_sha256": "a0d7d7a7c4795280d8232bdcead01c458ae6907dafbc4f976f106d5205db464b",
+          "new_sha256": "0a649add23ecd49d7479f79aa8dfa69014a4681781e12ad4a58be590d4712873",
+          "occurrences": 1
+        },
+        {
+          "label": "versioned_output_after_reference_parity",
+          "old_sha256": "7fbc81fbc139ce7fe3c1d51aabc6aad65167373d1731ddaef6dea542803ccdf5",
+          "new_sha256": "f3cf94354596d6ae16d65d6544e413f93d1cf1482392cbacd726fc5f697c8330",
+          "occurrences": 1
+        },
+        {
+          "label": "object_store_read_calls",
+          "occurrences": 5,
+          "old": "self.object_store.read(",
+          "new": "self._panel_read("
+        },
+        {
+          "label": "data_hash_import",
+          "old_sha256": "338635870eabcce1e4011dd87d99de9e7aa4519ac6301fbd76358cdaf37d7605",
+          "new_sha256": "c8cbb0ff7fa3780c74e4d34a3e18702f06d1eb53ab0bb2d08a40709dbc4f93bf",
+          "occurrences": 1
+        },
+        {
+          "label": "bind_consumed_data",
+          "old_sha256": "c1aa1e630d9c3957f72b9bf2385e800f03e69106d94c622da02c2bec5c7b5ed7",
+          "new_sha256": "1e0e3743dc5a99fc12d9ffe2c5b1a6180f6bf4f9179876af7280267216b8294b",
+          "occurrences": 1
+        }
+      ],
+      "files": {
+        "main.py": "e67b7f74659cee70b90a4558922c346a87eb33dc074ff22a58018185fc165e72",
+        "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839"
+      }
+    },
+    "selection_trades": {
+      "mutations": [
+        {
+          "label": "policy_import",
+          "old_sha256": "261a9112a2918e2aba03e19a2f221a027ab4b6f9e946a6c39814f54e18e07dfc",
+          "new_sha256": "4ded0214c74ba10527d215396b4f528220ad34e31fd27c8c9abff10605b8b399",
+          "occurrences": 1
+        },
+        {
+          "label": "versioned_rank_loader_and_k",
+          "old_sha256": "8c0f0a46332aa0b0df43a8721ebee852612393934e601b3e2b5260b6887a0688",
+          "new_sha256": "8133b2a80fc64274293159807ce19ac47d2a952548e1556f17b8d9af12a05b05",
+          "occurrences": 1
+        },
+        {
+          "label": "subscribe_only_frozen_prefix_members",
+          "old_sha256": "2f93032a12d41f060b2ae2957c1e282276cfa4fa3310b7e9f151c96defb05121",
+          "new_sha256": "51cdb85e1aa1f5bb41c231ba53c2f2f5de05233ba9e1b5aebd4195c6a85794e5",
+          "occurrences": 1
+        },
+        {
+          "label": "eligible_members_without_fallback",
+          "old_sha256": "466efb7e96f309ad2644e72f2c1d8abb402803a671f8baf47fce2c290475345e",
+          "new_sha256": "a4029fab19a1f282203cf5cb74405e662a3f5d8032d6ba67ac9645868a2cf32a",
+          "occurrences": 1
+        },
+        {
+          "label": "entry_identity_recheck_and_rank_trace",
+          "old_sha256": "8683a0f5cf82e73ad143c5123bdf16a3cfa050f10b6eb33bead13d9f9c1bec87",
+          "new_sha256": "4c25b5496aa31a1adfaffff528128409c592f74fed702fd633a599fc6f9fe01b",
+          "occurrences": 1
+        },
+        {
+          "label": "rank_parameter_receipt",
+          "old_sha256": "6bb6c9e747affda46bf3b18aba30ef3bab16a7a437fbb61666fa20c4e3daee2a",
+          "new_sha256": "4da0222b9b348c01d83b840089e65de3b5b3fcf24db7d98772e4ac83ac853a88",
+          "occurrences": 1
+        },
+        {
+          "label": "object_store_read_calls",
+          "occurrences": 1,
+          "old": "self.object_store.read(",
+          "new": "self._panel_read("
+        },
+        {
+          "label": "data_hash_import",
+          "old_sha256": "338635870eabcce1e4011dd87d99de9e7aa4519ac6301fbd76358cdaf37d7605",
+          "new_sha256": "c8cbb0ff7fa3780c74e4d34a3e18702f06d1eb53ab0bb2d08a40709dbc4f93bf",
+          "occurrences": 1
+        },
+        {
+          "label": "bind_consumed_data",
+          "old_sha256": "c1aa1e630d9c3957f72b9bf2385e800f03e69106d94c622da02c2bec5c7b5ed7",
+          "new_sha256": "1e0e3743dc5a99fc12d9ffe2c5b1a6180f6bf4f9179876af7280267216b8294b",
+          "occurrences": 1
+        }
+      ],
+      "files": {
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "main.py": "63f259948815d99ce990b6f931f0a308bfe36e8add10b54554bd514612f51ec7",
+        "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    },
+    "liquidity_trades": {
+      "mutations": [
+        {
+          "label": "policy_import",
+          "old_sha256": "261a9112a2918e2aba03e19a2f221a027ab4b6f9e946a6c39814f54e18e07dfc",
+          "new_sha256": "b79b5b6d5b0bc1e1a7452b346b13b440b74241fc88877068e2c48f238a8ceea6",
+          "occurrences": 1
+        },
+        {
+          "label": "disabled_by_default_liquidity_parameter",
+          "old_sha256": "dc6fba46a6e82e821f149dc9d24360785e299065c8978b77bef7fe83ead48256",
+          "new_sha256": "625cb5abd6c443f977a3c12165bb467ccc01b5cc249e59c632918b481730b4bf",
+          "occurrences": 1
+        },
+        {
+          "label": "current_quote_filter_before_sizing_no_replacement",
+          "old_sha256": "9bfd3549b694b1d003b6551225d7b13e0ebd98817eec58fbed917eaf4cd8fcb9",
+          "new_sha256": "aa6f273fd5865e14534424f770bb0517887a7bf0333c574a97c5899de786cdf2",
+          "occurrences": 1
+        },
+        {
+          "label": "liquidity_parameter_receipt",
+          "old_sha256": "6bb6c9e747affda46bf3b18aba30ef3bab16a7a437fbb61666fa20c4e3daee2a",
+          "new_sha256": "2f4acff1581fa4cd1a9055ac04d4fb1a46580b9f9e873c7c94a384223137ac0a",
+          "occurrences": 1
+        },
+        {
+          "label": "object_store_read_calls",
+          "occurrences": 1,
+          "old": "self.object_store.read(",
+          "new": "self._panel_read("
+        },
+        {
+          "label": "data_hash_import",
+          "old_sha256": "338635870eabcce1e4011dd87d99de9e7aa4519ac6301fbd76358cdaf37d7605",
+          "new_sha256": "c8cbb0ff7fa3780c74e4d34a3e18702f06d1eb53ab0bb2d08a40709dbc4f93bf",
+          "occurrences": 1
+        },
+        {
+          "label": "bind_consumed_data",
+          "old_sha256": "c1aa1e630d9c3957f72b9bf2385e800f03e69106d94c622da02c2bec5c7b5ed7",
+          "new_sha256": "1e0e3743dc5a99fc12d9ffe2c5b1a6180f6bf4f9179876af7280267216b8294b",
+          "occurrences": 1
+        }
+      ],
+      "files": {
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "main.py": "9016bce5de93fa35283e5d4c5c59ceeed82eda7bacba3e26c40aaa069176a0a5",
+        "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    },
+    "original_trades": {
+      "mutations": [],
+      "files": {
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "main.py": "7d051f13eb5588bfff7757252595ac4b2f39f30e2a20cdb98df1fc0be5a73670",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    },
+    "liquidity_all_cap": {
+      "mutations": [
+        {
+          "label": "policy_import",
+          "old_sha256": "261a9112a2918e2aba03e19a2f221a027ab4b6f9e946a6c39814f54e18e07dfc",
+          "new_sha256": "b79b5b6d5b0bc1e1a7452b346b13b440b74241fc88877068e2c48f238a8ceea6",
+          "occurrences": 1
+        },
+        {
+          "label": "disabled_by_default_liquidity_parameter",
+          "old_sha256": "dc6fba46a6e82e821f149dc9d24360785e299065c8978b77bef7fe83ead48256",
+          "new_sha256": "625cb5abd6c443f977a3c12165bb467ccc01b5cc249e59c632918b481730b4bf",
+          "occurrences": 1
+        },
+        {
+          "label": "current_quote_filter_before_sizing_no_replacement",
+          "old_sha256": "9bfd3549b694b1d003b6551225d7b13e0ebd98817eec58fbed917eaf4cd8fcb9",
+          "new_sha256": "aa6f273fd5865e14534424f770bb0517887a7bf0333c574a97c5899de786cdf2",
+          "occurrences": 1
+        },
+        {
+          "label": "liquidity_parameter_receipt",
+          "old_sha256": "6bb6c9e747affda46bf3b18aba30ef3bab16a7a437fbb61666fa20c4e3daee2a",
+          "new_sha256": "2f4acff1581fa4cd1a9055ac04d4fb1a46580b9f9e873c7c94a384223137ac0a",
+          "occurrences": 1
+        },
+        {
+          "label": "object_store_read_calls",
+          "occurrences": 2,
+          "old": "self.object_store.read(",
+          "new": "self._panel_read("
+        },
+        {
+          "label": "data_hash_import",
+          "old_sha256": "338635870eabcce1e4011dd87d99de9e7aa4519ac6301fbd76358cdaf37d7605",
+          "new_sha256": "c8cbb0ff7fa3780c74e4d34a3e18702f06d1eb53ab0bb2d08a40709dbc4f93bf",
+          "occurrences": 1
+        },
+        {
+          "label": "bind_consumed_data",
+          "old_sha256": "c1aa1e630d9c3957f72b9bf2385e800f03e69106d94c622da02c2bec5c7b5ed7",
+          "new_sha256": "1e0e3743dc5a99fc12d9ffe2c5b1a6180f6bf4f9179876af7280267216b8294b",
+          "occurrences": 1
+        }
+      ],
+      "files": {
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "main.py": "c5473af12c2c46383886141e28e31104b2f1ba2cfbe8102e1385294aa795179f",
+        "selection_policy.py": "c28d44844908eb69c29ff961bd3ae317180aa6cd1db5e0e10ef8f6554c1ef839",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    },
+    "original_all_cap": {
+      "mutations": [],
+      "files": {
+        "first_rebound_core.py": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48",
+        "main.py": "42500b6f2eeca6fa8f63ddbceef7e5b3f407a708e1ca23c6f00270c2d328e110",
+        "zero_dte_core.py": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+      }
+    }
+  },
+  "primary_combinations": "one parameter per matched pair"
+}

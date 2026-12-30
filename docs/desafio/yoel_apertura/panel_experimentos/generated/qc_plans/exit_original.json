@@ -1,0 +1,70 @@
+{
+  "schema": "yoel-qc-plan-v1",
+  "id": "EXIT-BASE",
+  "kind": "strategy",
+  "source_commit": "8bd3474df8bedb62048de0ca12ddc55a54c5e508",
+  "files": {
+    "main.py": {
+      "path": "../exits/original/main.py",
+      "sha256": "6029cc8abb18aca45f187d3f39102ea7efb1a017947e993f7a3c26bd65388853"
+    },
+    "first_rebound_core.py": {
+      "path": "../exits/original/first_rebound_core.py",
+      "sha256": "b9ced92163a67283433de4ecee6b44c5e0445e5e6753040fc5e161988ccc1d48"
+    },
+    "zero_dte_core.py": {
+      "path": "../exits/original/zero_dte_core.py",
+      "sha256": "18cbd810abba3d697f471026cf4fa8bb72abee87d89d35e9a3a1fd31cfd9656b"
+    }
+  },
+  "base_parameters": {
+    "target_delta": "0.70",
+    "target_dte": "0",
+    "take_profit": "0.10",
+    "max_hold_minutes": "0",
+    "start_year": "2020",
+    "end_year": "2026",
+    "failure_minutes": "15",
+    "failure_min_pnl": "-0.40",
+    "failure_underlying_adverse": "true",
+    "economics_gate": "true",
+    "quality_filter": "false",
+    "trace_mode": "false",
+    "window": "new",
+    "mode": "fill",
+    "allocation": "0.1",
+    "checks": "m5",
+    "screen_key": "41381396/yoel-frozen-0925.json",
+    "arm": "todos"
+  },
+  "variants": {
+    "control": {}
+  },
+  "reference": {
+    "Entries": "72",
+    "Closed": "72",
+    "Net Profit": "$-22,851.35",
+    "Fees": "-$2,474.90",
+    "Holdings": "$0.00",
+    "Unrealized": "$0.00"
+  },
+  "economic_status": "NOT_RUN",
+  "research_status": "EXPLORATORY",
+  "log_tags": [
+    "BOOK",
+    "CHECK",
+    "PANELDATA",
+    "PANELENTRY",
+    "PANELEXIT",
+    "TPNET",
+    "EXPIRY",
+    "LIQUIDITY",
+    "RANK_PREFIX",
+    "SELECT"
+  ],
+  "acceptance_limit": "Statistics gate is provisional; fill/exercise/cash reconciliation remains required.",
+  "published_reference": {
+    "project_id": 41381429,
+    "backtest_id": "66438d92d1dbf528c2952f4d2edcb401"
+  }
+}
