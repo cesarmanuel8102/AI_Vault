@@ -1,0 +1,13 @@
+modelo,fase,n,previsto,cambio_entrada,error_salida,neto,mediana_error_salida,positivo,cola
+V5-B,Total,103,2374.23,-215,2726.77,4886,-22.28,46,18
+V5-B,Sin los cuatro,18,413.98,148,150.02,712,-0.91,10,2
+V5-B,Cuatro disponibles,85,1960.25,-363,2576.75,4174,-24.05,36,16
+F-ABCD,Total,33,826.82,100,222.18,1149,-18.34,16,8
+F-ABCD,Sin los cuatro,15,393.65,163,133.35,690,-4.07,8,2
+F-ABCD,Cuatro disponibles,18,433.17,-63,88.83,459,-28.795,8,6
+Amplio,Total,330,5113.13,-312,-2864.13,1937,-30.79,121,66
+Amplio,Sin los cuatro,42,758.24,113,2129.76,3001,10.835,23,3
+Amplio,Cuatro disponibles,288,4354.89,-425,-4993.89,-1064,-31.93,98,63
+U-ABCD,Total,99,1739.09,-50,1502.91,3192,-18.06,47,17
+U-ABCD,Sin los cuatro,35,728.49,132,2279.51,3140,37.15,21,3
+U-ABCD,Cuatro disponibles,64,1010.6,-182,-776.6,52,-25.55,26,14

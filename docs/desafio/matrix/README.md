@@ -1,5 +1,7 @@
 # Matrix nivel serio v1 — 2026-12-24
 
+[Entrega para Muse · Matrix V16–V19, E40 y NVDA V1–V29 · 31/12](codex_20261231/README.md)
+
 [Matrix V04 a V15 para Muse · 29/12 · índices, código, protocolos y resultados](codex_20261229/README.md) · [Cuatro revisiones y fallo](codex_20261229/panel/DICTAMEN.md)
 
 [Resultados de Codex del 28/12 · etapas 07 a 13](codex_20261228/README.md)

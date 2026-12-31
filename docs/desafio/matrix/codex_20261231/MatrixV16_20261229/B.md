@@ -1,0 +1,5 @@
+**Hipótesis.** En las entradas directas del Scanner V14-E de las 10:32 ET, el desacuerdo simultáneo de SPY y QQQ anticipa mayor frecuencia de pérdidas netas con H3. Vetar calls únicamente si ambos cotizan por debajo de su apertura regular a las 10:31 ET, y puts si ambos cotizan por encima. Usar la última barra cerrada a esa hora. Ante empate o datos incompletos, conservar la entrada. Mantener intactos los rescates de las 10:38.
+
+**Objeción.** SPY y QQQ comparten grandes tecnológicas. Su coincidencia puede reflejar concentración sectorial y penalizar líderes que divergen del mercado. Exigir cinco minutos de persistencia repite esa exposición sin demostrar amplitud y omite giros recientes.
+
+**Falsación.** Congelar el veto antes de clasificar las 64 entradas directas del periodo 2022–28/12/2026. Rechazar la hipótesis si la proporción de pérdidas entre vetadas no supera la de admitidas, ajustando por dirección.

@@ -1,0 +1,22 @@
+# Matrix Specialist NVDA · Protocolo previo, 29 de diciembre de 2026 ET
+
+**Fallo vinculante.** Una activación tardía acorta la duración observable. Medir duración restringida, registrar censura y asignar cero sin evento. Cerrar al reingreso o salto al extremo contrario.
+
+Evaluar idénticos orígenes NVDA con 60 cierres completos, sin relleno. Auditar fuentes, ajustes, duplicados y disponibilidad temporal. Entrenar y estandarizar exclusivamente con pasado. Añadir generalista equiparado por tamaño, determinista y equilibrado por activo y trimestre.
+
+Acotar probabilidades ridge a [0,1], imponer supervivencias decrecientes y promediar curvas antes de extraer medianas. Registrar excedencias de 400 pb.
+
+Priorizar Brier direccional y errores absolutos medios de magnitud y duración incondicional. Informar acierto, Brier del evento y duración condicional aparte.
+
+Exigir superioridad por objetivo frente al referente horario y ambos rivales mediante intervalos simultáneos del 95 % por bloques mensuales emparejados. Sin límite inferior positivo, superioridad indemostrada.
+
+Una simulación predictiva en LEAN sin órdenes. Barras reales regulares de minuto en bruto. Calendario de 2020 a 28/12/2026. Primer ajuste sobre 2020–21, evaluación 2022–28/12/2026. Ampliar únicamente al avanzar: ventana móvil de ocho trimestres completos con reajuste trimestral, sin datos del trimestre evaluado. Muestra fija retrospectiva no representativa del mercado. Nada de seleccionar días según V19, señales de opciones o disponibilidad de vencimientos.
+
+Cada día hábil de NVDA a las 10:15, 12:15 y 14:15 de Nueva York si cabe la hora siguiente. Se pronostica con información disponible al cierre de la barra y se etiqueta 60 minutos después. Últimos 31 cierres intradía completos del titular y SPY, QQQ, SMH más apertura de sesión. Cierres y volumen del titular, retornos de 5, 15, 30 minutos y desde apertura, movimiento absoluto, volatilidad realizada, posición en rango y actividad relativa intradía. Contexto de mercado, retornos relativos y hora. Sin saltos interdiarios, sin información de archivos futuros, precios del mismo día. Registrar cobertura por símbolo, año y franja, y validez de la punta de NVDA al origen sin usarla como filtro. Requerir los sesenta cierres futuros del titular sin rellenar. No confundir ausencias con movimientos nulos.
+
+Modelos comparados en los mismos orígenes de NVDA. G entrena sobre NVDA, AMD, INTC, MSFT, AAPL, AMZN y TSLA, sin identificador de empresa. S solo NVDA. H promedia sus probabilidades y curvas monótonas al 50 %. Control T generalista equilibrado de tamaño igual a S, selección determinista rotatoria por trimestre y acción, sin observar resultados. Base B empírica de NVDA por franja en los mismos ocho trimestres. Regresión ridge lineal multisalida, variables estandarizadas únicamente con el entrenamiento, penalización 0,1 sobre error cuadrático medio e intercepto sin penalizar, sin búsqueda. Estimar supervivencias por regresión de indicadores y restringir a [0,1] con mínimo acumulado. Mediana = número de escalones con probabilidad superior al 50 %. Duración condicional derivada de la curva conjunta de evento y duración, dividida por la probabilidad del evento.
+
+Dirección = cierre de minuto 60 superior al origen. Los empates son no subidas. Reportar también acierto al umbral 0,5 y frecuencia base. Magnitud = valor absoluto del retorno de cierre, MAE en puntos básicos. Rejilla de predicción de 1 a 400 pb, la realidad se puntúa sin recorte. Evento = primer cierre a ±50 pb o más respecto al origen, entre minutos 1 y 60. Duración del primer tramo desde cruce hasta primer cierre que abandona ese lado del umbral o hasta minuto 60. Un cruce en el minuto 60 tiene duración observable cero. Sin evento duración cero. Distinguir MAE con ceros y MAE sobre eventos. Registrar también probabilidad del cruce y dirección del primer cruce como diagnóstico. Los objetivos principales no miden P&L ni máximo de la trayectoria.
+
+Remuestrear 50.000 veces con semilla 291226 los mismos sesenta bloques mensuales completos, incluyendo diciembre final parcial, y calcular diferencias de medias ponderadas por número de observaciones. Intervalos simultáneos del 95 % con máximo absoluto estandarizado de los seis pares B,G,S,H y tres métricas principales. T es diagnóstico, no elegible. Reportar por años y horarios. Sin calibración posterior. No inferir validación futura por haber elegido NVDA a posteriori.
+

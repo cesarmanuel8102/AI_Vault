@@ -1,0 +1,129 @@
+modelo,fase,n,ops,neto,delta,estres,peor
+V5-B,Con cobertura,15,15,-898,0,-1163,-344
+V5-B,Sin cobertura,0,0,0,0,0,
+V5-B,Cuatro disponibles,0,0,0,0,0,
+V5-B,Sin los cuatro,15,15,-898,0,-1163,-344
+F-A,Con cobertura,14,14,-927,0,-1185,-344
+F-A,Sin cobertura,1,1,29,0,22,29
+F-A,Cuatro disponibles,0,0,0,0,0,
+F-A,Sin los cuatro,15,15,-898,0,-1163,-344
+F-B,Con cobertura,14,4,202,1129,106,-236
+F-B,Sin cobertura,1,1,29,0,22,29
+F-B,Cuatro disponibles,0,0,0,0,0,
+F-B,Sin los cuatro,15,5,231,1129,128,-236
+F-AB,Con cobertura,14,14,-927,0,-1185,-344
+F-AB,Sin cobertura,1,1,29,0,22,29
+F-AB,Cuatro disponibles,0,0,0,0,0,
+F-AB,Sin los cuatro,15,15,-898,0,-1163,-344
+F-C,Con cobertura,0,0,0,0,0,
+F-C,Sin cobertura,15,15,-898,0,-1163,-344
+F-C,Cuatro disponibles,0,0,0,0,0,
+F-C,Sin los cuatro,15,15,-898,0,-1163,-344
+F-AC,Con cobertura,0,0,0,0,0,
+F-AC,Sin cobertura,15,15,-898,0,-1163,-344
+F-AC,Cuatro disponibles,0,0,0,0,0,
+F-AC,Sin los cuatro,15,15,-898,0,-1163,-344
+F-BC,Con cobertura,0,0,0,0,0,
+F-BC,Sin cobertura,15,15,-898,0,-1163,-344
+F-BC,Cuatro disponibles,0,0,0,0,0,
+F-BC,Sin los cuatro,15,15,-898,0,-1163,-344
+F-ABC,Con cobertura,0,0,0,0,0,
+F-ABC,Sin cobertura,15,15,-898,0,-1163,-344
+F-ABC,Cuatro disponibles,0,0,0,0,0,
+F-ABC,Sin los cuatro,15,15,-898,0,-1163,-344
+F-D,Con cobertura,9,0,0,439,0,
+F-D,Sin cobertura,6,6,-459,0,-508.5,-236
+F-D,Cuatro disponibles,0,0,0,0,0,
+F-D,Sin los cuatro,15,6,-459,439,-508.5,-236
+F-AD,Con cobertura,9,9,-439,0,-654.5,-344
+F-AD,Sin cobertura,6,6,-459,0,-508.5,-236
+F-AD,Cuatro disponibles,0,0,0,0,0,
+F-AD,Sin los cuatro,15,15,-898,0,-1163,-344
+F-BD,Con cobertura,9,3,438,877,351,-178
+F-BD,Sin cobertura,6,6,-459,0,-508.5,-236
+F-BD,Cuatro disponibles,0,0,0,0,0,
+F-BD,Sin los cuatro,15,9,-21,877,-157.5,-236
+F-ABD,Con cobertura,9,3,438,877,351,-178
+F-ABD,Sin cobertura,6,6,-459,0,-508.5,-236
+F-ABD,Cuatro disponibles,0,0,0,0,0,
+F-ABD,Sin los cuatro,15,9,-21,877,-157.5,-236
+F-CD,Con cobertura,0,0,0,0,0,
+F-CD,Sin cobertura,15,15,-898,0,-1163,-344
+F-CD,Cuatro disponibles,0,0,0,0,0,
+F-CD,Sin los cuatro,15,15,-898,0,-1163,-344
+F-ACD,Con cobertura,0,0,0,0,0,
+F-ACD,Sin cobertura,15,15,-898,0,-1163,-344
+F-ACD,Cuatro disponibles,0,0,0,0,0,
+F-ACD,Sin los cuatro,15,15,-898,0,-1163,-344
+F-BCD,Con cobertura,0,0,0,0,0,
+F-BCD,Sin cobertura,15,15,-898,0,-1163,-344
+F-BCD,Cuatro disponibles,0,0,0,0,0,
+F-BCD,Sin los cuatro,15,15,-898,0,-1163,-344
+F-ABCD,Con cobertura,0,0,0,0,0,
+F-ABCD,Sin cobertura,15,15,-898,0,-1163,-344
+F-ABCD,Cuatro disponibles,0,0,0,0,0,
+F-ABCD,Sin los cuatro,15,15,-898,0,-1163,-344
+V10-C,Con cobertura,15,15,-898,0,-1163,-344
+V10-C,Sin cobertura,0,0,0,0,0,
+V10-C,Cuatro disponibles,0,0,0,0,0,
+V10-C,Sin los cuatro,15,15,-898,0,-1163,-344
+T-A,Con cobertura,14,14,-927,0,-1185,-344
+T-A,Sin cobertura,1,1,29,0,22,29
+T-A,Cuatro disponibles,0,0,0,0,0,
+T-A,Sin los cuatro,15,15,-898,0,-1163,-344
+T-B,Con cobertura,14,4,202,1129,106,-236
+T-B,Sin cobertura,1,1,29,0,22,29
+T-B,Cuatro disponibles,0,0,0,0,0,
+T-B,Sin los cuatro,15,5,231,1129,128,-236
+T-AB,Con cobertura,14,14,-927,0,-1185,-344
+T-AB,Sin cobertura,1,1,29,0,22,29
+T-AB,Cuatro disponibles,0,0,0,0,0,
+T-AB,Sin los cuatro,15,15,-898,0,-1163,-344
+T-C,Con cobertura,0,0,0,0,0,
+T-C,Sin cobertura,15,15,-898,0,-1163,-344
+T-C,Cuatro disponibles,0,0,0,0,0,
+T-C,Sin los cuatro,15,15,-898,0,-1163,-344
+T-AC,Con cobertura,0,0,0,0,0,
+T-AC,Sin cobertura,15,15,-898,0,-1163,-344
+T-AC,Cuatro disponibles,0,0,0,0,0,
+T-AC,Sin los cuatro,15,15,-898,0,-1163,-344
+T-BC,Con cobertura,0,0,0,0,0,
+T-BC,Sin cobertura,15,15,-898,0,-1163,-344
+T-BC,Cuatro disponibles,0,0,0,0,0,
+T-BC,Sin los cuatro,15,15,-898,0,-1163,-344
+T-ABC,Con cobertura,0,0,0,0,0,
+T-ABC,Sin cobertura,15,15,-898,0,-1163,-344
+T-ABC,Cuatro disponibles,0,0,0,0,0,
+T-ABC,Sin los cuatro,15,15,-898,0,-1163,-344
+T-D,Con cobertura,9,0,0,439,0,
+T-D,Sin cobertura,6,6,-459,0,-508.5,-236
+T-D,Cuatro disponibles,0,0,0,0,0,
+T-D,Sin los cuatro,15,6,-459,439,-508.5,-236
+T-AD,Con cobertura,9,9,-439,0,-654.5,-344
+T-AD,Sin cobertura,6,6,-459,0,-508.5,-236
+T-AD,Cuatro disponibles,0,0,0,0,0,
+T-AD,Sin los cuatro,15,15,-898,0,-1163,-344
+T-BD,Con cobertura,9,3,438,877,351,-178
+T-BD,Sin cobertura,6,6,-459,0,-508.5,-236
+T-BD,Cuatro disponibles,0,0,0,0,0,
+T-BD,Sin los cuatro,15,9,-21,877,-157.5,-236
+T-ABD,Con cobertura,9,3,438,877,351,-178
+T-ABD,Sin cobertura,6,6,-459,0,-508.5,-236
+T-ABD,Cuatro disponibles,0,0,0,0,0,
+T-ABD,Sin los cuatro,15,9,-21,877,-157.5,-236
+T-CD,Con cobertura,0,0,0,0,0,
+T-CD,Sin cobertura,15,15,-898,0,-1163,-344
+T-CD,Cuatro disponibles,0,0,0,0,0,
+T-CD,Sin los cuatro,15,15,-898,0,-1163,-344
+T-ACD,Con cobertura,0,0,0,0,0,
+T-ACD,Sin cobertura,15,15,-898,0,-1163,-344
+T-ACD,Cuatro disponibles,0,0,0,0,0,
+T-ACD,Sin los cuatro,15,15,-898,0,-1163,-344
+T-BCD,Con cobertura,0,0,0,0,0,
+T-BCD,Sin cobertura,15,15,-898,0,-1163,-344
+T-BCD,Cuatro disponibles,0,0,0,0,0,
+T-BCD,Sin los cuatro,15,15,-898,0,-1163,-344
+T-ABCD,Con cobertura,0,0,0,0,0,
+T-ABCD,Sin cobertura,15,15,-898,0,-1163,-344
+T-ABCD,Cuatro disponibles,0,0,0,0,0,
+T-ABCD,Sin los cuatro,15,15,-898,0,-1163,-344

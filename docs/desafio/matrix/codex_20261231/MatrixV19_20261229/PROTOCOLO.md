@@ -1,0 +1,20 @@
+# Matrix V19 · Protocolo previo, 29/12/2026 ET
+
+**Fallo previo vinculante V19**
+
+Mantener V17 y V18-H4 congelados. Contraste principal, combinación completa frente a V18-H4. Evaluar quince subconjuntos, ambos universos, misma cinta y nodo. Prima diaria `signal[5]` sin reciclaje.
+
+- **H1.** Cuatro puestos fijos TRES. Evaluar tercero y cuarto independientemente, exigiendo titular ejecutado simultáneamente. Sin promociones.
+- **H2.** Veto simultáneo por sector común o correlación absoluta ≥0,70 sobre veinte retornos sincronizados. Historia insuficiente excluye adicionales. ETF sin sector supuesto.
+- **H3.** Reservar unidades originales primero. Único extra diario al mayor margen positivo después de costes, primera ventana elegible, profundidad doble, sin sustitución.
+- **H4.** Congelar candidatos 12:30, ordenar 12:31, entrar 12:32 o rescatar 12:38. Excluir compras matinales repetidas.
+
+Duplicar contratos puede anular la diversificación. Descartar adopción sin mejora ajustada bajo estrés, excluyendo mejor día, sin agravar drawdown ni concentración. Exigir confirmación inédita.
+
+Universo original 5+5 y núcleo, sesiones y decisiones V18 hasta 28/12/26. Un libro de 10.000 USD por alternativa. Número de entrada = compra del contrato en esa señal/activo, aunque tenga dos unidades. Peor posición agrupa ambas y peor día incluye los dos turnos. Drawdown por cierres diarios. Efectivo al 0 %. Entrada al ask, salida al bid, 1 USD por lado y contrato. Estrés adicional de 1 USD más media horquilla por lado. V17 Cancelar = solo titular, V18-H4 = titular y segundo. Sin NVDA: excluir el turno si su titular es NVDA, excluir solo el candidato si es secundario, nunca promover a otro. Aplicar las mismas reglas a mediodía. Capital inmovilizado diario por suma de primas al ask de toda la jornada, sin descontar salidas. No aumentar tope de la cinta.
+
+Cada cambio se prueba sobre V18-H4. Las reglas usan los datos cerrados en cada decisión. Validaciones y salida H3 de V18 en una unidad. Titular prioritario y mismo horario de compra para los adicionales, tercer y cuarto puesto fijos sin sustitución. Si el núcleo original tiene prioridad sobre TRES, no se inventa su segundo. H2 compara solo posiciones simultáneas de distintos símbolos. Sector Morningstar de la selección del día. Correlación Pearson absoluta sobre los rendimientos de las 21 barras diarias previas con fechas idénticas, sin relleno. Sector desconocido de acción o datos insuficientes impiden el adicional. H3 elige sobre las entradas admitidas, por estimación USD del modelo trimestral menos horquilla de entrada y 2 USD, desempate por ranking. Es un umbral conservador adicional pues el modelo ya aprende de resultados netos. Solo el primero por margen, sin suplente. Deben caber dos unidades y tener tamaños bid/ask y volumen mínimo dos en ambos controles de entrada. Si el bid de salida no cubre ambos, vender uno y esperar siguiente bid válido. El segundo contrato se permite una sola vez por día. Si no se usó en la mañana, queda disponible en la tarde.
+
+H4 añade un turno en sesiones regulares completas con señal matinal en la cinta, sin depender del resultado de la mañana. TRES sobre la preselección suplementaria previa, sin repetir instrumentos comprados por el mismo libro. Exige impulso fresco 11:30–12:30, mantiene el gap de apertura, el modelo previo y las validaciones de V18 desplazadas dos horas. Exige al menos tres representantes. Si el titular no es elegible se omite el turno. Datos de mediodía no entrenan la cinta. Comparar prima, neto y concentración por activo y emparejar por día, pues ambas ventanas comparten régimen.
+
+Ejecutar la combinación completa con NVDA en LEAN nativo y los demás libros en paralelo dentro de QC. Reconciliar 34 carteras, V17 y V18-H4, comparar 64 aportes marginales y los días de estrés. Mismo máximo estandarizado del protocolo V18 sobre los 15 contrastes frente a V18-H4 × dos universos × dos costes, 50.000 réplicas compartidas por 60 meses, semilla 172912. Sin ajustes tras ver resultados. Si se presentan intervalos sin corrección, distinguirlos. Evidencia retrospectiva exploratoria.

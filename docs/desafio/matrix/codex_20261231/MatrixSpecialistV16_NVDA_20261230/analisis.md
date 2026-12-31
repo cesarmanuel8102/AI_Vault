@@ -1,0 +1,29 @@
+# Matrix Specialist V16 · NVDA
+## ¿Reconocer el patrón permite comprar y vender mejor?
+
+[Comité adversarial](../COMITE.md) · [Protocolo congelado](../PROTOCOLO.md) · [Fallo final](../FALLO.md) · [Comparador interactivo](NVDA_V16.html) · [Guía de reproducción](../README.md)
+
+El ensayo conserva las oportunidades de V13-A y enfrenta dos referencias fijas. La primera compra al ask en t+1 y la segunda en t+6. Ambas venden al bid en t+60. En cada ventana, t es el momento de decisión original en Nueva York (10:15, 12:15 o 14:15). La pregunta de compra es si esperar abarata el coste. En +29 y +44 se predice si vender al siguiente minuto mejoraría el resultado frente a +60. En +59 se evalúa si prolongar hasta +75 mejoraría la venta. Prevalece la primera salida decidida. Los cuatro pronósticos se registran también en sombra. Ni las posiciones ya cerradas ni las compras fallidas vuelven a abrirse.
+
+El acierto operativo mide cuántas compras terminaron en ganancia. El acierto de decisión mide si la alternativa elegida vence a la otra a la hora de ejecutar. El acierto equilibrado promedia acierto en la clase favorable y en la desfavorable. Brier es el error cuadrático medio de la probabilidad estimada, más bajo es mejor. Cada operación genera hasta cuatro preguntas ligadas entre sí. Estas preguntas no representan operaciones nuevas ni ensayos independientes.
+
+### Hipótesis del comité
+- **Núcleo común.** Regresión logística regularizada con tipo de estructura, hora, prima relativa y minutos a vencimiento. Se reentrena por pregunta cada trimestre con las ocho ventanas trimestrales previas como máximo, mínimo cien casos y veinte ejemplos de cada clase. Sin evidencia disponible se conserva la acción de referencia.
+- **A · Huella.** Delta, gamma, vega y theta monetarias relativas a la prima, horquilla y relación entre desplazamiento observado e implícito. Estimación teórica por pata al medio, sin dividendos ni tasas, no griegas observadas del proveedor. Se verificó la escala de las derivadas con diferencias finitas.
+- **B · Trayectoria.** Pendiente y persistencia de tres retornos consecutivos de cinco minutos, para precio medio de la estructura y subyacente orientado. Exige quince minutos de observación previa del contrato definitivo. Si cambia el strike respecto a la suscripción temprana pueden faltar datos.
+- **C · Comparación local.** Mezcla al 50% con los treinta vecinos más cercanos de igual familia cuando hay cien antecedentes del tipo. Se respetan las frecuencias naturales de casos favorables y adversos.
+- **D · Estabilidad de la acción.** Para actuar sobre una predicción se exige que el percentil 5 de cien remuestreos mensuales de entrenamiento supere 0,50. Se mantienen escala y vecinos fijos. Se modifica el voto conservando la probabilidad original, por lo que el Brier coincide con la variante sin D.
+- **Cuestionamiento de variables.** Se retiró individualmente cada una de las diez variables añadidas a AB y se probó otro bloque de contexto por sí solo y añadido a AB. Contiene rendimiento relativo de NVDA frente a SMH y QQQ, volumen de cinco sobre quince minutos y distancia respecto a una aproximación del VWAP de quince minutos con cierres ponderados por volumen.
+
+### Qué ocurre en 2022–2026
+Se reprodujeron las 94 compras de ambas referencias. ABCD retrasa nueve entradas, cierra 40 veces en +30, tres en +45 y 51 en +60. Nunca llega a extender hasta +75. Frente a V13-A gana 100 USD por el precio de compra y pierde 787 USD por las ventas. De estos últimos, 766 corresponden a la venta en +30 y 21 a la venta en +45. Las 23 ventas que ayudaron ahorraron 686 USD. Las otras 20 costaron 1.473 USD.
+
+El 22 de julio de 2026, el strangle de las 10:15 mejoró su compra en 8 USD pero la venta a +30 cedió 301. Terminó con −13 en lugar de +280. En el conjunto de la muestra, V16 recuperó 394 USD sobre operaciones inicialmente no ganadoras y sacrificó 1.081 en las ganadoras. La diferencia total fue −687 USD frente a la entrada original y −1.301 frente a la demora fija. En 2025 y 2026 combinados dejó 59 USD, frente a 446 y 495 respectivamente.
+
+El resultado más instructivo sobre variables es la separación entre clasificación y cartera. El bloque alternativo de mercado obtiene 61,58% de acierto equilibrado en las preguntas comunes frente a 60,60% de AB. Ambos quedan por debajo de las referencias en dinero. Al retirar vega de AB se ganan 207 USD y al retirar desplazamiento se ganan 223. Eliminar la pendiente de la prima resta 59 USD. Todos son diagnósticos del mismo periodo. No autorizan la selección retrospectiva de variables. Los controles de cobertura común abarcan 83 preguntas de entrada y 92 por cada horizonte de venta. Entre las descartadas, el Brier de ABCD empeora de 0,2405 en admitidas a 0,2485 y su acierto equilibrado cae de 56,93% a 52,71%.
+
+### Alcance y riesgo
+Cada periodo se simula desde 10.000 USD, efectivo sin intereses y una unidad por pata. Máximo de 1.000 USD por estructura al abrir. Se exige cotización sin relleno, tamaño observable positivo y spread de compra de hasta 10% del medio. Comisión supuesta de 1 USD por pata y lado. Estrés duplica comisiones y semihorquillas. Se utiliza el primer bid válido desde la salida. El drawdown se calcula entre cierres y omite caídas intraposición. Los libros se calcularon dentro de LEAN, sin órdenes nativas. Las barras de minuto no acreditan ejecución real simultánea de ambas patas.
+
+Las ventanas no admitidas son un contraste de transferencia, con resultados unitarios agregados que excluyen reinversión y no imponen disponibilidad acumulada de efectivo. Los resultados de cada trimestre están fuera del ajuste, aunque las etiquetas de la cohorte amplia se incorporan al entrenamiento futuro. Los controles monetarios incluyen los casos en que faltan variables. Las comparaciones predictivas requieren intersección común. No se equipara el historial explorado a una confirmación futura.
+

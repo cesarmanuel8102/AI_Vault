@@ -1,0 +1,5 @@
+**Hipótesis.** Una horquilla excepcionalmente amplia a las 10:31 ET anticipa entradas directas desfavorables del Scanner V14-E a las 10:32. Dividir ask menos bid por el punto medio al cierre de las 10:31. Vetar solo si supera el percentil 90 de las últimas 60 observaciones válidas a esa hora del mismo subyacente, lado y vencimiento 0DTE, con idéntica selección de strike. Sin historial suficiente o cotización bilateral fresca y válida, abstenerse de vetar. Mantener intactos los rescates de las 10:38.
+
+**Objeción adversarial.** La suscripción tardía puede dejar sin barra las 10:30. Incluso con precio estable, la horquilla explica un bid inferior al ask previo. Una horquilla extrema puede reflejar volatilidad favorable.
+
+**Falsación.** Congelar la regla sin calibrarla sobre las 64 directas. Descartarla si, en sesiones inéditas, la proporción desfavorable entre vetadas no supera la de admitidas comparables por subyacente y lado.

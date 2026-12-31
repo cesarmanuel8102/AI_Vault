@@ -1,0 +1,11 @@
+**Decisión.** Mantener V5-B como referencia de investigación. Ninguna de las 15 variantes V9 la superó. AB fue la de mayor beneficio entre las variantes nuevas, con 3.472 USD en 77 operaciones, 448 más que V8 pero 1.414 menos que V5-B. Es un máximo observado al comparar variantes. ABCD era la prueba principal y tuvo 16,29 % de drawdown frente al 3,70 % de V5-B.
+
+**El aprendizaje y la fase inicial.** En el primer trimestre de 2022 todavía no había pronósticos económicos anteriores. Las diez entradas sin ajustes produjeron 2.126 USD. Después de esas diez, ABCD añadió solo 464 USD y perdió 514 con costes dobles. Entre 2023 y 2026 V5-B ganó 4.132 USD, AB 194 y ABCD 133. Son comprobaciones descriptivas sobre la misma muestra.
+
+Dentro de los 256 casos donde ya podían aplicarse las cuatro correcciones, ABCD aceptó 47 y perdió 529 USD. En ese mismo conjunto V5-B habría aceptado 71 y ganado 2.610. El contraste por cobertura no aísla causalmente el efecto de aprender porque también varían fecha y composición de los contratos.
+
+**Qué pasó con las 227 adicionales.** AB aceptó 45 y obtuvo 720 USD. Ocho previas a la calibración explican +2.208 y las 37 restantes −1.488. ABCD aceptó 63 y perdió 20. AB rechazó 71 de las 103 de V5-B, renunciando a 2.134 USD netos. ABCD rechazó 63 de las 103 originales, con 4.165 USD sacrificados en ganadoras y 1.889 evitados en perdedoras. Las 40 retenidas aportaron 2.610. [Desglose por año y cobertura](diagnostico.csv).
+
+**El mejor acierto de AB no basta.** En la unión, anticipó el signo correcto del beneficio en el 65,45 % de los casos. Predecir siempre que no habrá ganancia acertaba el 63,33 %. El MAE monetario mejoró 3,51 USD sobre la unión, con intervalo de −11,80 a +4,78 USD para el cambio. Empeoró 3,94 USD en las 103 entradas originales y 7,47 USD en los 63 contratos idénticos de V8. Ninguna diferencia demuestra capacidad futura.
+
+**Pérdida extrema.** Put NVDA 380 a un día del vencimiento. Señal del 25 de mayo de 2023 a las 10:15 ET. La estimación original era +29,48 USD y ABCD anticipó +10,34. El ask pasó de 850 a 865 USD por contrato al ejecutar y el bid de salida fue 297. Restando dos dólares de comisión se perdieron 570. B puro estimaba −24,44 y la mezcla B +2,52. Las 16 combinaciones aceptaron esa operación. Es un caso explicativo, insuficiente para justificar cambiar el peso de B.

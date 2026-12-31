@@ -1,0 +1,129 @@
+modelo,grupo,ops,neto,estres,peor,ganadoras
+Amplio,Originales,103,4886,3904.5,-202,46
+Amplio,Adicionales,227,-2949,-4696,-570,75
+Amplio,Cuatro disponibles,288,-1064,-3271.5,-570,98
+Amplio,Desde 2023,275,-683,-2786,-570,94
+U-A,Originales,103,4886,3904.5,-202,46
+U-A,Adicionales,221,-2737,-4423,-570,74
+U-A,Cuatro disponibles,282,-852,-2998.5,-570,97
+U-A,Desde 2023,269,-471,-2513,-570,93
+U-B,Originales,56,2176,1660.5,-202,24
+U-B,Adicionales,127,419,-597.5,-325,46
+U-B,Cuatro disponibles,142,-425,-1443,-325,47
+U-B,Desde 2023,129,-44,-957.5,-325,43
+U-AB,Originales,56,2176,1660.5,-202,24
+U-AB,Adicionales,121,631,-324.5,-325,45
+U-AB,Cuatro disponibles,136,-213,-1170,-325,46
+U-AB,Desde 2023,123,168,-684.5,-325,42
+U-C,Originales,101,4986,4015.5,-202,46
+U-C,Adicionales,218,-2388,-4076.5,-570,74
+U-C,Cuatro disponibles,277,-403,-2541,-570,97
+U-C,Desde 2023,264,-22,-2055.5,-570,93
+U-AC,Originales,101,4986,4015.5,-202,46
+U-AC,Adicionales,212,-2176,-3803.5,-570,73
+U-AC,Cuatro disponibles,271,-191,-2268,-570,96
+U-AC,Desde 2023,258,190,-1782.5,-570,92
+U-BC,Originales,55,2190,1680.5,-202,24
+U-BC,Adicionales,123,825,-153,-282,45
+U-BC,Cuatro disponibles,137,-5,-978.5,-282,46
+U-BC,Desde 2023,124,376,-493,-282,42
+U-ABC,Originales,55,2190,1680.5,-202,24
+U-ABC,Adicionales,117,1037,120,-282,44
+U-ABC,Cuatro disponibles,131,207,-705.5,-282,45
+U-ABC,Desde 2023,118,588,-220,-282,41
+U-D,Originales,57,3176,2680,-202,27
+U-D,Adicionales,112,891,41,-325,45
+U-D,Cuatro disponibles,134,927,23.5,-325,51
+U-D,Desde 2023,129,1143,283,-325,50
+U-AD,Originales,57,3176,2680,-202,27
+U-AD,Adicionales,109,930,113,-325,44
+U-AD,Cuatro disponibles,131,966,95.5,-325,50
+U-AD,Desde 2023,126,1182,355,-325,49
+U-BD,Originales,33,1149,861.5,-202,16
+U-BD,Adicionales,72,1709,1086,-325,33
+U-BD,Cuatro disponibles,70,-282,-750,-325,28
+U-BD,Desde 2023,65,-66,-490.5,-325,27
+U-ABD,Originales,33,1149,861.5,-202,16
+U-ABD,Adicionales,69,1748,1158,-325,32
+U-ABD,Cuatro disponibles,67,-243,-678,-325,27
+U-ABD,Desde 2023,62,-27,-418.5,-325,26
+U-CD,Originales,56,3262,2771,-202,27
+U-CD,Adicionales,106,1329,526.5,-282,44
+U-CD,Cuatro disponibles,127,1451,600,-282,50
+U-CD,Desde 2023,122,1667,859.5,-282,49
+U-ACD,Originales,56,3262,2771,-202,27
+U-ACD,Adicionales,103,1368,598.5,-282,43
+U-ACD,Cuatro disponibles,124,1490,672,-282,49
+U-ACD,Desde 2023,119,1706,931.5,-282,48
+U-BCD,Originales,33,1149,861.5,-202,16
+U-BCD,Adicionales,69,2004,1414.5,-282,32
+U-BCD,Cuatro disponibles,67,13,-421.5,-282,27
+U-BCD,Desde 2023,62,229,-162,-282,26
+U-ABCD,Originales,33,1149,861.5,-202,16
+U-ABCD,Adicionales,66,2043,1486.5,-282,31
+U-ABCD,Cuatro disponibles,64,52,-349.5,-282,26
+U-ABCD,Desde 2023,59,268,-90,-282,25
+V5-B,Originales,103,4886,3904.5,-202,46
+V5-B,Adicionales,0,0,0,,0
+V5-B,Cuatro disponibles,85,4174,3400,-189,36
+V5-B,Desde 2023,78,4132,3420.5,-189,32
+F-A,Originales,103,4886,3904.5,-202,46
+F-A,Adicionales,0,0,0,,0
+F-A,Cuatro disponibles,85,4174,3400,-189,36
+F-A,Desde 2023,78,4132,3420.5,-189,32
+F-B,Originales,56,2176,1660.5,-202,24
+F-B,Adicionales,0,0,0,,0
+F-B,Cuatro disponibles,38,1464,1156,-107,14
+F-B,Desde 2023,31,1422,1176.5,-107,10
+F-AB,Originales,56,2176,1660.5,-202,24
+F-AB,Adicionales,0,0,0,,0
+F-AB,Cuatro disponibles,38,1464,1156,-107,14
+F-AB,Desde 2023,31,1422,1176.5,-107,10
+F-C,Originales,101,4986,4015.5,-202,46
+F-C,Adicionales,0,0,0,,0
+F-C,Cuatro disponibles,83,4274,3511,-189,36
+F-C,Desde 2023,76,4232,3531.5,-189,32
+F-AC,Originales,101,4986,4015.5,-202,46
+F-AC,Adicionales,0,0,0,,0
+F-AC,Cuatro disponibles,83,4274,3511,-189,36
+F-AC,Desde 2023,76,4232,3531.5,-189,32
+F-BC,Originales,55,2190,1680.5,-202,24
+F-BC,Adicionales,0,0,0,,0
+F-BC,Cuatro disponibles,37,1478,1176,-107,14
+F-BC,Desde 2023,30,1436,1196.5,-107,10
+F-ABC,Originales,55,2190,1680.5,-202,24
+F-ABC,Adicionales,0,0,0,,0
+F-ABC,Cuatro disponibles,37,1478,1176,-107,14
+F-ABC,Desde 2023,30,1436,1196.5,-107,10
+F-D,Originales,57,3176,2680,-202,27
+F-D,Adicionales,0,0,0,,0
+F-D,Cuatro disponibles,42,2486,2159,-107,19
+F-D,Desde 2023,40,2403,2098.5,-107,18
+F-AD,Originales,57,3176,2680,-202,27
+F-AD,Adicionales,0,0,0,,0
+F-AD,Cuatro disponibles,42,2486,2159,-107,19
+F-AD,Desde 2023,40,2403,2098.5,-107,18
+F-BD,Originales,33,1149,861.5,-202,16
+F-BD,Adicionales,0,0,0,,0
+F-BD,Cuatro disponibles,18,459,340.5,-107,8
+F-BD,Desde 2023,16,376,280,-107,7
+F-ABD,Originales,33,1149,861.5,-202,16
+F-ABD,Adicionales,0,0,0,,0
+F-ABD,Cuatro disponibles,18,459,340.5,-107,8
+F-ABD,Desde 2023,16,376,280,-107,7
+F-CD,Originales,56,3262,2771,-202,27
+F-CD,Adicionales,0,0,0,,0
+F-CD,Cuatro disponibles,41,2572,2250,-107,19
+F-CD,Desde 2023,39,2489,2189.5,-107,18
+F-ACD,Originales,56,3262,2771,-202,27
+F-ACD,Adicionales,0,0,0,,0
+F-ACD,Cuatro disponibles,41,2572,2250,-107,19
+F-ACD,Desde 2023,39,2489,2189.5,-107,18
+F-BCD,Originales,33,1149,861.5,-202,16
+F-BCD,Adicionales,0,0,0,,0
+F-BCD,Cuatro disponibles,18,459,340.5,-107,8
+F-BCD,Desde 2023,16,376,280,-107,7
+F-ABCD,Originales,33,1149,861.5,-202,16
+F-ABCD,Adicionales,0,0,0,,0
+F-ABCD,Cuatro disponibles,18,459,340.5,-107,8
+F-ABCD,Desde 2023,16,376,280,-107,7

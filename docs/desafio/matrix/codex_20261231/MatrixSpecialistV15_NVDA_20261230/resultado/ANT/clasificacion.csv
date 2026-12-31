@@ -1,0 +1,6 @@
+tarea,modelo,n,oportunidades,detectadas,evita,acierto,equilibrado
+Compra +6 vs +1,V13-A,14,8,0,6,42.857142857,50
+Compra +6 vs +1,A,14,8,3,2,35.714285714,35.416666667
+Venta +75 vs +60,V13-A,15,8,0,7,46.666666667,50
+Venta +75 vs +60,V14-D,15,8,6,5,73.333333333,73.214285714
+Venta +75 vs +60,D (primer voto),15,8,0,5,33.333333333,35.714285714

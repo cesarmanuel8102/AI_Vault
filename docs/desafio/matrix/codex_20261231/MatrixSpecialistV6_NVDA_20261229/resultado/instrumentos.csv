@@ -1,0 +1,148 @@
+modelo,vehiculo,ops,neto,estres
+V5-B,call,35,1095,838
+V5-B,put,38,2646,2299.5
+V5-B,strangle,30,1145,767
+V5-B,bull put,0,0,0
+V5-B,bear call,0,0,0
+V5-B,bull call,0,0,0
+V5-B,bear put,0,0,0
+A,call,7,677,623
+A,put,3,-56,-72
+A,strangle,0,0,0
+A,bull put,0,0,0
+A,bear call,0,0,0
+A,bull call,0,0,0
+A,bear put,0,0,0
+B,call,19,620,451
+B,put,12,964,826
+B,strangle,0,0,0
+B,bull put,0,0,0
+B,bear call,0,0,0
+B,bull call,0,0,0
+B,bear put,0,0,0
+AB,call,2,541,512
+AB,put,1,-113,-119
+AB,strangle,0,0,0
+AB,bull put,0,0,0
+AB,bear call,0,0,0
+AB,bull call,0,0,0
+AB,bear put,0,0,0
+C,call,35,1095,838
+C,put,38,2646,2299.5
+C,strangle,30,1145,767
+C,bull put,0,0,0
+C,bear call,0,0,0
+C,bull call,0,0,0
+C,bear put,0,0,0
+AC,call,7,677,623
+AC,put,3,-56,-72
+AC,strangle,0,0,0
+AC,bull put,0,0,0
+AC,bear call,0,0,0
+AC,bull call,0,0,0
+AC,bear put,0,0,0
+BC,call,19,620,451
+BC,put,12,964,826
+BC,strangle,0,0,0
+BC,bull put,0,0,0
+BC,bear call,0,0,0
+BC,bull call,0,0,0
+BC,bear put,0,0,0
+ABC,call,2,541,512
+ABC,put,1,-113,-119
+ABC,strangle,0,0,0
+ABC,bull put,0,0,0
+ABC,bear call,0,0,0
+ABC,bull call,0,0,0
+ABC,bear put,0,0,0
+D,call,57,820,337.5
+D,put,53,1045,548
+D,strangle,26,780,511.5
+D,bull put,0,0,0
+D,bear call,0,0,0
+D,bull call,0,0,0
+D,bear put,0,0,0
+AD,call,9,129,55
+AD,put,8,-283,-322
+AD,strangle,4,-150,-195
+AD,bull put,0,0,0
+AD,bear call,0,0,0
+AD,bull call,0,0,0
+AD,bear put,0,0,0
+BD,call,36,-581,-866.5
+BD,put,28,935,673.5
+BD,strangle,1,-26,-32
+BD,bull put,0,0,0
+BD,bear call,0,0,0
+BD,bull call,0,0,0
+BD,bear put,0,0,0
+ABD,call,5,-41,-88
+ABD,put,5,-218,-245.5
+ABD,strangle,0,0,0
+ABD,bull put,0,0,0
+ABD,bear call,0,0,0
+ABD,bull call,0,0,0
+ABD,bear put,0,0,0
+CD,call,57,820,337.5
+CD,put,53,1045,548
+CD,strangle,26,780,511.5
+CD,bull put,0,0,0
+CD,bear call,0,0,0
+CD,bull call,0,0,0
+CD,bear put,0,0,0
+ACD,call,9,129,55
+ACD,put,8,-283,-322
+ACD,strangle,4,-150,-195
+ACD,bull put,0,0,0
+ACD,bear call,0,0,0
+ACD,bull call,0,0,0
+ACD,bear put,0,0,0
+BCD,call,36,-581,-866.5
+BCD,put,28,935,673.5
+BCD,strangle,1,-26,-32
+BCD,bull put,0,0,0
+BCD,bear call,0,0,0
+BCD,bull call,0,0,0
+BCD,bear put,0,0,0
+ABCD,call,5,-41,-88
+ABCD,put,5,-218,-245.5
+ABCD,strangle,0,0,0
+ABCD,bull put,0,0,0
+ABCD,bear call,0,0,0
+ABCD,bull call,0,0,0
+ABCD,bear put,0,0,0
+V2,call,37,821,535
+V2,put,40,2427,2062.5
+V2,strangle,0,0,0
+V2,bull put,0,0,0
+V2,bear call,0,0,0
+V2,bull call,0,0,0
+V2,bear put,0,0,0
+V3-D,call,37,821,535
+V3-D,put,40,2427,2062.5
+V3-D,strangle,41,944,466.5
+V3-D,bull put,0,0,0
+V3-D,bear call,0,0,0
+V3-D,bull call,0,0,0
+V3-D,bear put,0,0,0
+Reval,call,19,620,451
+Reval,put,11,972,837.5
+Reval,strangle,0,0,0
+Reval,bull put,0,0,0
+Reval,bear call,0,0,0
+Reval,bull call,0,0,0
+Reval,bear put,0,0,0
+Credito,call,0,0,0
+Credito,put,0,0,0
+Credito,strangle,0,0,0
+Credito,bull put,34,-210,-655
+Credito,bear call,35,57,-374.5
+Credito,bull call,0,0,0
+Credito,bear put,0,0,0
+Debito,call,0,0,0
+Debito,put,0,0,0
+Debito,strangle,0,0,0
+Debito,bull put,0,0,0
+Debito,bear call,0,0,0
+Debito,bull call,34,-409,-1048.5
+Debito,bear put,35,-349,-1187.5

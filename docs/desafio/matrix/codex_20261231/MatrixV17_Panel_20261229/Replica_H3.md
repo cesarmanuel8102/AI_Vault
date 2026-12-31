@@ -1,0 +1,3 @@
+**Réplica a H4.** El veto mezcla rescates donde persiste el movimiento adverso de las 10:31 con aquellos donde el subyacente ya lo revirtió antes de entrar a las 10:38. Los +391 USD de 13 rescates alertados agrupan calls y puts. No revelan qué ocurrió entre ambas horas.
+
+Mantener V14-E. Durante doce meses, probar en sombra un único veto para rescates de puts con alarma. Omitirlos si el último cierre disponible antes de ordenar supera el de las 10:28. Descartarlo si empeora el neto bajo estrés o no reduce el drawdown.

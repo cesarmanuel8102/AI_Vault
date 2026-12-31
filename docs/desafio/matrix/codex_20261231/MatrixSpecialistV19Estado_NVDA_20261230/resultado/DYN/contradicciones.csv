@@ -1,0 +1,17 @@
+compra,variable,cumple,n,ayuda,dana,mejora,mediana,mayor_ahorro,mayor_coste
+Compra1,bid_maximo,0,65,27,38,-3485,-13.0,125,-660
+Compra1,bid_maximo,1,9,3,6,-1295,-18.0,112,-1209
+Compra1,bid_sube,0,47,24,23,-1115,2.0,125,-330
+Compra1,bid_sube,1,27,6,21,-3665,-50.0,112,-1209
+Compra1,ganancia,0,53,25,28,-1619,-2.0,125,-550
+Compra1,ganancia,1,21,5,16,-3161,-110.0,112,-1209
+Compra1,acelera,0,38,14,24,-2244,-18.5,96,-550
+Compra1,acelera,1,36,16,20,-2536,-5.0,125,-1209
+Compra6,bid_maximo,0,60,21,39,-3894,-20.5,110,-660
+Compra6,bid_maximo,1,15,6,9,-1183,-10.0,125,-1209
+Compra6,bid_sube,0,43,18,25,-1205,-13.0,125,-330
+Compra6,bid_sube,1,32,9,23,-3872,-32.5,112,-1209
+Compra6,ganancia,0,50,21,29,-1886,-12.5,125,-550
+Compra6,ganancia,1,25,6,19,-3191,-50.0,112,-1209
+Compra6,acelera,0,37,10,27,-2464,-38.0,96,-550
+Compra6,acelera,1,38,17,21,-2613,-9.0,125,-1209

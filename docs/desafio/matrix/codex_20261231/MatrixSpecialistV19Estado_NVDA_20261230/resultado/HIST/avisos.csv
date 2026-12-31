@@ -1,0 +1,11 @@
+compra,grupo,n,mejor,peor,mejora,pico_igual,antes_pico,despues_pico,mediana_adelanto,mediana_brecha,brecha,prediccion_ausente
+Compra1,total,23,12,4,61,0,14,9,3,30,1188,7
+Compra1,sin_prediccion,7,0,0,0,0,4,3,1,16,116,7
+Compra1,senal_temprana,9,7,2,-66,0,9,0,8,45,611,0
+Compra1,positivo,10,6,1,-64,0,9,1,8,37.5,742,3
+Compra1,no_positivo,13,6,3,125,0,5,8,-25,30,446,4
+Compra6,total,29,10,11,-31,1,11,17,-11,45,2076,8
+Compra6,sin_prediccion,8,0,0,0,0,5,3,4.5,18,177,8
+Compra6,senal_temprana,7,5,2,-423,0,6,1,8,45,1001,0
+Compra6,positivo,10,5,0,664,1,6,3,1.5,20.5,319,5
+Compra6,no_positivo,19,5,11,-695,0,5,14,-29,59,1757,3

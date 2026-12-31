@@ -1,0 +1,2 @@
+id,fecha,minuto,mes,tipo,dte,K,origen,cobertura,veto,mascara,V5,EV,B,logUSD,p_win,g_win,p_loss,g_loss,p_cola,base_cola,vecinos,motivo
+20260817615,20260817,615,202608,strangle,0,227.5/222.5,48,15,0,357749,0,7.54,9.15,7.30514,0.31666,65.81146,0.68334,19.4606,0.14164,0.06588,7.9,puntas

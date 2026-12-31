@@ -1,0 +1,2 @@
+id,fecha,minuto,mes,tipo,dte,K,origen,cobertura,regimen,mascara,ev_Crudo,ev_A,ev_B,ev_AB,ev_C,ev_AC,ev_BC,ev_ABC,ev_D,ev_AD,ev_BD,ev_ABD,ev_CD,ev_ACD,ev_BCD,ev_ABCD,ev_B_puro,motivo
+20260817615,20260817,615,202608,strangle,0,227.5/222.5,48,15,0,357749,7.54,-1.65,8.35,-3.39,10.7,2,11.38,-3.8,7.46,-1.88,8.25,-3.45,10.7,1.87,11.36,-3.79,9.15,puntas

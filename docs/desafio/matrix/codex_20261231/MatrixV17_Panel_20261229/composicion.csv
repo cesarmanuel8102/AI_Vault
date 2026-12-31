@@ -1,0 +1,17 @@
+universo,lado,control,directas,delta_observada,delta_media_azar,ventaja_sobre_azar,operaciones_en_grupos_mixtos,vetadas_en_grupos_mixtos,grupos_mixtos
+all,call,libre,27,276,-67.22,343.22,27,11,*/*
+all,call,año,27,276,-97.4,373.4,19,11,2022/* 2023/* 2026/*
+all,call,ticker,27,276,136.0,140.0,14,4,*/AMD */NVDA
+all,call,año+ticker,27,276,208.5,67.5,4,1,2023/AMD
+all,put,libre,37,-233,-281.76,48.76,37,15,*/*
+all,put,año,37,-233,-250.23,17.23,37,15,2022/* 2023/* 2024/* 2025/* 2026/*
+all,put,ticker,37,-233,-380.96,147.96,26,8,*/SPY */AMD */NVDA */QQQ
+all,put,año+ticker,37,-233,-350.17,117.17,15,7,2023/AMD 2024/QQQ 2024/SPY 2025/SPY 2026/QQQ 2026/NVDA
+ex,call,libre,20,214,-108.45,322.45,20,9,*/*
+ex,call,año,20,214,-118.37,332.37,17,9,2022/* 2023/* 2026/*
+ex,call,ticker,20,214,114.29,99.71,7,2,*/AMD
+ex,call,año+ticker,20,214,146.5,67.5,4,1,2023/AMD
+ex,put,libre,29,-306,-130.34,-175.66,29,14,*/*
+ex,put,año,29,-306,-186.93,-119.07,29,14,2022/* 2023/* 2024/* 2025/* 2026/*
+ex,put,ticker,29,-306,-327.83,21.83,18,7,*/SPY */AMD */QQQ
+ex,put,año+ticker,29,-306,-348.67,42.67,13,6,2023/AMD 2024/QQQ 2024/SPY 2025/SPY 2026/QQQ

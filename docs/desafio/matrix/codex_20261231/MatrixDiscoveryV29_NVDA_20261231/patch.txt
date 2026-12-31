@@ -1,0 +1,39 @@
+    def far29_(self,name,m):
+        self.far_data29_=None
+        for band,(ch,strikes,more,dte) in sorted(self.ch_[name].items()):
+            if band<=self.ref_ or not strikes:continue
+            k=min(strikes,key=lambda k:(abs(k-self.bars_[name][m-2][0]),k))
+            legs={'c':ch[k,1],'p':ch[k,-1]}
+            for s in legs.values():
+                if s not in self.set_:
+                    self.add_option_contract(s,Resolution.MINUTE,fill_forward=False)
+                    self.set_.add(s)
+            if all(float(self.securities[s].symbol_properties.contract_multiplier)==100 for s in legs.values()):
+                self.far_data29_=({'c':k,'p':k},legs,self.close_+more)
+            return
+    def extra_data29_(self,d,m):
+        if not self.far_data29_ or 'NVDA' not in self.pre_:return
+        K,legs,end=self.far_data29_
+        q=self.quotes_(d,legs)
+        hh=None;counts=[];stamps=[]
+        for k in 'cpCP':
+            sym=self.pre_['NVDA'][0].get(k)
+            if sym is None:break
+            try:
+                v=self.securities[sym].cache.get_data[OpenInterest]()
+                if v is None:
+                    self.study23_.oi29['empty']+=1
+                    break
+                if not timedelta(0)<=self.time-v.end_time<=timedelta(days=5) or v.value<=0 or v.is_fill_forward:
+                    self.study23_.oi29['invalid']+=1
+                    break
+                counts.append(float(v.value));stamps.append(v.end_time)
+            except (AttributeError,TypeError,NameError) as err:
+                self.study23_.oi29[type(err).__name__]+=1
+                break
+        if len(counts)==4 and len(set(stamps))==1:
+            hh=sum((x/sum(counts))**2 for x in counts)
+            self.study23_.oi29['valid']+=1
+            self.study23_.oi29['days'+str((self.time-stamps[0]).days)]+=1
+        self.study23_.extra29[m]=(K,q,end-m,hh)
+

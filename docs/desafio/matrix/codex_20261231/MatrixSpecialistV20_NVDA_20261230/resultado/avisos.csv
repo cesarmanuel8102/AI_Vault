@@ -1,0 +1,29 @@
+instrumento,modelo,observaciones,pico_en_siguientes_5,pico_en_ultimos_5_o_actual,primera_senal,primera_previa,primera_cerca_o_tras
+Todas,Base temporal,6862,430,523,0,0,0
+Todas,H1,3078,82,238,94,84,10
+Todas,H2,601,12,60,93,59,15
+Todas,H3,239,5,13,60,32,5
+Todas,H4,2732,69,172,94,82,11
+Todas,H1+H4,2362,61,151,94,81,11
+Todas,H3+H4,67,0,4,18,4,2
+call,Base temporal,2117,134,161,0,0,0
+call,H1,957,24,77,29,26,3
+call,H2,213,1,17,29,20,4
+call,H3,34,1,1,16,7,1
+call,H4,801,21,55,29,26,3
+call,H1+H4,749,18,54,29,26,3
+call,H3+H4,6,0,0,3,1,0
+put,Base temporal,2628,172,199,0,0,0
+put,H1,1254,31,93,36,35,1
+put,H2,251,8,27,36,28,4
+put,H3,34,1,4,17,8,2
+put,H4,1034,23,66,36,32,3
+put,H1+H4,980,23,59,36,32,3
+put,H3+H4,2,0,0,2,0,0
+strangle,Base temporal,2117,124,163,0,0,0
+strangle,H1,867,27,68,29,23,6
+strangle,H2,137,3,16,28,11,7
+strangle,H3,171,3,8,27,17,2
+strangle,H4,897,25,51,29,24,5
+strangle,H1+H4,633,20,38,29,23,5
+strangle,H3+H4,59,0,4,13,3,2

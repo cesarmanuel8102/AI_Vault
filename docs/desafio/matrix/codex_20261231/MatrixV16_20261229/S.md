@@ -1,0 +1,5 @@
+Hipótesis. Entre las entradas directas del Scanner V14-E de las 10:32 ET, un retroceso del subyacente contra la dirección elegida entre 10:28 y 10:31 anticipa mayor frecuencia de pérdidas netas con la salida H3. Congelar datos a las 10:31. Ningún veto genera rescate ni modifica los de las 10:38.
+
+Objeción. Con 64 entradas históricas de 2022 al 28/12/2026, explorar ventanas, deterioro de SPY y costes multiplica falsos positivos. SPY puede duplicar el impulso y la horquilla penaliza mecánicamente el resultado. El precio de ejecución futuro filtraría información.
+
+Falsación. Prerregistrar una sola ventana. Comparar con directas sin retroceso, ajustando por sentido, SPY y horquilla relativa contemporánea. Exigir muestra prospectiva con potencia del 80 % para detectar 15 puntos adicionales, mediante simulación por bloques mensuales. Si el intervalo del 95 % incluye cero, abstenerse. Si queda bajo cero, rechazar. Nunca optimizar rentabilidad.

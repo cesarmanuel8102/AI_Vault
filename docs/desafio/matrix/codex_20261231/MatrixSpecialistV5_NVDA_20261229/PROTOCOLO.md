@@ -1,0 +1,26 @@
+# NVDA Matrix Specialist V5 · 29 diciembre 2026 · antes de medir
+
+**Fallo previo vinculante V5.** Apruebo el ensayo retrospectivo, sin autorización de adopción. Dieciséis políticas sobre V3-D, controles V2 y V4-A. Contraste principal ABCD frente a V3-D y efectivo.
+
+- **A.** Sustituye exclusivamente el veto de magnitud por EV neto positivo.
+- **B.** Exige EV positivo con IV variable normalizada. Conserva el veto salvo A. Comparar adicionalmente contra ratio unitario.
+- **C.** Selecciona máximo EV/ES positivo entre estructuras elegibles, utilizando la IV correspondiente. Sin C, conservar puertas direccionales originales.
+- **D.** Aplicar a todo strangle antes de seleccionar. Exigir EV positivo vigente y superar V4-A o rescate histórico estresado con IV constante. Mantener intactos los demás candidatos.
+
+**Objeción decisiva.** Colas truncadas, dependencia signo-magnitud y extrapolación de IV pueden favorecer artificialmente estructuras complejas. Auditar cobertura, calibración, exposición y ejecución simultánea.
+
+Exigir ocho contrastes marginales por regla, intervalos simultáneos mensuales del 95 %, mejora estresada sin mejor día, drawdown no agravado y confirmación inédita. Ningún máximo retrospectivo valida superioridad.
+
+## Reglas comunes
+Histórico ya explorado del 1 de enero de 2020 al 28 de diciembre de 2026. Evaluar 2022–2026. Reajustar trimestralmente con los ocho trimestres completos anteriores. Reproducir la cinta de 3.730 observaciones de V4, sus cinco errores y las cuentas V2, V3-D y V4-A mes a mes. Misma distribución NVDA de V2 H1+H2+H3, sin reentrenar con salidas de las políticas. Umbrales de dirección 0,45 y 0,55. En indecisión V3-D admite strangle si su EV es positivo. V4-A requiere además P de movimiento de al menos 150 pb a 60 minutos mayor que frecuencia por horario.
+
+19 carteras independientes dentro de QC LEAN, sin órdenes nativas. USD 10.000 por cartera, máximo USD 1.000 de desembolso inicial con comisiones. Sin apalancamiento. 10:15, 12:15 y 14:15 NY. Suscribir opciones dos minutos antes y exigir ATM vigente. Igual vencimiento más cercano del control. Decidir en t y comprar al ask, vender al bid en t+1 con tamaño y spread por pata de hasta 10 % sobre medio. Sin reemplazo. Un contrato por pata. Acción larga entera hasta el menor de capital y tamaño observado, por cautela usar tamaño publicado sin multiplicador. No acciones cortas. Revalidar precio, tamaño y límite al entrar, vertical solo con débito positivo inferior al ancho y coste total inferior al ancho. Una posición. Liquidación conjunta inversa en t+60, esperar puntas válidas con tamaño o invalidar si queda abierta al cambio de sesión. Tarifa supuesta USD 1 por contrato o por orden de acciones por lado. Estrés duplica tarifa y fricción contra el medio en operaciones fijas. Drawdown entre cierres.
+
+## Especificación cerrada
+- A cambia la prueba de magnitud por valor esperado (EV) positivo. Escenarios de V2 a 60 min, truncados a 400 pb, signo y magnitud independientes. IV por pata ajustada al medio sin carry. Restar precio ejecutable actual y estimar salida con media horquilla actual y comisiones de ambos lados. No usar cotizaciones futuras para decidir.
+- B revaloriza con multiplicador de IV, conservando veto de magnitud salvo A. Contraste específico B vs control U (misma exigencia de EV con veto y ratio uno) y AB vs A. IV media call/put en mismo strike ATM inicial y vencimiento en t y t+60, normalizada por raíz de minutos restantes. Mínimo 100 etiquetas válidas. Ridge lambda 0,1 en log ratio con variables estandarizadas, IV original, log minutos, franja, retorno y volatilidad realizada de 30 minutos, spread relativo. Sin datos, ratio uno. Medir error absoluto log frente a persistencia, cobertura y error de pronóstico económico emparejado en entradas de V3-D. Sin imputar etiquetas perdidas.
+- C permite en cada origen acción larga, call y put ATM e ITM adyacentes, verticales de débito ATM a OTM adyacente y strangle OTM adyacente. Respeta veto común de magnitud hasta que A lo sustituya. Ordenar candidatos con EV positivo por EV / pérdida media en el peor 5 % de probabilidad (mínimo USD 1). Empate por menor desembolso y orden indicado. Efectivo si ninguno. Riesgo previsto limitado por la distribución y sin modelar asignación.
+- D mantiene la condición de cola de V4-A o rescata si el EV empírico estresado es positivo. Usar todos los retornos firmados previos del mismo horario sin truncar, IV constante actual por pata. Ningún ajuste sobre 21 casos. Aplicar solo a strangles, incluso en C. Registrar los 41 de V3-D y diferenciarlos por pase y rescate.
+
+## Evaluación
+Sin retocar. Resultado neto y con doble coste de cada variante contra V2, V3-D, efectivo, ocho pares y efecto promedio por factor, D vs V4-A, B vs U. MAE de cambio de IV y PnL en la misma muestra. Bootstrap de 60 bloques mensuales, semilla 291226, 50.000 remuestreos y banda simultánea de máximo estandarizado al 95 %. Exigir límite inferior económico incremental bajo estrés positivo, mejora sin mejor día diferencial, sin agravar peor operación ni drawdown, mejora predictiva correspondiente y validación prospectiva antes de adoptar. Diferenciar precisión económica, de signo y de volatilidad. Las etiquetas de dirección, magnitud y duración del subyacente permanecen fijas. Resultados por selección son descriptivos.

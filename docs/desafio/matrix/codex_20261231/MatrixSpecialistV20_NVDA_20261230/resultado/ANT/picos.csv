@@ -1,0 +1,10 @@
+tipo,minutos_vs_pico,n,H1,H2,H3,base
+call,-5,9,0,0,1,1
+call,0,12,3,1,0,3
+call,5,11,9,2,0,10
+put,-5,2,0,0,1,1
+put,0,5,0,0,0,1
+put,5,5,5,1,0,5
+strangle,-5,2,1,0,0,1
+strangle,0,2,0,0,0,0
+strangle,5,2,2,0,0,2

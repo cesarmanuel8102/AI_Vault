@@ -1,0 +1,10 @@
+cohorte,pregunta,ventanas,etiquetas,trayectoria,presion,ambas
+Admitidas,Venta30,33,30,30,30,30
+Admitidas,Venta45,33,30,30,30,30
+Admitidas,Total,66,60,60,60,60
+Resto,Venta30,912,894,882,893,882
+Resto,Venta45,912,893,875,892,875
+Resto,Total,1824,1787,1757,1785,1757
+AMD,Venta30,539,519,456,502,456
+AMD,Venta45,539,515,433,501,433
+AMD,Total,1078,1034,889,1003,889
